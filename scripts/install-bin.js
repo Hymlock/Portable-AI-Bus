@@ -35,6 +35,7 @@ const FILES = [
   ['dist/project-specialists.js', 'project-specialists.js'],
   ['dist/reward-accounts.js', 'reward-accounts.js'],
   ['dist/talent-directory.js', 'talent-directory.js'],
+  ['dist/talent-playbooks.js', 'talent-playbooks.js'],
   ['dist/harness.js', 'harness.js'],
   ['dist/worker-client.js', 'worker-client.js'],
   ['dist/workspace-key.js', 'workspace-key.js'],

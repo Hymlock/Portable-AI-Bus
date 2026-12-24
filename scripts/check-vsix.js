@@ -39,6 +39,7 @@ const REQUIRED = [
   { prefix: 'extension/dist/project-specialists.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/reward-accounts.js', why: 'virtual reward and talent runtime' },
   { prefix: 'extension/dist/talent-directory.js', why: 'virtual reward and talent runtime' },
+  { prefix: 'extension/dist/talent-playbooks.js', why: 'transferable specialist playbooks' },
   { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
 ];
 

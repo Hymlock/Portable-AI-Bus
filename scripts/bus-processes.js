@@ -156,6 +156,7 @@ function bootstrapCoordinationRoot(repo, root) {
     [path.join(repo, 'dist', 'project-specialists.js'), path.join(busDir, 'bin', 'project-specialists.js')],
     [path.join(repo, 'dist', 'reward-accounts.js'), path.join(busDir, 'bin', 'reward-accounts.js')],
     [path.join(repo, 'dist', 'talent-directory.js'), path.join(busDir, 'bin', 'talent-directory.js')],
+    [path.join(repo, 'dist', 'talent-playbooks.js'), path.join(busDir, 'bin', 'talent-playbooks.js')],
     [path.join(repo, 'dist', 'harness.js'), path.join(busDir, 'bin', 'harness.js')],
     [path.join(repo, 'dist', 'worker-client.js'), path.join(busDir, 'bin', 'worker-client.js')],
     [path.join(repo, 'dist', 'workspace-key.js'), path.join(busDir, 'bin', 'workspace-key.js')],

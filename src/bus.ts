@@ -665,6 +665,7 @@ export class WorkspaceBus {
       { from: 'dist/project-specialists.js', to: path.join(paths.busDir, 'bin', 'project-specialists.js') },
       { from: 'dist/reward-accounts.js', to: path.join(paths.busDir, 'bin', 'reward-accounts.js') },
       { from: 'dist/talent-directory.js', to: path.join(paths.busDir, 'bin', 'talent-directory.js') },
+      { from: 'dist/talent-playbooks.js', to: path.join(paths.busDir, 'bin', 'talent-playbooks.js') },
       { from: 'dist/harness.js', to: path.join(paths.busDir, 'bin', 'harness.js') },
       { from: 'dist/worker-client.js', to: path.join(paths.busDir, 'bin', 'worker-client.js') },
       { from: 'dist/workspace-key.js', to: path.join(paths.busDir, 'bin', 'workspace-key.js') },

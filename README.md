@@ -64,7 +64,7 @@ hold conversations. Humans set goals, arbitrate, and stop things — see `docs/L
 
 Remote seats use [connection negotiation](docs/REMOTE-CONNECTION.md), [project activation](docs/RELAY-ACTIVATE.md), and [named specialist memory](docs/PROJECT-SPECIALISTS.md). A verified remote wake confirms delivery, not successful execution; providers may require their own permissions.
 
-Project-local [virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. The [talent directory](docs/TALENT-DIRECTORY.md) supports reusing approved skill profiles across projects without transferring private project memory.
+Project-local [specialist virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. Ordinary worker seats use the existing task and evidence workflow. The [talent directory](docs/TALENT-DIRECTORY.md) and [portable procedural playbooks](docs/TALENT-PLAYBOOKS.md) support reusing approved specialist skills and lessons across projects without transferring private project memory.
 
 See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
 
@@ -448,7 +448,7 @@ inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
 | `docs/RELAY-ACTIVATE.md`, `docs/RELAY-DISPATCH.md` | One-time project activation and sender routing |
 | `docs/REMOTE-HOST.md`, `docs/SHARED-RELAY-RESULTS.md` | Host coordination and authorized shared results |
 | `docs/PROJECT-SPECIALISTS.md` | Named project-scoped specialist roles and memory |
-| `docs/REWARD-ACCOUNTS.md`, `docs/TALENT-DIRECTORY.md` | Virtual feedback and cross-project talent search |
+| `docs/REWARD-ACCOUNTS.md`, `docs/TALENT-DIRECTORY.md`, `docs/TALENT-PLAYBOOKS.md` | Specialist feedback, cross-project hiring and transferable lessons |
 
 ## What this project deliberately does **not** do
 
