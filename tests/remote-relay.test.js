@@ -57,7 +57,7 @@ function fixture(t,override={}) {
       return {result:{messages:[state.task],hasMore:false}};
     }
     assert.equal(name,'mailbox_send');
-    assert.equal(input.from,'duet');assert.equal(input.to,'dot');assert.equal(input.keepBaton,true);assert.equal(input.kind,'note');
+    assert.equal(input.from,'duet');assert.equal(input.to,'dot');assert.equal(input.preserveBaton,true);assert.equal(input.keepBaton,undefined);assert.equal(input.kind,'note');
     assert.match(input.subject,/unverified/);
     state.sends.push({input,requestId});
     const result={seq:854,...input};
@@ -190,15 +190,18 @@ test('actual authenticated local harness, fake GitHub, exact mail retained and e
  const f=fixture(t);
  const credentials=path.join(f.root,'.fixture-credentials');
  const server=new HarnessServer(f.root,{credentialsDir:credentials});
- await server.mailbox.ensureInitialized(['dot','duet']);
+ await server.mailbox.ensureInitialized(['dot','duet','third']);
  await server.start(0);
  t.after(async()=>{await server.stop();});
  const m=await server.mailbox.send({from:'dot',to:'duet',kind:'task',subject:'fixture work',body:'Review fixture evidence only'});
  const calls=(opts,name,input,requestId)=>callSeatTool({...opts,credentialsDir:credentials},name,input,requestId);
  const relay=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:calls});
  const a=await relay.export(m.seq,true);
+ await server.mailbox.send({from:'dot',to:'third',kind:'task',subject:'third-seat work',body:'Hold existing decision baton'});
+ const before=(await server.mailbox.status()).baton;
  const id=f.reply(a.assignment);
  const result=await relay.importResponse(m.seq,id,true);
+ assert.deepEqual((await server.mailbox.status()).baton,before);
  const local=(await server.mailbox.inbox('dot')).find(x=>x.seq===result.mailSeq);
  assert.equal(local.from,'duet');assert.match(local.body,/externally supplied report/);
  assert.equal((await server.mailbox.inbox('duet')).some(x=>x.seq===m.seq),true);

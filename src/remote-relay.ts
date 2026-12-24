@@ -273,7 +273,7 @@ export class RemoteRelay {
     }
     invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
     const result=await this.bus({root:this.root,seat:this.cfg.seat},'mailbox_send',
-      {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,keepBaton:true},x.requestId);
+      {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,preserveBaton:true},x.requestId);
     return this.recordImported(x,result.result,commentId);
   }
   private recordImported(x:Awaited<ReturnType<RemoteRelay['response']>>,raw:unknown,commentId:number):Row{

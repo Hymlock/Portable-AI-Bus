@@ -24,6 +24,7 @@ const REQUIRED = [
   { prefix: 'extension/dist/jobs.js', why: 'capability runner requires the resource registry' },
   { prefix: 'extension/dist/outcome-eval.js', why: 'outcome evaluator is part of the upgrade' },
   { prefix: 'extension/dist/remote-relay.js', why: 'remote seat relay is part of the upgrade' },
+  { prefix: 'extension/dist/remote-relay-token.js', why: 'optional scoped App token wrapper' },
   { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
 ];
 
