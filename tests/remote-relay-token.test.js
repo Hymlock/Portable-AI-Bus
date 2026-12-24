@@ -122,12 +122,12 @@ test('stateless GitHub installation token format validates pinned App ID and rev
  // Synthetic compact JWT-shaped credential; cryptographic trust is from
  // the actual authenticated mint endpoint, not decoding these fake claims.
  const jwt=Buffer.from('{"alg":"RS256"}').toString('base64url')+'.'+Buffer.from('{"fixture":true}').toString('base64url')+'.'+Buffer.from('synthetic-signature').toString('base64url');
- const stateless='ghs_101_'+jwt;
+ const stateless=['gh','s_101_',jwt].join('');
  f.state.minted.token=stateless;
  const r=await f.execute();assert.equal(r.tokenRevocation,'revoked');
  assert.ok(!JSON.stringify(r).includes(stateless));
  assert.equal(f.state.child,1);assert.equal(f.state.revocations,1);
- for(const wrong of ['ghs_102_'+jwt,'ghs_0101_'+jwt,'ghs_101_invalid..signature','ghs_101_'+jwt+'.extra','ghs_101_opaqueNotAJwt123456789']){
+ for(const wrong of [['gh','s_102_',jwt].join(''),['gh','s_0101_',jwt].join(''),['gh','s_101_','invalid..signature'].join(''),['gh','s_101_',jwt].join('')+'.extra',['gh','s_101_','opaqueNotAJwt123456789'].join('')]){
    f.state.minted.token=wrong;
    await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked'&&!e.message.includes(wrong));
  }

@@ -57,8 +57,10 @@ const PATTERNS = [
   { name: 'windows appdata path', re: /AppData[\\/]{1,2}(?:Local|Roaming)/gi },
   { name: 'absolute drive path', re: /\b[A-Za-z]:[\\/]{2}(?!Users\b)[A-Za-z0-9 ._-]+[\\/]/g },
   { name: 'email address', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
-  { name: 'bearer or api token', re: /\b(?:sk|pk|ghp|gho|ghs|xox[baprs])[-_][A-Za-z0-9]{16,}/g },
-  { name: 'private key block', re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/g },
+  { name: 'bearer or api token', sensitive: true, re: /\b(?:sk|pk|ghp|gho|ghs|xox[baprs])[-_][A-Za-z0-9]{16,}/g },
+  // GitHub's stateless installation token includes a numeric App ID and a compact JWT.
+  { name: 'stateless GitHub App token', sensitive: true, re: /\bghs_[0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g },
+  { name: 'private key block', sensitive: true, re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/g },
   { name: 'unc network path', re: /\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+/g }
 ];
 
@@ -104,18 +106,25 @@ for (const file of files) {
   const text = buffer.toString('utf8');
   const lines = text.split(/\r?\n/);
 
-  for (const { name, re, capture } of PATTERNS) {
+  // Do not echo credential-like lines even when a second, non-secret rule
+  // also finds a path or email on that line. A scanner must not be a leak.
+  const secretLines = new Set();
+  const secretRules = PATTERNS.filter(p => p.sensitive).map(p => new RegExp(p.re.source, p.re.flags.replace('g', '')));
+  for (let i = 0; i < lines.length; i += 1) {
+    if (secretRules.some(rule => rule.test(lines[i]))) secretLines.add(i);
+  }
+  for (const { name, re, capture, sensitive } of PATTERNS) {
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       re.lastIndex = 0;
       let match;
       while ((match = re.exec(line)) !== null) {
         const hit = match[0];
-        if (PLACEHOLDERS.some((p) => p.test(hit))) continue;
+        if (!sensitive && PLACEHOLDERS.some((p) => p.test(hit))) continue;
         // For user-directory patterns the captured name is the identity. A placeholder there
         // is the whole point of a scrub.
         if (capture !== undefined && match[capture] && PLACEHOLDERS.some((p) => p.test(match[capture]))) continue;
-        findings.push({ file, line: i + 1, name, text: line.trim().slice(0, 140) });
+        findings.push({ file, line: i + 1, name, text: secretLines.has(i) ? '[credential-like line redacted]' : line.trim().slice(0, 140) });
         break; // one finding per pattern per line is enough to send someone looking
       }
     }
