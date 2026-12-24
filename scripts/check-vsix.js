@@ -30,6 +30,11 @@ const REQUIRED = [
   { prefix: 'extension/dist/remote-host-controller.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/remote-host-cli.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/shared-relay-results.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/worker-client.js', why: 'transitive project relay runtime dependency' },
+  { prefix: 'extension/dist/mailbox.js', why: 'transitive project relay runtime dependency' },
+  { prefix: 'extension/dist/workspace-key.js', why: 'transitive project relay runtime dependency' },
+  { prefix: 'extension/dist/evidence.js', why: 'transitive project relay runtime dependency' },
+  { prefix: 'extension/dist/claim-walk.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/relay-activate.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/project-specialists.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
