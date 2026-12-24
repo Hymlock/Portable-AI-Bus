@@ -52,7 +52,9 @@ async function fixture(t,{kind='result',taskBody}={}){
   const done=path.join(relayDir,'import-123-61-done.json');
   const requestId='relay:'+hash(JSON.stringify([config.repoId,resultId]));
   const harnessReceipt=path.join(root,'.ai-bus','runtime','harness','requests',hash('seat:duet\0'+requestId)+'.json');
-  return{root,temp,manifest,pin,source,server,task,result,requests,relayDir,boardDir,reserve,done,harnessReceipt,
+  const anotherResult=async(id)=>{comments.set(id,comment(id,config.workerId,'PAB-RELAY/1\n'+JSON.stringify({schemaVersion:1,type:'response',assignment:exported.assignment,kind:'result',body:'Second durable report.'})));
+   return relay.importResponse(task.seq,id,true);};
+  return{root,temp,manifest,pin,source,server,task,result,requests,relayDir,boardDir,reserve,done,harnessReceipt,anotherResult,
     activate:()=>activateSharedResults(root,manifest,pin,'duet',true),
     share:()=>shareImportedResult(root,config.repoId,resultId),
     read:(id='third',requestId)=>calls({root,seat:id},'relay_result_get',{commentId:resultId},requestId)};
@@ -132,4 +134,60 @@ test('missing imported journal receipt denies share and project activation canno
   fs.renameSync(f.done,f.done+'.preserved');
   await assert.rejects(f.share());
   assert.equal(fs.readdirSync(f.boardDir).filter(n=>n.startsWith('result-')).length,0);
+});
+
+test('first publication needs receipt; actually pruned receipt survives only a prior verified share and archived note',async t=>{
+  const f=await fixture(t);await f.activate();
+  const receipt=fs.readFileSync(f.harnessReceipt),old=new Date(Date.now()-8*24*60*60*1000);
+  fs.utimesSync(f.harnessReceipt,old,old);
+  await f.server.pruneStoredRequests();
+  assert.equal(fs.existsSync(f.harnessReceipt),false);
+  await assert.rejects(f.share(),/existing_harness_receipt_required/);
+  fs.writeFileSync(f.harnessReceipt,receipt);
+  await f.share();
+  // Tamper with an otherwise valid receipt: presence must never enable fallback.
+  const changed=JSON.parse(receipt);changed.fingerprint='0'.repeat(64);
+  fs.writeFileSync(f.harnessReceipt,JSON.stringify(changed));
+  await assert.rejects(f.read(),/request_fingerprint_mismatch/);
+  fs.writeFileSync(f.harnessReceipt,receipt);fs.utimesSync(f.harnessReceipt,old,old);
+  await f.server.pruneStoredRequests();assert.equal(fs.existsSync(f.harnessReceipt),false);
+  await f.server.mailbox.read('dot');
+  await f.server.mailbox.configureRetention({keepRecent:0,minAgeHours:0,pinnedAllowance:0});
+  await f.server.mailbox.archive({pressure:true});
+  assert.ok((await f.server.mailbox.show(f.result.mailSeq)).archivedIn,'report note actually archived');
+  assert.equal((await f.read()).result.body.includes(responseBody),true);
+  assert.equal((await f.share()).status,'already-shared');
+  assert.equal((await listSharedResults(f.root,{kind:'seat',id:'third'})).records.length,1);
+  f.source.active=false;fs.writeFileSync(f.manifest,JSON.stringify(f.source));
+  await assert.rejects(f.read(),/activation_changed_or_revoked/);
+});
+test('one unavailable record cannot block healthy results, bounded cursor advances past old activation',async t=>{
+  const f=await fixture(t);await f.activate();await f.share();
+  await f.anotherResult(65);
+  await shareImportedResult(f.root,123,65);
+  const boardFile=path.join(f.boardDir,'result-123-61.json'),prior=JSON.parse(fs.readFileSync(boardFile,'utf8'));
+  // A prior activation record in a mixed directory is not returned.
+  fs.writeFileSync(path.join(f.boardDir,'result-123-60.json'),JSON.stringify({...prior,commentId:60,activationId:'prior-activation-00001',activationSha256:'a'.repeat(64)}));
+  fs.renameSync(f.done,f.done+'.preserved');
+  const b={kind:'seat',id:'third'};
+  const page=await listSharedResults(f.root,b,0,1);
+  assert.deepEqual(page.records,[]);assert.deepEqual(page.unavailable,[]);assert.equal(page.hasMore,true);assert.equal(page.nextAfterCommentId,60);
+  const next=await listSharedResults(f.root,b,page.nextAfterCommentId,1);
+  assert.deepEqual(next.records,[]);assert.deepEqual(next.unavailable,[{commentId:61,status:'unavailable'}]);assert.equal(next.nextAfterCommentId,61);assert.equal(next.hasMore,true);
+  const final=await listSharedResults(f.root,b,next.nextAfterCommentId,1);
+  assert.equal(final.records[0].commentId,65);assert.equal(final.hasMore,false);
+  assert.equal((await listSharedResults(f.root,b)).records[0].commentId,65);
+  await assert.rejects(readSharedResult(f.root,b,60),/board_record_mismatch/);
+  await assert.rejects(readSharedResult(f.root,b,61));
+});
+
+test('legacy board pin remains usable after prune, but changing the exact durable note refuses fallback',async t=>{
+  const f=await fixture(t);await f.activate();await f.share();
+  const boardFile=path.join(f.boardDir,'result-123-61.json'),prior=JSON.parse(fs.readFileSync(boardFile,'utf8'));
+  delete prior.noteHash;fs.writeFileSync(boardFile,JSON.stringify(prior));
+  const old=new Date(Date.now()-8*24*60*60*1000);fs.utimesSync(f.harnessReceipt,old,old);await f.server.pruneStoredRequests();
+  assert.equal((await f.read()).result.body.includes(responseBody),true);
+  const notePath=await f.server.mailbox.findMessagePathUnsafe(f.result.mailSeq),note=JSON.parse(fs.readFileSync(notePath,'utf8'));
+  note.body+=' Altered local text.';fs.writeFileSync(notePath,JSON.stringify(note));
+  await assert.rejects(f.read(),/request_fingerprint_mismatch/);
 });

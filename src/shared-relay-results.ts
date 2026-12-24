@@ -15,7 +15,7 @@ type Principal={kind:'seat'|'operator';id:string};
 type Policy={schemaVersion:1;rootKey:string;manifest:string;activationSha256:string;activationId:string;remoteSeat:string;audience:'current-registered'};
 type SenderPolicy={configSha256:string;contentCategories:string[];workKinds:string[];capabilities:string[]};
 type Activation={activationId:string;repoId:number;issue:number;maxTaskBytes:number;configs:Map<string,SenderPolicy>};
-type RecordRef={schemaVersion:1;activationId:string;activationSha256:string;repoId:number;commentId:number;requester:string;relaySeat:string;assignmentSeq:number;mailSeq:number;kind:'result'|'blocked';importDigest:string;assignmentDigest:string;requestFingerprint:string;receiptHash:string};
+type RecordRef={schemaVersion:1;activationId:string;activationSha256:string;repoId:number;commentId:number;requester:string;relaySeat:string;assignmentSeq:number;mailSeq:number;kind:'result'|'blocked';importDigest:string;assignmentDigest:string;requestFingerprint:string;receiptHash:string;noteHash?:string};
 const MAX_RECEIPT=256*1024;
 const MAX_MANIFEST=128*1024;
 const MAX_BOARD=10_000;
@@ -124,11 +124,12 @@ export async function activateSharedResults(rootPath:string,manifestPath:string,
 function importRow(x:Row){
   need(exact(x,['schemaVersion','config','assignment','seq','commentId','digest','requestId'])&&x.schemaVersion===1&&digest(x.config)&&digest(x.assignment)&&positive(x.seq)&&positive(x.commentId)&&digest(x.digest)&&typeof x.requestId==='string','shared_result_import_receipt_invalid');
 }
-async function verify(root:string,p:Policy,a:Activation,repoId:number,commentId:number){
+async function verify(root:string,p:Policy,a:Activation,repoId:number,commentId:number,prior?:Row){
   need(repoId===a.repoId&&positive(repoId)&&positive(commentId),'shared_result_transport_mismatch');
   const relay=directory(root,['.ai-bus','runtime','remote-relay']);
   const reqDir=directory(root,['.ai-bus','runtime','harness','requests']);
-  need(relay&&reqDir,'shared_result_existing_import_required');
+  need(relay,'shared_result_existing_import_required');
+  if(prior)need(prior.activationId===p.activationId&&prior.activationSha256===p.activationSha256&&prior.repoId===repoId&&prior.commentId===commentId&&digest(prior.receiptHash)&&digest(prior.requestFingerprint)&&(prior.noteHash===undefined||digest(prior.noteHash)),'shared_result_board_record_mismatch');
   const guard=path.join(path.dirname(relay),'remote-relay.initialized.json'),marker=path.join(relay,'initialized.json');
   const g=read(guard,2000,guard).row,m=read(marker,2000,marker).row;
   need(exact(g,['schemaVersion','generation'])&&g.schemaVersion===1&&typeof g.generation==='string'&&/^[0-9a-f-]{36}$/.test(g.generation)&&equal(g,m),'shared_result_journal_generation');
@@ -138,22 +139,29 @@ async function verify(root:string,p:Policy,a:Activation,repoId:number,commentId:
   importRow(reserve);
   const rid='relay:'+hash(JSON.stringify([repoId,commentId]));
   need(reserve.commentId===commentId&&reserve.requestId===rid&&positive(done.mailSeq)&&equal(done,{...reserve,mailSeq:done.mailSeq}),'shared_result_import_receipt_mismatch');
-  const principal='seat:'+p.remoteSeat,reqPath=path.join(reqDir,hash(principal+'\0'+rid)+'.json');
-  const request=read(reqPath,MAX_RECEIPT,reqPath),r=request.row,msg=object(r.result);
-  need(r.schemaVersion===1&&r.principal===principal&&r.requestId===rid&&r.tool==='mailbox_send'&&r.state==='completed'&&digest(r.fingerprint)&&msg&&msg.schema===1&&msg.seq===done.mailSeq&&msg.from===p.remoteSeat&&seat(msg.to)&&msg.kind==='note'&&typeof msg.subject==='string'&&typeof msg.body==='string','shared_result_harness_receipt_invalid');
+  const principal='seat:'+p.remoteSeat,reqPath=reqDir&&path.join(reqDir,hash(principal+'\0'+rid)+'.json');
+  // A first publication always requires its live completed authenticated receipt.
+  // Only an existing immutable board pin may survive ordinary receipt pruning.
+  // Any present, malformed, mismatching or unsafe receipt is an error, not fallback.
+  const request=reqPath&&exists(reqPath)?read(reqPath,MAX_RECEIPT,reqPath):undefined;
+  need(request||prior,'shared_result_existing_harness_receipt_required');
+  const mailbox=new MailboxStore(root);
+  const r=request?.row;
+  if(request)need(r&&r.schemaVersion===1&&r.principal===principal&&r.requestId===rid&&r.tool==='mailbox_send'&&r.state==='completed'&&digest(r.fingerprint),'shared_result_harness_receipt_invalid');
+  const msg=object(request?r?.result:await mailbox.show(done.mailSeq));
+  need(msg&&msg.schema===1&&msg.seq===done.mailSeq&&msg.from===p.remoteSeat&&seat(msg.to)&&msg.kind==='note'&&typeof msg.subject==='string'&&typeof msg.body==='string'&&typeof msg.createdAt==='string','shared_result_harness_receipt_invalid');
   const senderPolicy=a.configs.get(msg.to);
   need(senderPolicy&&senderPolicy.configSha256===reserve.config,'shared_result_requester_outside_activation');
   // Preserve-baton must have been part of the exact original authenticated request.
   const input={from:msg.from,to:msg.to,kind:'note',subject:msg.subject,body:msg.body,preserveBaton:true};
   const fingerprint=hash(canonical({principal,request:{requestId:rid,name:'mailbox_send',input}}));
-  need(r.fingerprint===fingerprint,'shared_result_request_fingerprint_mismatch');
+  need((request?r?.fingerprint:prior?.requestFingerprint)===fingerprint,'shared_result_request_fingerprint_mismatch');
   const subj=/^\[remote relay: unverified (result|blocked)\] assignment #([1-9]\d*)$/.exec(msg.subject);
   need(subj&&Number(subj[2])===reserve.seq,'shared_result_not_result_or_blocked');
   const kind=subj[1] as 'result'|'blocked';
   const prefix=/^Remote GitHub actor ([1-9]\d*); issue ([1-9]\d*); immutable comment ([1-9]\d*)\.\nThis is an externally supplied report, not approval or verified evidence\. Review it independently\.\n\n/.exec(msg.body);
   need(prefix&&positive(Number(prefix[1]))&&Number(prefix[2])===a.issue&&Number(prefix[3])===commentId&&Buffer.byteLength(msg.body)<=32*1024,'shared_result_report_prefix_or_scope');
   need(positive(reserve.seq)&&done.mailSeq>reserve.seq,'shared_result_sequence_mismatch');
-  const mailbox=new MailboxStore(root);
   const original=await mailbox.show(reserve.seq),note=await mailbox.show(done.mailSeq);
   need(original.schema===1&&original.seq===reserve.seq&&original.from===msg.to&&original.to===p.remoteSeat&&['task','handoff'].includes(original.kind)&&typeof original.createdAt==='string'&&typeof original.subject==='string'&&typeof original.body==='string','shared_result_origin_task_mismatch');
   need(hash(JSON.stringify([reserve.config,reserve.seq,original.createdAt,original.subject,original.body]))===reserve.assignment,'shared_result_assignment_digest_mismatch');
@@ -163,7 +171,12 @@ async function verify(root:string,p:Policy,a:Activation,repoId:number,commentId:
   need(task&&exact(task,['schemaVersion','activationId','contentCategory','workKind','capabilities','body'])&&task.schemaVersion===1&&task.activationId===a.activationId&&task.workKind===original.kind&&senderPolicy.workKinds.includes(original.kind)&&typeof task.contentCategory==='string'&&senderPolicy.contentCategories.includes(task.contentCategory)&&Array.isArray(task.capabilities)&&task.capabilities.length>0&&new Set(task.capabilities).size===task.capabilities.length&&task.capabilities.every(c=>typeof c==='string'&&senderPolicy.capabilities.includes(c))&&typeof task.body==='string'&&!!task.body.trim(),'shared_result_task_outside_activation');
   need(noLocalDisclosure(original.subject)&&noLocalDisclosure(task.body as string),'shared_result_local_or_sensitive_reference_held');
   need(note.schema===1&&note.seq===msg.seq&&note.from===msg.from&&note.to===msg.to&&note.kind===msg.kind&&note.subject===msg.subject&&note.body===msg.body&&note.createdAt===msg.createdAt,'shared_result_local_note_mismatch');
-  const ref:RecordRef={schemaVersion:1,activationId:p.activationId,activationSha256:p.activationSha256,repoId,commentId,requester:msg.to,relaySeat:p.remoteSeat,assignmentSeq:reserve.seq,mailSeq:done.mailSeq,kind,importDigest:reserve.digest as string,assignmentDigest:reserve.assignment as string,requestFingerprint:fingerprint,receiptHash:request.digest};
+  const ref:RecordRef={schemaVersion:1,activationId:p.activationId,activationSha256:p.activationSha256,repoId,commentId,requester:msg.to,relaySeat:p.remoteSeat,assignmentSeq:reserve.seq,mailSeq:done.mailSeq,kind,importDigest:reserve.digest as string,assignmentDigest:reserve.assignment as string,requestFingerprint:fingerprint,receiptHash:request?.digest??prior!.receiptHash as string};
+  // New pins include the immutable note fields, including timestamp. Legacy pins
+  // already bind the exact note content via request fingerprint and sequence.
+  if(!prior||prior.noteHash!==undefined)ref.noteHash=hash(canonical({schema:note.schema,seq:note.seq,from:note.from,to:note.to,kind:note.kind,subject:note.subject,body:note.body,createdAt:note.createdAt}));
+  if(prior)need(equal(prior,ref),'shared_result_board_record_mismatch');
+  if(!request&&reqPath&&exists(reqPath))throw new Error('shared_result_harness_receipt_changed_retry');
   return{ref,body:msg.body,originCurrent:!original.supersededBy&&!original.expiredAt&&!original.parkedAt};
 }
 async function authorized(root:string,p:Policy,principal:Principal){
@@ -177,10 +190,11 @@ export async function shareImportedResult(rootPath:string,repoId:number,commentI
   if(!active)return{status:'inactive'};
   const {p,a,dir}=active;
   await authorized(root,p,{kind:'operator',id:'operator'});
-  const verified=await verify(root,p,a,repoId,commentId);
-  const current=policy(root);need(current&&equal(current.p,p),'shared_result_activation_changed');
-  await authorized(root,p,{kind:'seat',id:verified.ref.requester});
   const destination=path.join(dir,recordName(repoId,commentId));
+  const prior=exists(destination)?read(destination,8192,destination).row:undefined;
+  const verified=await verify(root,p,a,repoId,commentId,prior);
+  await authorized(root,p,{kind:'seat',id:verified.ref.requester});
+  const current=policy(root);need(current&&equal(current.p,p),'shared_result_activation_changed');
   need(exists(destination)||fs.readdirSync(dir).filter(n=>/^result-[1-9]\d*-[1-9]\d*\.json$/.test(n)).length<MAX_BOARD,'shared_result_board_size_limit');
   const isNew=writeImmutable(destination,verified.ref);
   return{status:isNew?'shared':'already-shared',commentId,mailSeq:verified.ref.mailSeq,requester:verified.ref.requester};
@@ -191,8 +205,7 @@ async function getVerified(root:string,active:NonNullable<ReturnType<typeof poli
   const file=path.join(dir,recordName(a.repoId,commentId));
   need(exists(file),'shared_result_not_shared');
   const prior=read(file,8192,file).row;
-  const verified=await verify(root,p,a,a.repoId,commentId);
-  need(equal(prior,verified.ref),'shared_result_board_record_mismatch');
+  const verified=await verify(root,p,a,a.repoId,commentId,prior);
   return verified;
 }
 export async function readSharedResult(rootPath:string,principal:Principal,commentId:number){
@@ -200,8 +213,8 @@ export async function readSharedResult(rootPath:string,principal:Principal,comme
   need(active,'shared_result_board_inactive');
   await authorized(root,active.p,principal);
   const verified=await getVerified(root,active,commentId);
-  const current=policy(root);need(current&&equal(current.p,active.p),'shared_result_activation_changed');
   await authorized(root,active.p,principal);
+  const current=policy(root);need(current&&equal(current.p,active.p),'shared_result_activation_changed');
   return{...verified.ref,originCurrent:verified.originCurrent,externalUnverified:true,body:verified.body};
 }
 export async function listSharedResults(rootPath:string,principal:Principal,afterCommentId=0,limit=MAX_PAGE){
@@ -213,14 +226,27 @@ export async function listSharedResults(rootPath:string,principal:Principal,afte
   need(names.length<=MAX_BOARD+100,'shared_result_board_size_limit');
   const prefix='result-'+active.a.repoId+'-';
   const ids=names.filter(n=>n.startsWith(prefix)&&/^result-[1-9]\d*-[1-9]\d*\.json$/.test(n)).map(n=>Number(n.slice(prefix.length,-5))).filter(n=>positive(n)&&n>afterCommentId).sort((a,b)=>a-b);
-  const records=[];
-  for(const id of ids.slice(0,limit)){
-    const x=await getVerified(root,active,id);
-    records.push({...x.ref,externalUnverified:true,originCurrent:x.originCurrent});
+  const records=[],unavailable:{commentId:number;status:'unavailable'}[]=[];
+  let unclassifiedUnavailable=0;
+  const page=ids.slice(0,limit);
+  for(const id of page){
+    const file=path.join(active.dir,recordName(active.a.repoId,id));
+    let prior:Row;
+    try{prior=read(file,8192,file).row;}catch{unclassifiedUnavailable++;continue;}
+    // Do not return old activation history, even when it still occupies this
+    // folder. A malformed/unknown identity contributes only an opaque count.
+    if(prior.activationId!==active.p.activationId||prior.activationSha256!==active.p.activationSha256){
+      if(!activationId(prior.activationId)||!digest(prior.activationSha256))unclassifiedUnavailable++;
+      continue;
+    }
+    try{
+      const x=await verify(root,active.p,active.a,active.a.repoId,id,prior);
+      records.push({...x.ref,externalUnverified:true,originCurrent:x.originCurrent});
+    }catch{unavailable.push({commentId:id,status:'unavailable'});}
   }
-  const current=policy(root);need(current&&equal(current.p,active.p),'shared_result_activation_changed');
   await authorized(root,active.p,principal);
-  return{records,hasMore:ids.length>limit};
+  const current=policy(root);need(current&&equal(current.p,active.p),'shared_result_activation_changed');
+  return{records,unavailable,unclassifiedUnavailable,hasMore:ids.length>limit,nextAfterCommentId:page.at(-1)??afterCommentId};
 }
 function options(args:string[],allow:string[],flags:string[]=[]){
   const out:Record<string,string|boolean>={};
