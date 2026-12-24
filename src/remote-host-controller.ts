@@ -10,8 +10,8 @@ export type Membership = {
   includeExisting: boolean;
 };
 export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
-export type CommentSignal = { repoId: number; issueId: number; commentId: number };
-type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'; commentIds: number[]; matchedCommentIds: number[] };
+export type CommentSignal = { repoId: number; issueId: number; commentId: number; assignmentId?: string };
+type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[] };
 export type HostAdapters = {
   /** Local trusted operator configuration. Never supplied by remote messages. */
   membership: () => Membership | Promise<Membership>;
@@ -20,7 +20,7 @@ export type HostAdapters = {
   /** Must revalidate exact receipt/digest and current authority immediately before external effect. */
   export: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<'outstanding'|'held'>;
   /** Remote event signals are hints only; fetch and validate actual response through existing relay. */
-  import: (receipt: Readonly<Receipt>, commentId: number, signal: AbortSignal) => Promise<'outstanding'|'completed'|'held'|'ignored'>;
+  import: (receipt: Readonly<Receipt>, commentId: number, signal: AbortSignal) => Promise<'outstanding'|'completed'|'held'|'ignored'|'result-received'>;
   /** This observer must be read-only, bounded, and return metadata, not message content. */
   discover?: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<CommentSignal[]>;
   /** True only when verified provider event delivery is currently available. */
@@ -85,7 +85,7 @@ export class RemoteHostController {
   }
   private async active() {
     if(this.closed||this.stop.signal.aborted)return false;
-    const current=await this.adapters.membership();
+    let current:Membership; try {current=await this.adapters.membership();} catch(error) {this.stop.abort();return false;}
     validateMembership(current,this.now());
     if(current.state!=='active'||digestMembership(current)!==this.pin){this.stop.abort();return false;}
     return true;
@@ -94,7 +94,7 @@ export class RemoteHostController {
   private read(p:string):Receipt {
     const r=readFile(p) as Receipt;
     validateAssignment(r);
-    requireValue(positive(r.acceptedAt)&&r.acceptedAt<=this.now()&&Number.isSafeInteger(r.polls)&&r.polls>=0&&Number.isSafeInteger(r.lastPollAt)&&r.lastPollAt>=0&&['reserved','outstanding','held','completed'].includes(r.state)&&Array.isArray(r.commentIds)&&r.commentIds.length<=1000&&r.commentIds.every(positive)&&Array.isArray(r.matchedCommentIds)&&r.matchedCommentIds.every(x=>positive(x)&&r.commentIds.includes(x)),'invalid_assignment_receipt');
+    requireValue(positive(r.acceptedAt)&&r.acceptedAt<=this.now()&&Number.isSafeInteger(r.polls)&&r.polls>=0&&Number.isSafeInteger(r.lastPollAt)&&r.lastPollAt>=0&&['reserved','outstanding','held','completed','result-received'].includes(r.state)&&Array.isArray(r.commentIds)&&r.commentIds.length<=1000&&r.commentIds.every(positive)&&Array.isArray(r.matchedCommentIds)&&r.matchedCommentIds.every(x=>positive(x)&&r.commentIds.includes(x)),'invalid_assignment_receipt');
     requireValue(this.file(r.id)===p,'receipt_identity_mismatch');
     return r;
   }
@@ -127,14 +127,14 @@ export class RemoteHostController {
     const receipts=this.receipts();
     if(receipts.some(r=>r.matchedCommentIds.includes(c.commentId)))return;
     for(const r of receipts){
-      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId))continue;
+      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId)||(c.assignmentId!==undefined&&c.assignmentId!==r.id))continue;
       if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
       // Persist attempt before import; ambiguous delivery cannot be repeated automatically.
       requireValue(r.commentIds.length<1000,'comment_budget_exhausted');
       r.commentIds.push(c.commentId);write(this.file(r.id),r,true);
       if(!await this.active())return;
       let result:Awaited<ReturnType<HostAdapters['import']>>; try { result=await this.adapters.import(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),c.commentId,this.stop.signal); } catch(error) { r.state='held';write(this.file(r.id),r,true);throw error; }
-      requireValue(['outstanding','completed','held','ignored'].includes(result),'invalid_import_outcome');
+      requireValue(['outstanding','completed','held','ignored','result-received'].includes(result),'invalid_import_outcome');
       if(result!=='ignored'){r.state=result;r.matchedCommentIds.push(c.commentId);write(this.file(r.id),r,true);return;}
     }
   }
@@ -150,7 +150,7 @@ export class RemoteHostController {
       if(!await this.active()||this.adapters.eventHealthy())return;
       const comments=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
       requireValue(Array.isArray(comments)&&comments.length<=50,'discovery_page_exceeds_bound');
-      for(const comment of comments)await this.acceptComment(comment);
+      for(const comment of comments)await this.acceptComment({...comment,assignmentId:r.id});
     }
   });}
   /** Real authenticated local bus watch, with UNREAD reconciliation on restart. */
@@ -182,5 +182,3 @@ export class RemoteHostController {
   }
   async close(){if(this.closed)return;this.closed=true;this.stop.abort();await this.tail;fs.unlinkSync(this.lock);}
 }
-
-

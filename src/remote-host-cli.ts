@@ -1,0 +1,106 @@
+import { callSeatTool, WorkerClientOptions } from './worker-client';
+import { RemoteHostController, Membership, HostAdapters, CommentSignal } from './remote-host-controller';
+
+type Row=Record<string,unknown>;
+type Routing={activationId:string;project:string;root:string;remoteSeat:string;approvedAt:string;repoId:number;issueId:number;senders:string[]};
+type DispatchRequest={manifestPath:string;activationSha256:string;project:string;sender:string;seq:number;operation:'export'|'import'|'discover';commentId?:number;page?:number;expectedAssignmentSha256?:string;confirm:true};
+type Dispatcher={
+  readActivationRouting:(path:string,sha:string,now?:number)=>Routing;
+  validateDispatchTask:(path:string,sha:string,project:string,sender:string,message:unknown,now?:number)=>{assignmentSha256:string;seq:number;project:string;from:string};
+  dispatchRelay:(request:DispatchRequest)=>Promise<Row>;
+};
+type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions)=>Promise<void>}};
+type CliOptions={manifestPath:string;activationSha256:string;signal?:AbortSignal};
+const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
+const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+function invariant(x:unknown,error:string):asserts x {if(!x)throw new Error(error);}
+const row=(x:unknown):Row|undefined=>x&&typeof x==='object'&&!Array.isArray(x)?x as Row:undefined;
+export function parseHostArgs(args:string[]):CliOptions {
+  invariant(args[0]==='run'&&args.length===5,'run_requires_manifest_and_pinned_approval_digest');
+  const values:Record<string,string>={};
+  for(let i=1;i<args.length;i+=2) {
+    const k=args[i],v=args[i+1];
+    invariant(['--manifest','--activation-sha256'].includes(k)&&!(k in values)&&v&&!v.startsWith('--'),'invalid_host_option');values[k]=v;
+  }
+  invariant(values['--manifest']&&hex(values['--activation-sha256']),'invalid_approval_digest');
+  return {manifestPath:values['--manifest'],activationSha256:values['--activation-sha256']};
+}
+/** Fixed bounded defaults. No CLI override can silently expand approved task scope. */
+export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Promise<void>{
+  invariant(typeof options.manifestPath==='string'&&hex(options.activationSha256),'invalid_host_options');
+  // Dynamic loading keeps this adapter independently compilable; installation
+  // must stage the existing dispatcher alongside this file.
+  const dispatcher:Dispatcher=runtime.dispatcher??require('./relay-dispatch');
+  const now=runtime.now??Date.now;
+  const route=()=>dispatcher.readActivationRouting(options.manifestPath,options.activationSha256,now());
+  const routing=route();
+  const membership:Membership={schemaVersion:1,approvalDigest:options.activationSha256,state:'active',root:routing.root,seat:routing.remoteSeat,repoId:routing.repoId,issueId:routing.issueId,acceptedAt:Date.parse(routing.approvedAt),windowMs:86400000,maxPolls:288,pollMs:300000,includeExisting:false};
+  invariant(positive(membership.acceptedAt)&&positive(routing.repoId)&&positive(routing.issueId),'invalid_pinned_routing_metadata');
+  const call=runtime.call??callSeatTool;
+  const worker:WorkerClientOptions={root:routing.root,seat:routing.remoteSeat,signal:options.signal};
+  const readCurrent=async(seq:number)=>{
+    const response=await call(worker,'mailbox_inbox',{agent:routing.remoteSeat,all:false,afterSeq:seq-1});
+    const messages=row(response.result)?.messages;
+    invariant(Array.isArray(messages),'invalid_authenticated_mailbox_page');
+    const matches=messages.map(row).filter(m=>m?.seq===seq);
+    invariant(matches.length<=1,'duplicate_mailbox_sequence');
+    return matches[0];
+  };
+  const select:HostAdapters['select']=async(seq)=>{
+    const m=await readCurrent(seq);
+    if(!m||typeof m.from!=='string'||!routing.senders.includes(m.from)||typeof m.createdAt!=='string')return;
+    const createdAt=Date.parse(m.createdAt);
+    if(!positive(createdAt)||createdAt<membership.acceptedAt)return;
+    let task;try{task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,m.from,m,now());}catch{return;}
+    invariant(task.seq===seq&&task.from===m.from&&hex(task.assignmentSha256)&&task.project===routing.project,'invalid_exact_dispatch_metadata');
+    return {id:task.assignmentSha256,seq,digest:task.assignmentSha256,sender:task.from,createdAt};
+  };
+  const dispatch=async(receipt:Parameters<HostAdapters['export']>[0],operation:DispatchRequest['operation'],signal:AbortSignal,commentId?:number,page?:number)=>{
+    invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');
+    route(); // owner digest, state, route and policy rechecked by dispatcher again before effect.
+    return dispatcher.dispatchRelay({manifestPath:options.manifestPath,activationSha256:options.activationSha256,project:routing.project,sender:receipt.sender,seq:receipt.seq,operation,...(commentId===undefined?{}:{commentId}),...(page===undefined?{}:{page}),expectedAssignmentSha256:receipt.digest,confirm:true});
+  };
+  const pages=new Map<string,number>();
+  const adapters:HostAdapters={
+    now,
+    membership:()=>{try{
+      const latest=route();
+      invariant(latest.activationId===routing.activationId&&latest.root===routing.root&&latest.remoteSeat===routing.remoteSeat&&latest.repoId===routing.repoId&&latest.issueId===routing.issueId&&latest.approvedAt===routing.approvedAt,'routing_changed');
+      return membership;
+    }catch{return {...membership,state:'paused'};}},
+    select,
+    eventHealthy:()=>false, // no verified provider event subscription assumed.
+    export:async(receipt,signal)=>{
+      const result=await dispatch(receipt,'export',signal);
+      return ['exported','already-exported'].includes(String(result.status))?'outstanding':'held';
+    },
+    discover:async(receipt,signal)=>{
+      const result=await dispatch(receipt,'discover',signal,undefined,pages.get(receipt.id)??1);
+      invariant(result.status==='discovered'&&Array.isArray(result.candidates)&&result.candidates.length<=50,'invalid_verified_discovery_page');
+      if(result.truncated===true){invariant(positive(result.nextPage),'invalid_discovery_continuation');pages.set(receipt.id,result.nextPage);}else pages.delete(receipt.id);
+      return result.candidates.map((c:unknown):CommentSignal=>{
+        invariant(positive(row(c)?.commentId),'invalid_discovery_comment');
+        return {repoId:routing.repoId,issueId:routing.issueId,commentId:row(c)!.commentId as number,assignmentId:receipt.id};
+      });
+    },
+    import:async(receipt,commentId,signal)=>{
+      const result=await dispatch(receipt,'import',signal,commentId);
+      if(['imported','already-imported'].includes(String(result.status))){
+        if(result.kind==='result')return 'result-received';
+        if(result.kind==='blocked')return 'held';
+        invariant(result.kind==='ack'||result.kind==='progress','invalid_verified_response_kind');return 'outstanding';
+      }
+      return 'held';
+    }
+  };
+  const controller=(runtime.controller??((m,a)=>new RemoteHostController(m,a)))(membership,adapters);
+  await controller.run(worker);
+}
+if(require.main===module){
+  const stop=new AbortController();
+  process.once('SIGINT',()=>stop.abort());process.once('SIGTERM',()=>stop.abort());
+  Promise.resolve().then(()=>runRemoteHost({...parseHostArgs(process.argv.slice(2)),signal:stop.signal})).catch(()=>{
+    console.error('remote-host: stopped or indeterminate; check owner-approved activation and local relay receipts before restarting.');process.exitCode=1;
+  });
+}
+

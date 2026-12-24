@@ -54,3 +54,11 @@ test('ambiguous export remains reserved on disk; no repeat after restart',async 
  await f.close();c=f.open();assert.equal(await c.onMailbox(1),'reserved');assert.equal(calls,1);
 });
 
+test('fallback discovery is bound to the exact outstanding receipt; result received stops only that receipt',async t=>{
+ const f=fixture(t);f.health(false);f.add(1,'alice');f.add(2,'bob');
+ f.adapter.discover=async r=>r.seq===2?[{repoId:1,issueId:2,commentId:12}]:[];
+ f.adapter.import=async(r,commentId)=>{f.calls.push(['import',r.seq,commentId]);assert.equal(r.seq,2);return 'result-received';};
+ const c=f.open();await c.onMailbox(1);await c.onMailbox(2);await c.tick();
+ assert.equal(await c.onMailbox(2),'result-received');
+ f.advance(60000);await c.tick();assert.deepEqual(f.calls,[['export',1,'alice'],['export',2,'bob'],['import',2,12]]);
+});
