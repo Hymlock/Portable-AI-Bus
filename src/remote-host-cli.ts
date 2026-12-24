@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import { callSeatTool, WorkerClientOptions } from './worker-client';
 import { RemoteHostController, Membership, HostAdapters, CommentSignal, queueRemoteHint, subscribeRemoteHints } from './remote-host-controller';
 import { shareImportedResult } from './shared-relay-results';
@@ -104,8 +105,29 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
         // import a remote result. A failed share requires reconciliation,
         // never retrying the remote side effect.
         if(result.kind==='result'||result.kind==='blocked'){
-          try{await (runtime.share??shareImportedResult)(routing.root,routing.repoId,commentId);}
-          catch{console.error('remote-host: shared result publication pending; reconcile exact local import receipt.');}
+          let shared=false;
+          try{
+            const published=await (runtime.share??shareImportedResult)(routing.root,routing.repoId,commentId);
+            invariant(['shared','already-shared'].includes(published.status)&&published.commentId===commentId&&result.commentId===commentId&&positive(result.mailSeq)&&published.mailSeq===result.mailSeq&&published.requester===receipt.sender,'shared_result_receipt_mismatch');
+            shared=true;
+          }catch{console.error('remote-host: shared result publication pending; reconcile exact local import receipt.');}
+          // Queue hygiene only for an exact verified terminal result published to
+          // the shared board. Do not close or transfer the underlying work.
+          if(shared&&result.kind==='result'){
+            try{
+              invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
+              const original=await readCurrent(receipt.seq);
+              if(original){
+                const task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,receipt.sender,original,now());
+                invariant(task.seq===receipt.seq&&task.from===receipt.sender&&task.assignmentSha256===receipt.digest&&task.project===routing.project,'terminal_ack_assignment_changed');
+                invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
+                const requestId='terminal-ack-'+createHash('sha256').update(JSON.stringify([options.activationSha256,receipt.digest,receipt.seq,commentId])).digest('hex');
+                const acknowledgement=await call(worker,'mailbox_read',{agent:routing.remoteSeat,seqs:[receipt.seq]},requestId);
+                const acknowledged=row(acknowledgement.result)?.messages;
+                invariant(Array.isArray(acknowledged)&&acknowledged.length===1&&row(acknowledged[0])?.seq===receipt.seq,'terminal_ack_receipt_unknown');
+              }
+            }catch{console.error('remote-host: exact terminal task acknowledgement pending or uncertain; reconcile local receipt without repeating remote work.');}
+          }
         }
         if(result.kind==='result')return 'result-received';
         if(result.kind==='blocked')return 'held';

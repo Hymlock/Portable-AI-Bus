@@ -10,14 +10,14 @@ test('CLI requires single pinned activation digest; no arbitrary knobs or operat
 });
 test('host adapter re-reads authenticated exact task, exports only approved sender and routes verified replies correctly',async()=>{
  const rows=[{seq:1,from:'alice',createdAt:new Date(now).toISOString()},{seq:2,from:'unapproved',createdAt:new Date(now).toISOString()}];
- const calls=[],shared=[];
+ const calls=[],shared=[],acknowledged=[];
  let active=true;
  const dispatcher={
   readActivationRouting:()=>{if(!active)throw Error('paused');return {activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']};},
   validateDispatchTask:(_p,_sha,_id,sender,m)=>({assignmentSha256:assignment,seq:m.seq,project:'p',from:sender}),
-  dispatchRelay:async req=>{calls.push(req);if(req.operation==='export')return {status:'exported'};if(req.operation==='discover')return {status:'discovered',candidates:[{commentId:99,kind:'progress'},{commentId:100,kind:'result'}],truncated:false};return {status:'imported',kind:req.commentId===99?'progress':'result'};}
+  dispatchRelay:async req=>{calls.push(req);if(req.operation==='export')return {status:'exported'};if(req.operation==='discover')return {status:'discovered',candidates:[{commentId:99,kind:'progress'},{commentId:100,kind:'result'}],truncated:false};return {status:'imported',kind:req.commentId===99?'progress':'result',commentId:req.commentId,mailSeq:101};}
  };
- await runRemoteHost(args,{dispatcher,now:()=>now,share:async(root,repoId,commentId)=>{shared.push([root,repoId,commentId]);return {status:'shared'};},call:async(o,name,input)=>{assert.equal(o.seat,'duet');assert.equal(name,'mailbox_inbox');assert.equal(input.all,false);return {result:{messages:rows}};},
+ await runRemoteHost(args,{dispatcher,now:()=>now,share:async(root,repoId,commentId)=>{shared.push([root,repoId,commentId]);return {status:'shared',commentId,mailSeq:101,requester:'alice'};},call:async(o,name,input,requestId)=>{assert.equal(o.seat,'duet');if(name==='mailbox_read'){acknowledged.push([input,requestId]);return {result:{messages:[rows[0]]}};}assert.equal(name,'mailbox_inbox');assert.equal(input.all,false);return {result:{messages:rows}};},
  controller:(membership,a)=>({run:async opts=>{
   assert.equal(opts.seat,'duet');assert.equal(a.eventHealthy(),false);assert.equal(membership.pollMs,300000);
   assert.equal(await a.select(2),undefined);const r=await a.select(1);assert.equal(r.sender,'alice');
@@ -27,7 +27,7 @@ test('host adapter re-reads authenticated exact task, exports only approved send
   active=false;assert.equal((await a.membership()).state,'paused');await assert.rejects(a.export(r,signal));
  }})});
  assert.equal(calls.length,4);for(const c of calls){assert.equal(c.expectedAssignmentSha256,assignment);assert.equal(c.sender,'alice');assert.equal(c.seq,1);assert.equal(c.activationSha256,hash);}
- assert.deepEqual(shared,[['fixture',10,100]]);
+ assert.deepEqual(shared,[['fixture',10,100]]);assert.equal(acknowledged.length,1);assert.deepEqual(acknowledged[0][0],{agent:'duet',seqs:[1]});assert.match(acknowledged[0][1],/^terminal-ack-[a-f0-9]{64}$/);
 });
 
 test('event callback requires exact pinned metadata and writes no raw payload',async t=>{
@@ -39,4 +39,20 @@ test('event callback requires exact pinned metadata and writes no raw payload',a
  assert.throws(()=>submitEventHint([...a.slice(0,-1),'42.5'],{dispatcher}),/invalid_hint_id/);
  assert.throws(()=>submitEventHint([...a.slice(0,-3),'99','--comment-id','43'],{dispatcher}),/outside_approved_route/);
  const dir=path.join(root,'.ai-bus','runtime','remote-hints');const p=path.join(dir,fs.readdirSync(dir)[0],'hint-42.json');assert.deepEqual(JSON.parse(fs.readFileSync(p,'utf8')),{repoId:10,issueId:20,commentId:42});
+});
+
+test('only published terminal result acknowledges exact unread task; failures and ambiguity leave it for reconciliation',async()=>{
+ for(const mode of ['already-shared','blocked','progress','ack','share-error','inactive','share-mismatch','paused','changed-task','already-read','ack-error','import-error']){
+  let active=true,digest=assignment,reads=0,imports=0,shares=0;const acks=[];
+  const original={seq:7,from:'alice',createdAt:new Date(now).toISOString()};
+  const dispatcher={readActivationRouting:()=>{if(!active)throw Error('paused');return {activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']};},validateDispatchTask:(_p,_sha,_id,sender,m)=>({assignmentSha256:digest,seq:m.seq,project:'p',from:sender}),dispatchRelay:async()=>{imports++;if(mode==='import-error')throw Error('uncertain');return {status:'imported',commentId:71,mailSeq:81,kind:['blocked','ack','progress'].includes(mode)?mode:'result'};}};
+  await runRemoteHost(args,{dispatcher,now:()=>now,share:async()=>{shares++;if(mode==='share-error')throw Error('failed');if(mode==='paused')active=false;if(mode==='changed-task')digest='c'.repeat(64);return {status:mode==='inactive'?'inactive':mode==='already-shared'?'already-shared':'shared',commentId:mode==='share-mismatch'?72:71,mailSeq:81,requester:'alice'};},call:async(_o,name,input,requestId)=>{if(name==='mailbox_inbox'){reads++;return {result:{messages:mode==='already-read'&&reads>1?[]:[original]}};}assert.equal(name,'mailbox_read');acks.push({input,requestId});if(mode==='ack-error')throw Error('uncertain receipt');return {result:{messages:[original]}};},controller:(_m,a)=>({run:async()=>{
+    const r=await a.select(7);const signal=new AbortController().signal;
+    if(mode==='import-error'){await assert.rejects(a.import(r,71,signal));return;}
+    const state=await a.import(r,71,signal);assert.equal(state,mode==='blocked'?'held':['ack','progress'].includes(mode)?'outstanding':'result-received');
+  }})});
+  assert.equal(imports,1);assert.equal(shares,['ack','progress','import-error'].includes(mode)?0:1);
+  assert.equal(acks.length,['already-shared','ack-error'].includes(mode)?1:0,mode);
+  if(acks.length)assert.deepEqual(acks[0].input,{agent:'duet',seqs:[7]});
+ }
 });
