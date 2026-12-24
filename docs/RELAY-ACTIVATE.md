@@ -7,14 +7,14 @@ Create one private specification outside the project. The following uses illustr
     {
       "schemaVersion": 1,
       "projectId": "example",
-      "root": "D:\\Projects\\Example",
+      "root": "/absolute/project/example",
       "rosterSeat": "dot",
-      "templatePath": "D:\\Private\\verified-relay-route.json",
+      "templatePath": "/private/verified-relay-route.json",
       "templateSha256": "<canonical relayConfigDigest of existing verified template>",
-      "outputDirectory": "D:\\Private\\example-activation",
+      "outputDirectory": "/private/example-activation",
       "appId": 123456,
       "installationId": 789012,
-      "pemPath": "D:\\Private\\existing-app-private-key.pem",
+      "pemPath": "/private/existing-app-private-key.pem",
       "maxTaskBytes": 16384,
       "policy": {
         "contentCategories": ["approved-nonsensitive-project"],
@@ -31,8 +31,8 @@ Optional expiresAt is an explicit future UTC ISO timestamp; omit it for standing
 
 ## Preview and activate
 
-    node dist/relay-activate.js plan --spec "D:\Private\example-spec.json"
-    node dist/relay-activate.js activate --spec "D:\Private\example-spec.json" --preview-sha256 <returned-preview-SHA> --confirm
+    node dist/relay-activate.js plan --spec "/private/example-spec.json"
+    node dist/relay-activate.js activate --spec "/private/example-spec.json" --preview-sha256 <returned-preview-SHA> --confirm
 
 Or use the staged .ai-bus/bin/relay-activate.js. The plan reads the authenticated mailbox_status roster using rosterSeat; it does not create activation or board files, acknowledge mail, change the roster or call an external service. Normal local harness read-request audit receipts may exist. The preview reports exact transport identity, authorized project root, all registered local senders except the remote seat, policy, expiry and a preview digest, without printing key or credential paths/contents.
 
@@ -44,7 +44,7 @@ Existing output directories or existing project board policy are never overwritt
 
 ## Pause/revoke
 
-    node dist/relay-activate.js pause --manifest "D:\Private\example-activation\activation.json" --activation-sha256 <current-raw-SHA> --confirm
-    node dist/relay-activate.js revoke --manifest "D:\Private\example-activation\activation.json" --activation-sha256 <current-raw-SHA> --confirm
+    node dist/relay-activate.js pause --manifest "/private/example-activation/activation.json" --activation-sha256 <current-raw-SHA> --confirm
+    node dist/relay-activate.js revoke --manifest "/private/example-activation/activation.json" --activation-sha256 <current-raw-SHA> --confirm
 
 Both commands require the exact pinned generated manifest and explicit local confirmation. They set active:false, atomically replace the exact manifest, preserve the sender configurations/import receipts/board files, and write a local receipt containing old/new digests (not a replayable active copy). The existing host/relay and board reject the changed or disabled manifest. No pending remote work, comments or local mailbox records are deleted. Pausing does not retract a previously transmitted remote assignment or stop a remote operation outside local control. Resume is not automatic; a new owner-authorized activation/explicit migration is required. Never copy an old active manifest to work around pause/revoke.
