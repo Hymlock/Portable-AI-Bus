@@ -32,3 +32,5 @@ node --test tests/remote-relay.test.js tests/remote-relay-token.test.js
 ```
 
 Tests use a generated synthetic key, fake GitHub App API and injected child process result. They verify JWT signature and clock binding, exact scope request and returned scope checks, private repository and bot identity, refusal/red paths, credential containment and revocation. No actual GitHub credentials, external API traffic or posting is required by tests. Actual activation needs the independently authorized GitHub App installation and remote worker setup.
+
+When the fixed child relay reports an exact recognized HTTP refusal, the wrapper exposes only its static operation category (such as `export_comment` or `mailbox`) and three-digit HTTP status, plus token revocation state. Other child output, exception text, unknown stages, URLs, remote API messages and credentials remain suppressed. This diagnostic does not weaken immutable reservations or authorize retries; reconcile a held record through the existing adoption/explicit superseding-task path.

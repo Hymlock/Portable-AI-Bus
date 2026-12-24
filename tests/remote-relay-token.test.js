@@ -65,7 +65,7 @@ function makeFixture(t,relayConfig=config){
     assert.equal(env.PAB_GITHUB_TOKEN,state.minted.token);
     assert.equal(Object.keys(env).some(k=>['node_path','node_options'].includes(k.toLowerCase())),false);
     assert.equal(process.env.PAB_GITHUB_TOKEN,undefined);
-    return state.childStatus===0?{status:0,stdout:JSON.stringify({status:'exported',assignment:'a'.repeat(64),commentId:51})}:{status:state.childStatus,stdout:'',stderr:fakeToken};
+    return state.childStatus===0?{status:0,stdout:JSON.stringify({status:'exported',assignment:'a'.repeat(64),commentId:51})}:{status:state.childStatus,stdout:'',stderr:state.childStderr??fakeToken};
   };
   return {tmp,root,input,state,fetch,runChild,execute:()=>runAppRelay(input,{fetch,runChild,now:()=>NOW})};
 }
@@ -153,4 +153,21 @@ test('pull request scope adds only pull_requests read; issue scope rejects any e
  pr.state.minted.permissions.contents='read';
  await assert.rejects(pr.execute(),/failed_token_revoked/);
  assert.equal(pr.state.child,1);assert.equal(pr.state.revocations,4);
+});
+test('only exact whitelisted child HTTP stage/code is exposed, with unchanged token revocation',async t=>{
+ const f=makeFixture(t);f.state.childStatus=1;
+ const end='; inspect local receipts. Never retry an indeterminate side effect blindly.\n';
+ f.state.childStderr='remote-relay: github_request_refused_export_comment_403'+end;
+ await assert.rejects(f.execute(),e=>e.message==='relay_child_github_export_comment_http_403_token_revoked');
+ f.state.childStderr='remote-relay: github_request_refused_403'+end;
+ await assert.rejects(f.execute(),e=>e.message==='relay_child_github_request_http_403_token_revoked');
+ for(const unknown of ['remote-relay: github_request_refused_untrusted_stage_403'+end,
+   'remote-relay: github_request_refused_export_comment_999'+end,
+   'remote-relay: github_request_refused_export_comment_403'+end+'secret extra output',
+   'warning line\nremote-relay: github_request_refused_export_comment_403'+end,
+   fakeToken]){
+   f.state.childStderr=unknown;
+   await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
+ }
+ assert.equal(f.state.revocations,7);
 });

@@ -105,6 +105,18 @@ function fixedRun(argv:string[],env:NodeJS.ProcessEnv):ChildResult{
     env,encoding:'utf8',shell:false,windowsHide:true,timeout:180_000,maxBuffer:64*1024
   });
 }
+/** Only the fixed child CLI's exact single-line known HTTP diagnostic is safe
+ * to report. Never forward raw stderr or exception messages. */
+class ChildHttpDiagnostic extends Error {
+  constructor(readonly stage:string,readonly code:string,readonly revoked?:boolean){
+    super('relay_child_github_'+stage+'_http_'+code+(revoked===undefined?'':revoked?'_token_revoked':'_check_token_expiry'));
+  }
+}
+function safeChildHttpDiagnostic(stderr:unknown):ChildHttpDiagnostic|undefined{
+  if(typeof stderr!=='string'||stderr.length>256)return undefined;
+  const m=/^remote-relay: github_request_refused_(?:(repository|mailbox|export_comment|read_comment|operator_identity|worker_permission|request)_)?([1-5][0-9]{2}); inspect local receipts\. Never retry an indeterminate side effect blindly\.\r?\n?$/.exec(stderr);
+  return m?new ChildHttpDiagnostic(m[1]??'request',m[2]):undefined;
+}
 function validChildOutput(raw:string,operation:Input['operation']):Row{
   const r=object(JSON.parse(raw));
   invariant(r&&typeof r.status==='string'&&positive(r.commentId),'invalid_child_receipt');
@@ -163,7 +175,9 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     env.PAB_GITHUB_TOKEN=token;
     let child:ChildResult;
     try{child=runChild(args,env);}finally{delete env.PAB_GITHUB_TOKEN;}
-    invariant(child.status===0&&!child.error,'relay_child_refused_or_indeterminate');
+    if(child.status!==0||child.error){
+      throw (!child.error?safeChildHttpDiagnostic(child.stderr):undefined)??new Error('relay_child_refused_or_indeterminate');
+    }
     result=validChildOutput(child.stdout,input.operation);
   }catch(e){failure=e;}
   finally{
@@ -174,6 +188,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     token=undefined;
     jwt='';
   }
+  if(failure instanceof ChildHttpDiagnostic)throw new ChildHttpDiagnostic(failure.stage,failure.code,revoked);
   if(failure)throw new Error('app_token_or_relay_failed'+(revoked?'_token_revoked':'_check_token_expiry'));
   invariant(result,'missing_relay_result');
   return {...result,tokenRevocation:revoked?'revoked':'unconfirmed_expires_automatically'};
@@ -190,9 +205,10 @@ function parseArgs(argv:string[]):Input{
   invariant(confirm&&v['--root']&&v['--config']&&v['--pem']&&positive(Number(v['--app-id']))&&positive(Number(v['--installation-id']))&&positive(Number(v['--seq'])),'missing_required_option');
   return {root:v['--root'],relayConfigPath:v['--config'],appId:Number(v['--app-id']),installationId:Number(v['--installation-id']),pemPath:v['--pem'],operation,seq:Number(v['--seq']),...(v['--comment-id']?{commentId:Number(v['--comment-id'])}:{}),confirm};
 }
-if(require.main===module)Promise.resolve().then(()=>runAppRelay(parseArgs(process.argv.slice(2)))).then(result=>console.log(JSON.stringify(result))).catch(()=>{
+if(require.main===module)Promise.resolve().then(()=>runAppRelay(parseArgs(process.argv.slice(2)))).then(result=>console.log(JSON.stringify(result))).catch(error=>{
   // Deliberately never echo errors from crypto, filesystem, HTTP, child, or
   // user-controlled fields. No private key, JWT or installation token output.
-  console.error('remote-relay-token: refused or indeterminate; inspect existing local receipts and app/installation setup. Never retry uncertain side effects blindly.');
+  const category=error instanceof ChildHttpDiagnostic?error.message:'refused or indeterminate';
+  console.error('remote-relay-token: '+category+'; inspect existing local receipts and app/installation setup. Never retry uncertain side effects blindly.');
   process.exitCode=1;
 });

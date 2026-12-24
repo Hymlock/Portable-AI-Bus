@@ -38,6 +38,7 @@ function fixture(t,override={},relayConfig=config) {
     if(url===api+'/user'||url===api+'/users/local-operator')return json(state.operator);
     if(url===base+'/collaborators/remote-worker/permission')return json(state.permission);
     if(url===issueUrl+'/comments'&&init.method==='POST'){
+      if(state.postRefused)return json({message:'PRIVATE RAW API DATA'},403);
       state.mutations++;
       const data=JSON.parse(init.body);
       const c=comment(51,22,data.body);state.comments.set(51,c);
@@ -369,4 +370,12 @@ test('authenticated schema preflight fences old serving schema and never sends m
  assert.equal(tools.length,2);assert.ok(tools.every(x=>x[0].endsWith('/v1/tools')&&x[1]==='GET'));
  assert.equal((await server.mailbox.inbox('dot')).length,0);
  await server.stop();
+});
+test('known HTTP refusal reports only endpoint stage/status and retains no-retry reservation',async t=>{
+ const f=fixture(t);f.state.postRefused=true;
+ await assert.rejects(f.relay.export(123,true),e=>e.message==='github_request_refused_export_comment_403'&&!e.message.includes('PRIVATE RAW API DATA'));
+ f.state.postRefused=false;
+ await assert.rejects(f.relay.export(123,true),/export_indeterminate_use_adopt_export/);
+ assert.equal(f.state.requests.filter(x=>x[0]===issueUrl+'/comments'&&x[1]==='POST').length,1);
+ assert.equal(f.state.mutations,0);
 });

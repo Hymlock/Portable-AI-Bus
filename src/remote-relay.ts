@@ -127,6 +127,16 @@ export class RemoteRelay {
     this.issueUrl=API+this.senderBase+'/issues/'+this.cfg.issue;
     this.client=runtime.fetch??fetch;this.bus=runtime.call??callSeatTool;this.assertFeature=runtime.assertFeature??assertPreserveBatonSupport;
   }
+  private githubStage(route:string,method:'GET'|'POST'):string{
+    const mailbox=this.senderBase+'/issues/'+this.cfg.issue;
+    if(route===this.senderBase)return 'repository';
+    if(route===mailbox)return 'mailbox';
+    if(route===mailbox+'/comments'&&method==='POST')return 'export_comment';
+    if(route.startsWith(this.senderBase+'/issues/comments/'))return 'read_comment';
+    if(route==='/user'||route.startsWith('/users/'))return 'operator_identity';
+    if(route.startsWith(this.senderBase+'/collaborators/')&&route.endsWith('/permission'))return 'worker_permission';
+    return 'request';
+  }
   private async github(route:string,method:'GET'|'POST'='GET',body?:Row):Promise<Row>{
     // Fixed GitHub API host and version; never follow redirects or URLs in
     // comments/response links. Bound bytes and elapsed time, no raw errors.
@@ -136,7 +146,7 @@ export class RemoteRelay {
         Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
         Authorization:'Bearer '+this.token,...(method==='POST'?{'Content-Type':'application/json'}:{})
       },...(body?{body:JSON.stringify(body)}:{})});
-      invariant(response.status===(method==='POST'?201:200),'github_request_refused_'+String(response.status));
+      invariant(response.status===(method==='POST'?201:200),'github_request_refused_'+this.githubStage(route,method)+'_'+String(response.status));
       const size=response.headers.get('content-length');
       invariant(size===null||(+size>=0&&+size<=MAX_API),'github_response_too_large');
       const reader=response.body?.getReader();invariant(reader,'github_response_empty');
@@ -150,7 +160,7 @@ export class RemoteRelay {
       const result=obj(JSON.parse(Buffer.concat(pieces).toString('utf8')));invariant(result,'github_invalid_response');return result;
     }catch(e){
       const m=(e as Error)?.message;
-      if(typeof m==='string'&&/^github_(request_refused_\d{3}|response_too_large|response_empty|invalid_response)$/.test(m))throw e;
+      if(typeof m==='string'&&/^github_(request_refused_(repository|mailbox|export_comment|read_comment|operator_identity|worker_permission|request)_\d{3}|response_too_large|response_empty|invalid_response)$/.test(m))throw e;
       throw new Error('github_request_indeterminate');
     }finally{clearTimeout(timer);}
   }
