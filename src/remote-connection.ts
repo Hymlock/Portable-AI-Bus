@@ -34,7 +34,8 @@ type VerifiedRoute = {
 type OperatorVerification = {
   schemaVersion: 1; kind: 'operator-connection-verification'; probeId: string; seat: string; assignmentId: string;
   workState: Work; routes: VerifiedRoute[];
-  budget: { windowSeconds: number; maxWakeAttempts: number; maxConsecutiveFailures: number; targetActiveSeconds: number };
+  budget: { acceptedAt: string; windowSeconds: number; maxWakeAttempts: number; wakeAttemptsUsed: number;
+    maxConsecutiveFailures: number; consecutiveFailures: number; targetActiveSeconds: number };
 };
 type PlannedRoute = {
   wake: Wake; inbound: Method; outbound: Method; operatorEvidenceRef: string;
@@ -137,7 +138,13 @@ export function parseCapabilityReport(value: unknown, probe: ConnectionProbe): C
 function parseVerification(value: unknown, probe: ConnectionProbe, now: number): OperatorVerification {
   const v = object(value, ['schemaVersion','kind','probeId','seat','assignmentId','workState','routes','budget'], 'operator verification');
   const h = header(v, 'operator-connection-verification'); bind(h, probe);
-  const b = object(v.budget, ['windowSeconds','maxWakeAttempts','maxConsecutiveFailures','targetActiveSeconds'], 'operator budget');
+  const b = object(v.budget, ['acceptedAt','windowSeconds','maxWakeAttempts','wakeAttemptsUsed',
+    'maxConsecutiveFailures','consecutiveFailures','targetActiveSeconds'], 'operator budget');
+  const acceptedAt = time(b.acceptedAt, 'budget.acceptedAt');
+  if (Date.parse(acceptedAt) < Date.parse(probe.issuedAt) || Date.parse(acceptedAt) > now)
+    fail('budget acceptance outside current probe');
+  const maxWakeAttempts = int(b.maxWakeAttempts, 1, 1000, 'maxWakeAttempts');
+  const maxConsecutiveFailures = int(b.maxConsecutiveFailures, 1, 10, 'maxConsecutiveFailures');
   if (!Array.isArray(v.routes) || v.routes.length > 12) fail('operator routes');
   const seen = new Set<string>();
   const routes = v.routes.map((entry): VerifiedRoute => {
@@ -155,9 +162,9 @@ function parseVerification(value: unknown, probe: ConnectionProbe, now: number):
     return item;
   });
   return { schemaVersion: 1, kind: 'operator-connection-verification', ...h, workState: oneOf(v.workState, WORK, 'workState'), routes,
-    budget: { windowSeconds: int(b.windowSeconds, 60, 86400, 'windowSeconds'),
-      maxWakeAttempts: int(b.maxWakeAttempts, 1, 1000, 'maxWakeAttempts'),
-      maxConsecutiveFailures: int(b.maxConsecutiveFailures, 1, 10, 'maxConsecutiveFailures'),
+    budget: { acceptedAt, windowSeconds: int(b.windowSeconds, 60, 86400, 'windowSeconds'),
+      maxWakeAttempts, wakeAttemptsUsed: int(b.wakeAttemptsUsed, 0, maxWakeAttempts, 'wakeAttemptsUsed'),
+      maxConsecutiveFailures, consecutiveFailures: int(b.consecutiveFailures, 0, maxConsecutiveFailures, 'consecutiveFailures'),
       targetActiveSeconds: int(b.targetActiveSeconds, 60, 300, 'targetActiveSeconds') } };
 }
 export function planRemoteConnection(probeInput: unknown, responseInput: unknown, operatorVerificationInput?: unknown, now = Date.now()) {
@@ -169,6 +176,20 @@ export function planRemoteConnection(probeInput: unknown, responseInput: unknown
   // response. The CLI does not authenticate an external caller nor verify evidence itself.
   const verification = operatorVerificationInput === undefined ? undefined : parseVerification(operatorVerificationInput, probe, now);
   const advisory: string[] = [];
+  // This is the operator's immutable accepted-work window, NOT a lease renewed by
+  // evaluating this file. Replanning must use persisted usage from the real host.
+  const authorizationWindow = verification ? {
+    acceptedAt: verification.budget.acceptedAt,
+    expiresAt: isoNow(Date.parse(verification.budget.acceptedAt) + verification.budget.windowSeconds * 1000),
+    remainingWindowSeconds: Math.max(0, Math.floor((Date.parse(verification.budget.acceptedAt)
+      + verification.budget.windowSeconds * 1000 - now) / 1000)),
+    totalWakeAttempts: verification.budget.maxWakeAttempts,
+    wakeAttemptsUsed: verification.budget.wakeAttemptsUsed,
+    remainingWakeAttempts: verification.budget.maxWakeAttempts - verification.budget.wakeAttemptsUsed,
+    maxConsecutiveFailures: verification.budget.maxConsecutiveFailures,
+    consecutiveFailures: verification.budget.consecutiveFailures,
+    remainingConsecutiveFailures: verification.budget.maxConsecutiveFailures - verification.budget.consecutiveFailures
+  } : null;
   const routes: PlannedRoute[] = [];
   for (const route of verification?.routes ?? []) {
     const receive = report.messages[route.inbound], send = report.messages[route.outbound];
@@ -188,7 +209,7 @@ export function planRemoteConnection(probeInput: unknown, responseInput: unknown
       operatorEvidenceRef: route.evidenceRef, observedAt: route.observedAt, minimumSeconds, activePollSeconds });
   }
   const fitWindow = (r: PlannedRoute) => r.wake === 'manual' || !verification || verification.workState !== 'active' ||
-    (r.activePollSeconds ?? r.minimumSeconds) <= verification.budget.windowSeconds;
+    (r.activePollSeconds ?? r.minimumSeconds) <= (authorizationWindow?.remainingWindowSeconds ?? 0);
   if (routes.some(r => !fitWindow(r))) advisory.push('A provider-compatible interval exceeds the accepted wake window; that route cannot schedule recurring wakes.');
   const pick = (wake: Wake) => [...routes].filter(r => r.wake === wake && fitWindow(r))
     .sort((a,b) => a.minimumSeconds - b.minimumSeconds || a.inbound.localeCompare(b.inbound) || a.outbound.localeCompare(b.outbound))[0] ?? null;
@@ -204,6 +225,10 @@ export function planRemoteConnection(probeInput: unknown, responseInput: unknown
   } else if (work !== 'active') {
     mode = 'stopped';
     advisory.push('No active accepted work; do not wake or poll until the operator explicitly resumes.');
+  } else if (!authorizationWindow || authorizationWindow.remainingWindowSeconds === 0 ||
+      authorizationWindow.remainingWakeAttempts === 0 || authorizationWindow.remainingConsecutiveFailures === 0) {
+    mode = 'stopped';
+    advisory.push('Accepted wake window or persisted attempt/failure budget is exhausted; a replan never renews authorization.');
   } else if (event) {
     mode = 'event'; route = event;
     fallback = poll;
@@ -222,19 +247,21 @@ export function planRemoteConnection(probeInput: unknown, responseInput: unknown
     advisory.push('A verified host wake can resume a new turn; do not assume provider-side persistent execution.');
   }
   const automaticPlan = mode === 'event' || mode === 'poll';
-  const budget = automaticPlan && route && verification ? {
-    ...verification.budget, expiresAt: isoNow(now + verification.budget.windowSeconds * 1000),
-    maxWakeAttempts: Math.min(verification.budget.maxWakeAttempts,
-      Math.floor(verification.budget.windowSeconds / (route.activePollSeconds ?? route.minimumSeconds))),
+  const budget = automaticPlan && route && verification && authorizationWindow ? {
+    ...verification.budget, ...authorizationWindow,
+    // Keep maxWakeAttempts as the number of *additional* dispatches this plan may
+    // permit; totalWakeAttempts and wakeAttemptsUsed expose the original accounting.
+    maxWakeAttempts: Math.min(authorizationWindow.remainingWakeAttempts,
+      Math.floor(authorizationWindow.remainingWindowSeconds / (route.activePollSeconds ?? route.minimumSeconds))),
     stopOn: ['work completed', 'owner cancel/pause', 'bus halted', 'connection lost or verification stale', 'wake budget exhausted', 'failure budget exhausted', 'authorization changed']
   } : null;
   return {
     schemaVersion: 1, kind: 'remote-connection-plan', checkedAt, probeId: probe.probeId, seat: probe.seat,
-    assignmentId: probe.assignmentId, workState: work, mode, route, fallback, budget,
+    assignmentId: probe.assignmentId, workState: work, mode, route, fallback, budget, authorizationWindow,
     // Self-report and operator observation remain separately labelled. No remote report can
     // populate this verified-route list, or authorize a model launch.
     remoteReported: report, operatorObservedRoutes: routes, advisory,
-    authority: 'advisory plan only; external dispatch/session control requires separate authorized host integration'
+    authority: 'advisory plan only; authorized host must persist attempt/failure usage and original acceptance time across replans'
   };
 }
 

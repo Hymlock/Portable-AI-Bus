@@ -25,7 +25,7 @@ const route = (wake, min = 1, method = 'thread-message') => ({
 const verified = (routes = [], workState = 'active', budget = {}) => ({
   schemaVersion: 1, kind: 'operator-connection-verification', probeId: probe.probeId,
   seat: probe.seat, assignmentId: probe.assignmentId, workState, routes,
-  budget: { windowSeconds: 3600, maxWakeAttempts: 60, maxConsecutiveFailures: 3, targetActiveSeconds: 120, ...budget }
+  budget: { acceptedAt: new Date(NOW).toISOString(), windowSeconds: 3600, maxWakeAttempts: 60, wakeAttemptsUsed: 0, maxConsecutiveFailures: 3, consecutiveFailures: 0, targetActiveSeconds: 120, ...budget }
 });
 test('self-reported support is advisory, not a verified route or authorization', () => {
   const report = response();
@@ -114,11 +114,40 @@ test('real CLI generates bound probe and plans only explicit local verification'
   liveReport.messages['thread-message'] = 'both';
   liveReport.wake.poll = {support:'supported',minimumSeconds:60};
   const liveVerification = {...verified(), probeId:liveProbe.probeId, assignmentId:liveProbe.assignmentId,
-    routes:[{...route('poll',60), observedAt:new Date().toISOString()}]};
+    routes:[{...route('poll',60), observedAt:new Date().toISOString()}],
+    budget: {...verified().budget, acceptedAt:new Date().toISOString()}};
   const write = (name,value) => { const target=path.join(root,name); fs.writeFileSync(target,JSON.stringify(value)); return target; };
   const p=write('probe.json',liveProbe), r=write('response.json',liveReport), v=write('verified.json',liveVerification);
   assert.equal(run(['plan','--probe',p,'--response',r]).mode,'unverified');
   assert.equal(run(['plan','--probe',p,'--response',r,'--operator-verification',v]).mode,'poll');
   const invalid=spawnSync(process.execPath,[binary,'plan','--probe',p,'--response',r,'--operator-verification',r],{encoding:'utf8',windowsHide:true});
   assert.equal(invalid.status,2);
+});
+test('an unchanged accepted authorization cannot renew its wake window when replanned days later', () => {
+  const plan = planRemoteConnection(probe, response(), verified([route('poll',60)]), NOW + 8 * 86400_000);
+  assert.equal(plan.mode, 'stopped');
+  assert.equal(plan.budget, null);
+  assert.equal(plan.authorizationWindow.expiresAt, new Date(NOW + 3600_000).toISOString());
+  assert.equal(plan.authorizationWindow.remainingWindowSeconds, 0);
+});
+
+test('replanning consumes elapsed window and persisted dispatch/failure counters, never renews them', () => {
+  const verification = verified([route('poll',60)], 'active', {maxWakeAttempts: 30, wakeAttemptsUsed: 7, consecutiveFailures: 1});
+  const first = planRemoteConnection(probe, response(), verification, NOW);
+  const again = planRemoteConnection(probe, response(), verification, NOW + 10 * 60000);
+  assert.equal(first.budget.expiresAt, again.budget.expiresAt);
+  assert.equal(first.budget.maxWakeAttempts, 23);
+  assert.equal(again.budget.maxWakeAttempts, 23);
+  assert.equal(again.budget.remainingWindowSeconds, 3000);
+  assert.equal(again.budget.remainingConsecutiveFailures, 2);
+  const nearEnd = planRemoteConnection(probe, response(), verification, NOW + 55 * 60000);
+  assert.equal(nearEnd.budget.maxWakeAttempts, 2, 'remaining time and cadence cap remaining dispatches');
+  const exhausted = planRemoteConnection(probe, response(), {...verification, budget:{...verification.budget, wakeAttemptsUsed:30}}, NOW);
+  assert.equal(exhausted.mode,'stopped');
+  assert.equal(exhausted.budget,null);
+  const failed = planRemoteConnection(probe, response(), {...verification, budget:{...verification.budget, consecutiveFailures:3}}, NOW);
+  assert.equal(failed.mode,'stopped');
+  const missing = {...verification, budget:{...verification.budget}};
+  delete missing.budget.acceptedAt;
+  assert.throws(() => planRemoteConnection(probe,response(),missing,NOW),/operator budget/);
 });
