@@ -84,7 +84,9 @@ test('one exact approved assignment, one externally labeled note; replay idempot
  assert.equal(f.state.requests.length,0);
  const a=await f.relay.export(123,true);
  assert.equal(a.status,'exported');assert.equal(f.state.mutations,1);
- const outgoing=JSON.parse(f.state.comments.get(51).body.slice(tag.length));
+ const expectedMention='\n\n@remote-worker';
+ assert.ok(f.state.comments.get(51).body.endsWith(expectedMention));
+ const outgoing=JSON.parse(f.state.comments.get(51).body.slice(tag.length,-expectedMention.length));
  assert.equal(outgoing.body,f.task.body);assert.equal(outgoing.seq,123);
  assert.equal((await f.relay.export(123,true)).status,'already-exported');
  assert.equal(f.state.mutations,1);
@@ -261,4 +263,43 @@ test('exact Claude Code attribution accepted, modified footer or adjacent traili
  // No equivalent exception for the local operator's assignment comment.
  f.state.comments.get(51).body+=footer;
  await assert.rejects(f.relay.export(123,true),/assignment_comment_digest_mismatch/);
+});
+test('new export includes exactly the verified worker mention; arbitrary assignment mentions are escaped without changing JSON data',async t=>{
+ const f=fixture(t);
+ f.task.subject='@elsewhere review @remote-worker';
+ f.task.body='Keep this literal text: @remote-worker and @unapproved-account or name@example.com';
+ const a=await f.relay.export(123,true);
+ const raw=f.state.comments.get(51).body,mention='\n\n@remote-worker';
+ assert.ok(raw.endsWith(mention));
+ assert.equal((raw.match(/@/g)||[]).length,1);
+ const assignment=JSON.parse(raw.slice(tag.length,-mention.length));
+ assert.equal(assignment.subject,f.task.subject);
+ assert.equal(assignment.body,f.task.body);
+ assert.equal(assignment.assignment,a.assignment);
+ assert.equal((await f.relay.export(123,true)).status,'already-exported');
+ assert.equal(f.state.mutations,1);
+ // A valid author cannot substitute a different footer or extra command.
+ f.state.comments.get(51).body=raw+'\n@elsewhere';
+ await assert.rejects(f.relay.export(123,true),/assignment_comment_digest_mismatch/);
+ assert.equal(f.state.mutations,1);
+});
+test('pre-notification legacy export remains byte-exact and importable without edit or repost',async t=>{
+ const f=fixture(t),a=await f.relay.export(123,true);
+ const mention='\n\n@remote-worker';
+ const legacy=f.state.comments.get(51).body.slice(0,-mention.length);
+ f.state.comments.get(51).body=legacy;
+ const journal=path.join(f.root,'.ai-bus','runtime','remote-relay');
+ // Represent a genuinely old reservation/receipt, whose digest covered the
+ // then-exact legacy comment. Do not change the assignment identity.
+ for(const name of fs.readdirSync(journal).filter(n=>n.startsWith('export-'))){
+   const file=path.join(journal,name),record=JSON.parse(fs.readFileSync(file,'utf8'));
+   record.digest=digest(legacy);
+   fs.writeFileSync(file,JSON.stringify(record));
+ }
+ assert.equal((await f.relay.export(123,true)).status,'already-exported');
+ assert.equal((await f.relay.adoptExport(123,51,true)).status,'adopted-export');
+ const id=f.reply(a.assignment);
+ assert.equal((await f.relay.importResponse(123,id,true)).status,'imported');
+ assert.equal(f.state.mutations,1);
+ assert.equal(f.state.sends.length,1);
 });

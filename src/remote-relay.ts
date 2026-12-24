@@ -178,9 +178,15 @@ export class RemoteRelay {
     const assignment=hash(JSON.stringify([this.configHash,seq,m.createdAt,m.subject,m.body]));
     return {assignment,originKey:hash(JSON.stringify([this.cfg.seat,this.cfg.recipient,seq,m.createdAt])),seq,subject:m.subject,body:m.body};
   }
-  private envelope(d:Data):string{
-    const body=TAG+JSON.stringify({schemaVersion:1,type:'assignment',assignment:d.assignment,
+  private envelope(d:Data,notify=true):string{
+    const json=JSON.stringify({schemaVersion:1,type:'assignment',assignment:d.assignment,
       seq:d.seq,bridge:this.cfg.bridge,seat:this.cfg.seat,subject:d.subject,body:d.body});
+    // Encode every assignment-supplied literal @ as an equivalent JSON escape.
+    // The only raw mention is the pinned, currently verified worker login.
+    // GitHub bot accounts are not valid user-mention targets; preserve their
+    // existing opt-in transport without accidentally notifying the base name.
+    const mention=notify&&!this.cfg.workerLogin.endsWith('[bot]')?'\n\n@'+this.cfg.workerLogin:'';
+    const body=TAG+(notify?json.replace(/@/g,'\\u0040'):json)+mention;
     invariant(Buffer.byteLength(body)<=MAX_TEXT,'encoded_assignment_too_large');return body;
   }
   private verifyComment(c:Row,actor:number,commentId?:number):string{
@@ -194,31 +200,41 @@ export class RemoteRelay {
     invariant(positive(id),'invalid_comment_id');return this.github(this.senderBase+'/issues/comments/'+id);
   }
   private exportNames(d:Data){return {reserve:'export-'+d.originKey+'.json',posted:'export-'+d.originKey+'-posted.json'};}
-  private exportRecord(d:Data):ExportRecord{
-    return {schemaVersion:1,config:this.configHash,assignment:d.assignment,seq:d.seq,digest:hash(this.envelope(d))};
+  private exportRecord(d:Data,notify=true):ExportRecord{
+    return {schemaVersion:1,config:this.configHash,assignment:d.assignment,seq:d.seq,digest:hash(this.envelope(d,notify))};
   }
-  private async validatePosted(c:Row,d:Data,id?:number):Promise<number>{
+  private existingExport(d:Data,prior:Row|undefined,mismatchCode='missing_or_mismatched_export_reservation'):{record:ExportRecord;notify:boolean}{
+    // Existing reservations are immutable. Earlier comments had no notification
+    // suffix; retain that exact authenticated digest without reposting or editing.
+    const legacy=this.exportRecord(d,false);
+    if(equalRecord(prior,legacy))return {record:legacy,notify:false};
+    const current=this.exportRecord(d,true);
+    invariant(equalRecord(prior,current),mismatchCode);
+    return {record:current,notify:true};
+  }
+  private async validatePosted(c:Row,d:Data,id?:number,notify=true):Promise<number>{
     const body=this.verifyComment(c,this.cfg.operatorId,id);
-    invariant(body===this.envelope(d),'assignment_comment_digest_mismatch');return c.id as number;
+    invariant(body===this.envelope(d,notify),'assignment_comment_digest_mismatch');return c.id as number;
   }
   // An explicit export publishes ONE current task/handoff. Never marks it read.
   async export(seq:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_export_confirmation_required');
     await this.verifyDestination();await this.verifyOperator();await this.verifyWorker();
-    const d=await this.pending(seq), names=this.exportNames(d), record=this.exportRecord(d);
+    const d=await this.pending(seq), names=this.exportNames(d);
     const j=new Journal(this.root);
     const prior=j.read(names.reserve);
     invariant(prior||!j.read(names.posted),'orphan_export_receipt_hold');
     if(prior) {
-      invariant(equalRecord(prior,record),'export_reservation_mismatch');
+      const {record,notify}=this.existingExport(d,prior,'export_reservation_mismatch');
       const posted=j.read(names.posted);
       if(posted&&positive(posted.commentId)){
         invariant(equalRecord(posted,{...record,commentId:posted.commentId}),'posted_receipt_mismatch');
-        await this.validatePosted(await this.comment(posted.commentId),d,posted.commentId);
+        await this.validatePosted(await this.comment(posted.commentId),d,posted.commentId,notify);
         return {status:'already-exported',assignment:d.assignment,commentId:posted.commentId};
       }
       throw new Error('export_indeterminate_use_adopt_export');
     }
+    const record=this.exportRecord(d);
     invariant(j.create(names.reserve,record),'export_already_reserved');
     // On timeout, leave the immutable reservation. A human can adopt a
     // verified comment ID, never silently post another assignment.
@@ -230,20 +246,20 @@ export class RemoteRelay {
   async adoptExport(seq:number,commentId:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_adopt_confirmation_required');
     await this.verifyDestination();await this.verifyOperator();await this.verifyWorker();
-    const d=await this.pending(seq), names=this.exportNames(d), record=this.exportRecord(d),j=new Journal(this.root);
-    invariant(equalRecord(j.read(names.reserve),record),'missing_or_mismatched_export_reservation');
-    await this.validatePosted(await this.comment(commentId),d,commentId);
+    const d=await this.pending(seq), names=this.exportNames(d),j=new Journal(this.root);
+    const {record,notify}=this.existingExport(d,j.read(names.reserve));
+    await this.validatePosted(await this.comment(commentId),d,commentId,notify);
     invariant(j.create(names.posted,{...record,commentId})||equalRecord(j.read(names.posted),{...record,commentId}),'posted_receipt_mismatch');
     return {status:'adopted-export',assignment:d.assignment,commentId};
   }
   private async response(seq:number,commentId:number) {
     await this.verifyDestination();await this.verifyOperator();await this.verifyWorker();
-    const d=await this.pending(seq), names=this.exportNames(d), record=this.exportRecord(d),j=new Journal(this.root);
-    invariant(equalRecord(j.read(names.reserve),record),'missing_or_mismatched_export_reservation');
+    const d=await this.pending(seq), names=this.exportNames(d),j=new Journal(this.root);
+    const {record,notify}=this.existingExport(d,j.read(names.reserve));
     const posted=j.read(names.posted);
     invariant(posted&&positive(posted.commentId)&&equalRecord(posted,{...record,commentId:posted.commentId}),'missing_or_mismatched_export_receipt');
     const outgoing=await this.comment(posted.commentId);
-    await this.validatePosted(outgoing,d,posted.commentId);
+    await this.validatePosted(outgoing,d,posted.commentId,notify);
     const c=await this.comment(commentId);
     const content=this.verifyComment(c,this.cfg.workerId,commentId);
     invariant(Date.parse(String(c.created_at))>=Date.parse(String(outgoing.created_at))&&commentId!==posted.commentId,'response_predates_assignment');
