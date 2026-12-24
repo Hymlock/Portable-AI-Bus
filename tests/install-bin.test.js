@@ -26,6 +26,7 @@ function fixture(t) {
     ['dist/capabilities.js', 'capabilities.js'],
     ['dist/jobs.js', 'jobs.js'],
     ['dist/outcome-eval.js', 'outcome-eval.js'],
+  ['dist/remote-relay.js', 'remote-relay.js'],
     ['dist/harness.js', 'harness.js'],
     ['dist/worker-client.js', 'worker-client.js'],
     ['dist/workspace-key.js', 'workspace-key.js'],
@@ -121,7 +122,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 12);
+  assert.equal(Object.keys(manifest.files).length, 13);
   assert.equal(Object.keys(manifest.scripts).length, 7);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));
 });

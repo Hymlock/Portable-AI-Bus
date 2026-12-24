@@ -22,7 +22,7 @@ Portable AI Bus coordinates independently funded model seats and deterministic t
 
 ## Remote workers
 
-The local harness remains loopback-only. Remote seats should use an authenticated exchange with repository/file permissions appropriate to the assignment, rather than directly operating the user's desktop. The worker uses its own provider allowance to reason, code and review. A local allowlisted tool can execute a separately approved deterministic task and return a scoped result without a model call. Remote reports and external messages are inputs to verify, never execution authority. Email can carry a notification; sender display names or From headers alone are not authentication. Do not expose private workspace content in a public issue or log.
+The [optional remote relay](REMOTE-RELAY.md) provides explicit authenticated GitHub export/import. The local harness remains loopback-only. Remote seats should use an authenticated exchange with repository/file permissions appropriate to the assignment, rather than directly operating the user's desktop. The worker uses its own provider allowance to reason, code and review. A local allowlisted tool can execute a separately approved deterministic task and return a scoped result without a model call. Remote reports and external messages are inputs to verify, never execution authority. Email can carry a notification; sender display names or From headers alone are not authentication. Do not expose private workspace content in a public issue or log.
 
 ## Upgrade existing projects
 

@@ -73,6 +73,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.writeFile(path.join(repo, 'dist', 'capabilities.js'), 'capabilities');
   await fsp.writeFile(path.join(repo, 'dist', 'jobs.js'), 'jobs');
   await fsp.writeFile(path.join(repo, 'dist', 'outcome-eval.js'), 'outcome-eval');
+  await fsp.writeFile(path.join(repo, 'dist', 'remote-relay.js'), 'remote-relay');
   await fsp.writeFile(path.join(repo, 'dist', 'harness.js'), 'harness');
   await fsp.writeFile(path.join(repo, 'dist', 'worker-client.js'), 'worker-client');
   await fsp.writeFile(path.join(repo, 'dist', 'workspace-key.js'), 'workspace-key');
@@ -93,6 +94,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/jobs.js',
     '.ai-bus/bin/mailbox.js',
     '.ai-bus/bin/outcome-eval.js',
+    '.ai-bus/bin/remote-relay.js',
     '.ai-bus/bin/skse-devkit.js',
     '.ai-bus/bin/tool-catalog.defaults.json',
     '.ai-bus/bin/tool-catalog.js',
@@ -102,7 +104,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   ]);
   // Contents too: a count-preserving wrong mapping would otherwise pass.
   for (const [file, expected] of [['harness.js', 'harness'], ['worker-client.js', 'worker-client'],
-                                  ['workspace-key.js', 'workspace-key'], ['jobs.js','jobs'], ['outcome-eval.js','outcome-eval']]) {
+                                  ['workspace-key.js', 'workspace-key'], ['jobs.js','jobs'], ['outcome-eval.js','outcome-eval'], ['remote-relay.js','remote-relay']]) {
     assert.equal(fs.readFileSync(path.join(root, '.ai-bus', 'bin', file), 'utf8'), expected,
       `${file} staged from the wrong source`);
   }
@@ -126,7 +128,7 @@ test('coordination bootstrap upgrades only the exact legacy default capability t
   assert.equal(await fsp.readFile(path.join(root, '.ai-bus', 'capabilities.json'), 'utf8'), current);
   // Exercise the real compiled dependency graph, not only a hand-maintained filename list.
   // Importing these modules must work in a fresh root without a checkout node_modules tree.
-  for (const name of ['harness.js', 'mailbox.js', 'worker-client.js', 'jobs.js', 'outcome-eval.js']) {
+  for (const name of ['harness.js', 'mailbox.js', 'worker-client.js', 'jobs.js', 'outcome-eval.js', 'remote-relay.js']) {
     assert.doesNotThrow(() => require(path.join(root, '.ai-bus', 'bin', name)));
   }
 });

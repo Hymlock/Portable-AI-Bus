@@ -4,7 +4,7 @@
 // This does not infer provenance from the untrusted destination manifest or mutate any state.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const SOURCES={'tool-catalog.js':'bin/tool-catalog.js','tool-catalog.defaults.json':'templates/tool-catalog.json','mailbox.js':'dist/mailbox.js','evidence.js':'dist/evidence.js','claim-walk.js':'dist/claim-walk.js','capabilities.js':'dist/capabilities.js','jobs.js':'dist/jobs.js','outcome-eval.js':'dist/outcome-eval.js','harness.js':'dist/harness.js','worker-client.js':'dist/worker-client.js','workspace-key.js':'dist/workspace-key.js','skse-devkit.js':'dist/adapters/skse-devkit.js'};
+const SOURCES={'tool-catalog.js':'bin/tool-catalog.js','tool-catalog.defaults.json':'templates/tool-catalog.json','mailbox.js':'dist/mailbox.js','evidence.js':'dist/evidence.js','claim-walk.js':'dist/claim-walk.js','capabilities.js':'dist/capabilities.js','jobs.js':'dist/jobs.js','outcome-eval.js':'dist/outcome-eval.js','remote-relay.js':'dist/remote-relay.js','harness.js':'dist/harness.js','worker-client.js':'dist/worker-client.js','workspace-key.js':'dist/workspace-key.js','skse-devkit.js':'dist/adapters/skse-devkit.js'};
 const CORE=Object.keys(SOURCES);
 const SCRIPTS=['bus-up.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js'];
 const SHA=/^[0-9a-f]{64}$/i,COMMIT=/^[0-9a-f]{40}$/i;

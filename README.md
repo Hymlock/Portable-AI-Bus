@@ -447,4 +447,3 @@ inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
 - Treat a heartbeat as evidence of goal progress or automatically restart a stopped worker
 - Run unbounded autonomous agent loops in the background
 - Claim that offscreen Skyrim simulation is solved (Ensouled product docs are separate)
-
