@@ -278,8 +278,15 @@ export async function callSeatTool(
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/.test(requestId)) throw new Error('Invalid requestId.');
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Harness tool input must be a JSON object.');
   const connection = await discoverConnection(options);
+  // A legacy server silently drops an unknown informational-send flag. Verify
+  // the advertised boolean on this exact discovered authenticated endpoint
+  // before this side effect, not against a cached schema or another instance.
+  if (name === 'mailbox_send' && input.preserveBaton === true) {
+    await verifyPreserveBatonSupport(connection, options, runtime);
+  }
   const value = await requestJson(connection, '/v1/tool', {
     method: 'POST',
+    redirect: 'error',
     body: JSON.stringify({ requestId, name, input }),
     signal: options.signal
   }, runtime, bounded(options.requestTimeoutMs ?? CONTROL_REQUEST_TIMEOUT_MS, 100, MAX_TOOL_REQUEST_TIMEOUT_MS, 'requestTimeoutMs'));
@@ -288,6 +295,23 @@ export async function callSeatTool(
   return { instanceId: connection.instanceId, requestId, result: value.result };
 }
 
+/** Check the live authenticated schema before reserving an informational send. */
+export async function assertPreserveBatonSupport(options: WorkerClientOptions, runtime: WorkerClientRuntime = {}): Promise<void> {
+  validateSeatOptions(options);
+  const connection = await discoverConnection(options);
+  await verifyPreserveBatonSupport(connection, options, runtime);
+}
+async function verifyPreserveBatonSupport(connection: Connection, options: WorkerClientOptions, runtime: WorkerClientRuntime): Promise<void> {
+  const value = await requestJson(connection, '/v1/tools', {
+    method: 'GET', redirect: 'error', signal: options.signal
+  }, runtime, CONTROL_REQUEST_TIMEOUT_MS);
+  const definitions = Array.isArray(value.tools) ? value.tools : [];
+  const matching = definitions.filter(x => x && typeof x === 'object' && x.name === 'mailbox_send');
+  if (value.protocolVersion !== 1 || matching.length !== 1 ||
+      matching[0]?.inputSchema?.properties?.preserveBaton?.type !== 'boolean') {
+    throw new Error('serving_harness_preserve_baton_unsupported');
+  }
+}
 async function discoverConnection(options: WorkerClientOptions): Promise<Connection> {
   throwIfAborted(options.signal);
   const root = path.resolve(options.root);

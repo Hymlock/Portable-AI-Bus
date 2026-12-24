@@ -7,7 +7,7 @@ const crypto=require('node:crypto');
 require('./helpers/require-fresh-dist')();
 const {RemoteRelay,parseRelayConfig}=require('../dist/remote-relay');
 const {HarnessServer}=require('../dist/harness');
-const {callSeatTool}=require('../dist/worker-client');
+const {assertPreserveBatonSupport,callSeatTool}=require('../dist/worker-client');
 const api='https://api.github.com',repo='owner/private-task',base=api+'/repos/'+repo;
 const issueUrl=base+'/issues/7';
 const stamp='2026-12-24T20:00:00Z';
@@ -16,14 +16,14 @@ const config={schemaVersion:1,bridge:'private-bridge-0001',repo,repoId:123,issue
 const token='fictional-test-token-nonsecret';
 const tag='PAB-RELAY/1\n';
 const digest=x=>crypto.createHash('sha256').update(x).digest('hex');
-function fixture(t,override={}) {
+function fixture(t,override={},relayConfig=config) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'pab-relay-fixture-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const task={schema:1,seq:123,createdAt:stamp,from:'dot',to:'duet',kind:'task',subject:'Only this synthetic assignment',body:'Review sample output.',read:false};
   const state={repo:{id:123,full_name:repo,private:true,visibility:'private'},
     issue:{id:456,number:7,url:issueUrl,state:'open',locked:false},
     operator:{id:22,login:'local-operator'},permission:{permission:'write',user:{id:11,login:'remote-worker'}},
-    comments:new Map(),requests:[],sends:[],mutations:0,failPost:false,failSend:false,task,...override};
+    comments:new Map(),requests:[],sends:[],mutations:0,failPost:false,failSend:false,featureAvailable:true,task,...override};
   function comment(id,user,body,extra={}){
     return {id,user:{id:user,login:user===11?'remote-worker':'local-operator'},body,issue_url:issueUrl,created_at:stamp,updated_at:stamp,...extra};
   }
@@ -69,13 +69,17 @@ function fixture(t,override={}) {
     }
     return {result};
   };
-  const relay=new RemoteRelay(root,config,token,{fetch,call});
+  const assertFeature=async opts=>{
+    assert.equal(opts.root,root);assert.equal(opts.seat,'duet');
+    if(!state.featureAvailable)throw new Error('serving_harness_preserve_baton_unsupported');
+  };
+  const relay=new RemoteRelay(root,relayConfig,token,{fetch,call,assertFeature});
   const reply=(assignment,id=61,options={})=>{
     state.comments.set(id,comment(id,options.user??11,tag+JSON.stringify({
       schemaVersion:1,type:'response',assignment,kind:'result',body:'Synthetic review: unverified, inspect evidence.',...options.envelope
     }),options.comment));return id;
   };
-  return {root,state,task,fetch,call,relay,reply};
+  return {root,state,task,fetch,call,relay,reply,assertFeature};
 }
 
 test('one exact approved assignment, one externally labeled note; replay idempotent',async t=>{
@@ -182,7 +186,7 @@ test('ambiguous local send must adopt exact durable harness receipt, never send 
 
 test('a new bridge configuration cannot repost same pending assignment; strict config rejects secret fields',async t=>{
  const f=fixture(t);await f.relay.export(123,true);
- const other=new RemoteRelay(f.root,{...config,bridge:'different-bridge-0002'},token,{fetch:f.fetch,call:f.call});
+ const other=new RemoteRelay(f.root,{...config,bridge:'different-bridge-0002'},token,{fetch:f.fetch,call:f.call,assertFeature:f.assertFeature});
  await assert.rejects(other.export(123,true),/reservation_mismatch/);
  assert.equal(f.state.mutations,1);
  assert.throws(()=>parseRelayConfig({...config,token:'not allowed'}),/invalid_config_fields/);
@@ -197,13 +201,13 @@ test('actual authenticated local harness, fake GitHub, exact mail retained and e
  t.after(async()=>{await server.stop();});
  const m=await server.mailbox.send({from:'dot',to:'duet',kind:'task',subject:'fixture work',body:'Review fixture evidence only'});
  const calls=(opts,name,input,requestId)=>callSeatTool({...opts,credentialsDir:credentials},name,input,requestId);
- const relay=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:calls});
+ const relay=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:calls,assertFeature:opts=>assertPreserveBatonSupport({...opts,credentialsDir:credentials})});
  const a=await relay.export(m.seq,true);
  await server.mailbox.send({from:'dot',to:'third',kind:'task',subject:'third-seat work',body:'Hold existing decision baton'});
- const before=(await server.mailbox.status()).baton;
  const id=f.reply(a.assignment);
+ const before=(await server.mailbox.snapshot()).baton;
  const result=await relay.importResponse(m.seq,id,true);
- assert.deepEqual((await server.mailbox.status()).baton,before);
+ assert.deepEqual((await server.mailbox.snapshot()).baton,before);
  const local=(await server.mailbox.inbox('dot')).find(x=>x.seq===result.mailSeq);
  assert.equal(local.from,'duet');assert.match(local.body,/externally supplied report/);
  assert.equal((await server.mailbox.inbox('duet')).some(x=>x.seq===m.seq),true);
@@ -302,4 +306,65 @@ test('pre-notification legacy export remains byte-exact and importable without e
  assert.equal((await f.relay.importResponse(123,id,true)).status,'imported');
  assert.equal(f.state.mutations,1);
  assert.equal(f.state.sends.length,1);
+});
+test('explicit pull request mailbox uses pinned issue comment routes, rejects implicit issue/PR and cross-target mismatch',async t=>{
+ const pr={url:base+'/pulls/7'};
+ const legacy=fixture(t);legacy.state.issue.pull_request=pr;
+ await assert.rejects(legacy.relay.export(123,true),/mailbox_kind_or_pull_request_mismatch/);
+ assert.equal(legacy.state.mutations,0);
+ assert.deepEqual(parseRelayConfig(config),config);
+ assert.equal(Object.hasOwn(parseRelayConfig(config),'mailboxKind'),false);
+ const issue=fixture(t,{}, {...config,mailboxKind:'issue'});issue.state.issue.pull_request=pr;
+ await assert.rejects(issue.relay.export(123,true),/mailbox_kind_or_pull_request_mismatch/);
+ const f=fixture(t,{}, {...config,mailboxKind:'pull_request'});
+ await assert.rejects(f.relay.export(123,true),/mailbox_kind_or_pull_request_mismatch/);
+ f.state.issue.pull_request={url:base+'/pulls/8'};
+ await assert.rejects(f.relay.export(123,true),/mailbox_kind_or_pull_request_mismatch/);
+ f.state.issue.pull_request=pr;f.state.issue.state='closed';
+ await assert.rejects(f.relay.export(123,true),/issue_identity_or_status_mismatch/);
+ f.state.issue.state='open';f.state.issue.locked=true;
+ await assert.rejects(f.relay.export(123,true),/issue_identity_or_status_mismatch/);
+ f.state.issue.locked=false;
+ const a=await f.relay.export(123,true);
+ assert.equal(a.status,'exported');
+ const id=f.reply(a.assignment);
+ assert.equal((await f.relay.importResponse(123,id,true)).status,'imported');
+ assert.equal(f.state.mutations,1);assert.equal(f.state.sends.length,1);
+ assert.ok(f.state.requests.some(x=>x[0]===issueUrl+'/comments'&&x[1]==='POST'));
+ assert.ok(!f.state.requests.some(x=>x[0].includes('/pulls/')));
+ assert.throws(()=>parseRelayConfig({...config,mailboxKind:'discussion'}),/invalid_mailbox_kind/);
+});
+test('legacy serving harness refuses before import reservation, then retry after feature appears',async t=>{
+ const f=fixture(t);const a=await f.relay.export(123,true);const id=f.reply(a.assignment);
+ f.state.featureAvailable=false;
+ await assert.rejects(f.relay.importResponse(123,id,true),/serving_harness_preserve_baton_unsupported/);
+ assert.equal(f.state.sends.length,0);
+ assert.ok(!fs.existsSync(path.join(f.root,'.ai-bus','runtime','remote-relay','import-123-'+id+'.json')));
+ f.state.featureAvailable=true;
+ assert.equal((await f.relay.importResponse(123,id,true)).status,'imported');
+ assert.equal(f.state.sends.length,1);
+});
+test('authenticated schema preflight fences old serving schema and never sends mutation',async t=>{
+ const f=fixture(t),credentials=path.join(f.root,'.fixture-credentials');
+ const server=new HarnessServer(f.root,{credentialsDir:credentials});
+ await server.mailbox.ensureInitialized(['dot','duet']);await server.start(0);
+ t.after(async()=>await server.stop());
+ const tools=[];
+ const runtime={fetch:async(url,init)=>{
+   assert.ok(String(url).startsWith('http://127.0.0.1:'));
+   assert.match(new Headers(init.headers).get('authorization'),/^Bearer pab1\.duet\./);
+   tools.push([url,init.method]);
+   // Simulate an old server that advertises mailbox_send but silently drops
+   // preserveBaton (the exact legacy failure mode). All real sends prohibited.
+   if(String(url).endsWith('/v1/tools'))return new Response(JSON.stringify({ok:true,protocolVersion:1,tools:[
+     {name:'mailbox_send',inputSchema:{properties:{keepBaton:{type:'boolean'}}}}
+   ]}),{status:200});
+   throw new Error('unexpected mutation');
+ }};
+ const options={root:f.root,seat:'duet',credentialsDir:credentials};
+ await assert.rejects(assertPreserveBatonSupport(options,runtime),/serving_harness_preserve_baton_unsupported/);
+ await assert.rejects(callSeatTool(options,'mailbox_send',{from:'duet',to:'dot',kind:'note',subject:'fixture',body:'fixture',preserveBaton:true},'fixture-request',runtime),/serving_harness_preserve_baton_unsupported/);
+ assert.equal(tools.length,2);assert.ok(tools.every(x=>x[0].endsWith('/v1/tools')&&x[1]==='GET'));
+ assert.equal((await server.mailbox.inbox('dot')).length,0);
+ await server.stop();
 });

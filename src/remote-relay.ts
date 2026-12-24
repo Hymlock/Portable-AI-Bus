@@ -6,15 +6,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { callSeatTool } from './worker-client';
+import { assertPreserveBatonSupport, callSeatTool } from './worker-client';
 
 type Row = Record<string, unknown>;
 export type RelayConfig = {
   schemaVersion: 1; bridge: string; repo: string; repoId: number; issue: number;
   issueId: number; workerId: number; workerLogin: string; operatorId: number; operatorLogin: string;
-  tokenKind: 'user' | 'installation'; seat: string; recipient: string;
+  tokenKind: 'user' | 'installation'; seat: string; recipient: string; mailboxKind?: 'issue' | 'pull_request';
 };
-type Runtime = {fetch?: typeof fetch; call?: typeof callSeatTool};
+type Runtime = {fetch?: typeof fetch; call?: typeof callSeatTool; assertFeature?: typeof assertPreserveBatonSupport};
 const API='https://api.github.com';
 const TAG='PAB-RELAY/1\n';
 // Claude Code's fixed attribution footer is a transport decoration, not reply content.
@@ -38,10 +38,11 @@ function safePlain(s:unknown,max=MAX_TEXT):asserts s is string {
 }
 export function parseRelayConfig(x:unknown):RelayConfig {
   const c=obj(x);
-  invariant(c&&exact(c,['schemaVersion','bridge','repo','repoId','issue','issueId','workerId','workerLogin','operatorId','operatorLogin','tokenKind','seat','recipient']),'invalid_config_fields');
+  invariant(c&&exact(c,['schemaVersion','bridge','repo','repoId','issue','issueId','workerId','workerLogin','operatorId','operatorLogin','tokenKind','seat','recipient',...(c.mailboxKind===undefined?[]:['mailboxKind'])]),'invalid_config_fields');
   invariant(c.schemaVersion===1&&typeof c.bridge==='string'&&/^[a-zA-Z0-9_-]{16,64}$/.test(c.bridge)&&typeof c.repo==='string'&&/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(c.repo)&&!c.repo.endsWith('/.')&&!c.repo.endsWith('/..'),'invalid_config_repo_or_bridge');
   invariant(positive(c.repoId)&&positive(c.issue)&&positive(c.issueId)&&positive(c.workerId)&&positive(c.operatorId)&&c.workerId!==c.operatorId&&login(c.workerLogin)&&login(c.operatorLogin)&&['user','installation'].includes(String(c.tokenKind))&&seat(c.seat)&&seat(c.recipient)&&c.seat!==c.recipient,'invalid_config_identity');
-  return {schemaVersion:1,bridge:c.bridge,repo:c.repo,repoId:c.repoId,issue:c.issue,issueId:c.issueId,workerId:c.workerId,workerLogin:c.workerLogin,operatorId:c.operatorId,operatorLogin:c.operatorLogin,tokenKind:c.tokenKind,seat:c.seat,recipient:c.recipient} as RelayConfig;
+  invariant(c.mailboxKind===undefined||c.mailboxKind==='issue'||c.mailboxKind==='pull_request','invalid_mailbox_kind');
+  return {schemaVersion:1,bridge:c.bridge,repo:c.repo,repoId:c.repoId,issue:c.issue,issueId:c.issueId,workerId:c.workerId,workerLogin:c.workerLogin,operatorId:c.operatorId,operatorLogin:c.operatorLogin,tokenKind:c.tokenKind,seat:c.seat,recipient:c.recipient,...(c.mailboxKind===undefined?{}:{mailboxKind:c.mailboxKind})} as RelayConfig;
 }
 function inside(root:string,p:string):boolean{
   const rel=path.relative(root,p);return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));
@@ -117,13 +118,14 @@ export class RemoteRelay {
   private readonly issueUrl:string;
   private readonly client:typeof fetch;
   private readonly bus:typeof callSeatTool;
+  private readonly assertFeature:typeof assertPreserveBatonSupport;
   constructor(private readonly root:string,config:unknown,private readonly token:string,runtime:Runtime={}){
     this.cfg=parseRelayConfig(config);
     invariant(typeof token==='string'&&token.trim()===token&&token.length>=12&&token.length<=4096&&!/[\r\n]/.test(token),'missing_or_invalid_token');
     this.configHash=hash(JSON.stringify(this.cfg));
     this.senderBase='/repos/'+this.cfg.repo;
     this.issueUrl=API+this.senderBase+'/issues/'+this.cfg.issue;
-    this.client=runtime.fetch??fetch;this.bus=runtime.call??callSeatTool;
+    this.client=runtime.fetch??fetch;this.bus=runtime.call??callSeatTool;this.assertFeature=runtime.assertFeature??assertPreserveBatonSupport;
   }
   private async github(route:string,method:'GET'|'POST'='GET',body?:Row):Promise<Row>{
     // Fixed GitHub API host and version; never follow redirects or URLs in
@@ -156,7 +158,14 @@ export class RemoteRelay {
     const repo=await this.github(this.senderBase);
     invariant(repo.id===this.cfg.repoId&&typeof repo.full_name==='string'&&repo.full_name.toLowerCase()===this.cfg.repo.toLowerCase()&&repo.private===true&&repo.visibility==='private','repo_identity_or_private_visibility_mismatch');
     const issue=await this.github(this.senderBase+'/issues/'+this.cfg.issue);
-    invariant(issue.id===this.cfg.issueId&&issue.number===this.cfg.issue&&issue.url===this.issueUrl&&issue.state==='open'&&!issue.pull_request&&issue.locked!==true,'issue_identity_or_status_mismatch');
+    invariant(issue.id===this.cfg.issueId&&issue.number===this.cfg.issue&&issue.url===this.issueUrl&&issue.state==='open'&&issue.locked!==true,'issue_identity_or_status_mismatch');
+    // GitHub PR conversation comments use its Issues API; a PR cannot be
+    // substituted for an issue implicitly. PR metadata must identify this
+    // very same numbered private-repository target, not cross-target data.
+    const pr=obj(issue.pull_request);
+    invariant(this.cfg.mailboxKind==='pull_request'?
+      !!pr&&pr.url===API+this.senderBase+'/pulls/'+this.cfg.issue:
+      issue.pull_request===undefined||issue.pull_request===null,'mailbox_kind_or_pull_request_mismatch');
   }
   private async verifyOperator():Promise<void>{
     const op=await this.github(this.cfg.tokenKind==='user'?'/user':'/users/'+encodeURIComponent(this.cfg.operatorLogin));
@@ -290,6 +299,10 @@ export class RemoteRelay {
       if(done&&positive(done.mailSeq)&&equalRecord(done,{...x.receipt,mailSeq:done.mailSeq}))return {status:'already-imported',commentId,mailSeq:done.mailSeq};
       throw new Error('import_indeterminate_use_adopt_import');
     }
+    // Unsupported serving harness must refuse before an import reservation or
+    // local side effect. callSeatTool repeats this preflight on the actual
+    // discovered endpoint before sending to fence a serving-instance change.
+    await this.assertFeature({root:this.root,seat:this.cfg.seat});
     invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
     const result=await this.bus({root:this.root,seat:this.cfg.seat},'mailbox_send',
       {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,preserveBaton:true},x.requestId);
