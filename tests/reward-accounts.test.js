@@ -68,11 +68,12 @@ test('specialist settlement separates actual verified artifact proof from subjec
  const proof=await f.bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:artifact.txt',statement:'sha256:'+artifactSha256});
  await delay();await f.bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
  const e=await f.bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'review:relayed-ai:accept'});
- const input={account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:rev.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'independent review'};
+ const input={account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:rev.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'independent review of actual artifact',lesson:'Repeat the verified check and disclose untested areas.'};
  await f.reward.configure({active:true,reviewers:['reviewer'],confirm:true});
  await assert.rejects(f.reward.assess({...input,artifactProofId:undefined}),/separate_artifact_proof/);
  await assert.rejects(f.reward.assess({...input,artifactProofId:e.id}),/separate_artifact_proof/);
  await assert.rejects(f.reward.assess({...input,rubric:{...input.rubric,evidence:5}}),/substantial_specialist_evidence_required/);
+ await assert.rejects(f.reward.assess({...input,lesson:undefined}),/constructive_specialist_feedback_required/);
  fs.writeFileSync(path.join(f.root,'artifact.txt'),'tampered');
  await assert.rejects(f.reward.assess(input),/artifact|digest/);
  fs.writeFileSync(path.join(f.root,'artifact.txt'),'artifact');
@@ -195,7 +196,7 @@ test('named specialist avoidable performance demerit under standing policy; inde
  const hold=await assignment('hold');
  await assert.rejects(f.reward.demerit(hold),/specialist_review_evidence_not_bound/);
  const {negativeEvidenceId:__,demeritPoints:___,lesson:____,...positiveHold}=hold;
- await f.reward.assess({...positiveHold,disposition:'valid-hold',rubric:{outcome:30,evidence:25,quality:18,efficiency:12}});
+ await f.reward.assess({...positiveHold,disposition:'valid-hold',rubric:{outcome:30,evidence:25,quality:18,efficiency:12},lesson:'Keep the justified hold and rerun the missing check.'});
  await assert.rejects(f.reward.demerit({...negative,reviewer:'worker'}),/reviewer|independent/);
  await assert.rejects(f.reward.demerit({...negative,artifactProofId:negative.evidenceId}),/separate_artifact/);
  await assert.rejects(f.reward.demerit({...negative,lesson:'Different unbound lesson'}),/avoidable_failure/);

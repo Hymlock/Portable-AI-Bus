@@ -28,7 +28,7 @@ function fixture(t){
    const proof=await bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:'+artifact,statement:'sha256:'+artifactSha256});
    await wait();await bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
    const e=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+revision.sha256,statement:'review:relayed-ai:accept'});
-   const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,artifactProofId:proof.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review',confirm:true});
+   const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,artifactProofId:proof.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review of actual artifact',lesson:'Repeat the verified check and disclose untested areas.',confirm:true});
    return {award,e,task};
   }
   async function demerit(points=10){
