@@ -72,6 +72,7 @@ test('specialist settlement separates actual verified artifact proof from subjec
  await f.reward.configure({active:true,reviewers:['reviewer'],confirm:true});
  await assert.rejects(f.reward.assess({...input,artifactProofId:undefined}),/separate_artifact_proof/);
  await assert.rejects(f.reward.assess({...input,artifactProofId:e.id}),/separate_artifact_proof/);
+ await assert.rejects(f.reward.assess({...input,rubric:{...input.rubric,evidence:5}}),/substantial_specialist_evidence_required/);
  fs.writeFileSync(path.join(f.root,'artifact.txt'),'tampered');
  await assert.rejects(f.reward.assess(input),/artifact|digest/);
  fs.writeFileSync(path.join(f.root,'artifact.txt'),'artifact');

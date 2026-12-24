@@ -211,7 +211,10 @@ export class RewardAccounts{
   const a:AssessmentEvent='demeritPoints' in input?{...common,type:'demerit',disposition:'needs-improvement',points:-input.demeritPoints,negativeEvidenceId:input.negativeEvidenceId,negativeEvidenceRefSha256:'0'.repeat(64),lesson:input.lesson}:{...common,type:'award',disposition:input.disposition,rubric:{...input.rubric},points:score(input.rubric)};
   req(account(a.account)&&seat(a.reviewer)&&a.account!=='seat:'+a.reviewer&&pos(a.workId)&&uuid(a.evidenceId)&&text(a.reason),'invalid_award_input');
   if(a.type==='demerit')req(a.account.startsWith('specialist:')&&hex(policySha256)&&Number.isSafeInteger(a.points)&&a.points>=-25&&a.points<=-1&&uuid(a.negativeEvidenceId)&&text(a.lesson)&&a.negativeEvidenceId!==a.evidenceId&&a.negativeEvidenceId!==input.artifactProofId,'invalid_demerit_input');
-  else req(['accepted','valid-rejection','valid-hold'].includes(a.disposition)&&(a.lesson===undefined||text(a.lesson)),'invalid_award_input');
+  else {
+   req(['accepted','valid-rejection','valid-hold'].includes(a.disposition)&&(a.lesson===undefined||text(a.lesson)),'invalid_award_input');
+   if(a.account.startsWith('specialist:'))req(a.rubric.evidence>=15,'substantial_specialist_evidence_required');
+  }
   const result=await this.withLock(async()=>{
    const roster=await this.roster();req(roster.seats.includes(a.reviewer),'independent_registered_reviewer_required');
    if(a.account.startsWith('seat:')){const p=this.policies().at(-1);req(p?.policy.active&&kinds(p.policy).includes('seat'),'general_seat_rewards_not_enabled');}
