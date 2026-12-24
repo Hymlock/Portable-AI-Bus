@@ -237,8 +237,14 @@ export class RemoteHostController {
       if(this.now()-r.lastPollAt<10000||this.now()<(r.nextDiscoveryAt??0)){deferred=true;continue;}
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
       if(!await this.active())return true;
-      const candidates=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
-      requireValue(Array.isArray(candidates)&&candidates.length<=50,'discovery_page_exceeds_bound');
+      const candidates=await this.discoverReceipt(r);
+      if(!candidates){
+        // Preserve this local hint across a transient backoff; definitive holds
+        // do not block other outstanding assignments. Import failures remain
+        // outside discovery isolation and retain fail-closed semantics.
+        if(r.state==='outstanding')deferred=true;
+        continue;
+      }
       // Discovery pagination must not skip otherwise verified replies; process
       // all candidates from this page, not arbitrary incoming hint metadata.
       for(const candidate of candidates)await this.acceptComment({...candidate,assignmentId:r.id});

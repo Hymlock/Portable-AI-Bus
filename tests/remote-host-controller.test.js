@@ -140,3 +140,25 @@ test('run initial timer discovery failure is contained and watch can continue',a
  c.watch=async()=>{await new Promise(r=>setTimeout(r,20));assert.equal(await c.onMailbox(2),'outstanding');await c.tick();assert.equal(await c.onMailbox(2),'completed');};
  await c.run({root:f.membership.root,seat:f.membership.seat});
 });
+
+test('event hint uses the same durable discovery isolation, preserving transient hint and continuing other work',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);f.add(3);f.add(4);let tries=0;
+ f.adapter.discover=async r=>{f.calls.push(['poll',r.seq]);if(r.seq===1&&++tries===1)throw Error('relay_discovery_transient_token_revoked');if(r.seq===2)throw Error('app_token_or_relay_failed_check_token_expiry');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ let c=f.open();for(let i=1;i<=3;i++)await c.onMailbox(i);
+ assert.equal(await c.onHint({repoId:1,issueId:2,commentId:11}),false,'transient hint remains queued');
+ assert.equal(await c.onMailbox(1),'outstanding');assert.equal(await c.onMailbox(2),'held');assert.equal(await c.onMailbox(3),'completed');
+ assert.equal(await c.onHint({repoId:1,issueId:2,commentId:11}),false);assert.equal(tries,1);
+ await f.close();c=f.open();await c.onMailbox(4);await c.tick();assert.equal(await c.onMailbox(4),'completed');assert.equal(tries,1);
+ f.advance(60000);assert.equal(await c.onHint({repoId:1,issueId:2,commentId:11}),true);assert.equal(await c.onMailbox(1),'completed');assert.equal(tries,2);
+ assert.equal(f.calls.filter(x=>x[0]==='poll'&&x[1]===2).length,1,'definitive failure not retried');
+});
+
+test('run hint callback survives transient discovery while genuine import errors still fail closed',async t=>{
+ const f=fixture(t);f.health(true);f.add(1);f.add(2);f.adapter.discover=async r=>{if(r.seq===1)throw Error('github_http_503');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ const c=f.open();await c.onMailbox(1);await c.onMailbox(2);let callback;
+ c.watch=async()=>{assert.equal(await callback({repoId:1,issueId:2,commentId:11}),false);assert.equal(await c.onMailbox(1),'outstanding');assert.equal(await c.onMailbox(2),'completed');};
+ await c.run({root:f.membership.root,seat:f.membership.seat},undefined,async receive=>{callback=receive;return ()=>{};});
+ const g=fixture(t);g.health(true);g.add(1);g.adapter.discover=async()=>[{repoId:1,issueId:2,commentId:11}];g.adapter.import=async()=>{throw Error('uncertain-import');};const d=g.open();await d.onMailbox(1);
+ d.watch=async()=>{await callback({repoId:1,issueId:2,commentId:11});};
+ await assert.rejects(d.run({root:g.membership.root,seat:g.membership.seat},undefined,async receive=>{callback=receive;return ()=>{};}),/uncertain-import/);
+});
