@@ -36,3 +36,10 @@ Tests use a generated synthetic key, fake GitHub App API and injected child proc
 When the fixed child relay reports an exact recognized HTTP refusal, the wrapper exposes only its static operation category (such as `export_comment` or `mailbox`) and three-digit HTTP status, plus token revocation state. Other child output, exception text, unknown stages, URLs, remote API messages and credentials remain suppressed. This diagnostic does not weaken immutable reservations or authorize retries; reconcile a held record through the existing adoption/explicit superseding-task path.
 
 The explicit `pullRequestWrite` option is intentionally not a default. It is valid only as boolean true with `mailboxKind: "pull_request"` and changes the pinned config digest. An earlier read-only PR bridge with pending or indeterminate reservations must not be silently promoted, edited, or replayed; reconcile it and explicitly authorize a superseding task/new bridge. The token request and returned scopes must match exactly. GitHub's permission is repository-level (not constrained by GitHub to just one PR); granting it can enable broader PR mutation operations within that one repository if the credential is misused. Therefore install only on an isolated private mailbox repository and scope each token to that repo's numerical ID, never the source repository. The wrapper still forbids Contents or other extra permissions, runs only the fixed relay child, and the relay code has no merge, branch, PR review/submission or source-write route. Separate operator approval is required to change the GitHub App's actual permissions and installation; adding a local config option does not modify those settings.
+
+The wrapper also accepts discover with an exact sequence and optional --page.
+It mints the same strictly scoped, short-lived token, runs the fixed relay
+child, permits only bounded discovery metadata (numeric IDs, reply kinds,
+assignment hash and pagination state), and revokes the token. It never returns
+raw GitHub comments. Discovery does not POST or mutate the relay journal;
+the token grant itself is the usual ephemeral scoped credential.

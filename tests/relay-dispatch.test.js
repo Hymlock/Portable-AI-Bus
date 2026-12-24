@@ -120,3 +120,18 @@ test('direct activation guard detects paused/changed file and validates active d
  f.activation.active=false;f.save();
  assert.throws(()=>assertActivationGuard(guard,NOW),/activation_changed_or_revoked/);
 });
+
+test('discover uses same live activation and task digest with bounded explicit continuation page',async t=>{
+ const f=fixture(t);
+ const route=readActivationRouting(f.manifestPath,f.approvedDigest,NOW);
+ assert.equal(route.approvedAt,f.activation.approvedAt);assert.equal(route.repoId,55);assert.equal(route.issueId,77);
+ const sha=validateDispatchTask(f.manifestPath,f.approvedDigest,'fixture-project','dot',f.state.messages.get(7),NOW).assignmentSha256;
+ f.runtime.call=async()=>({result:{messages:[f.state.messages.get(7),f.state.messages.get(9)],hasMore:false}});
+ f.runtime.run=async(input)=>{f.state.runs.push(input);return {status:'discovered',assignment:'a'.repeat(64),candidates:[],heldCommentIds:[],truncated:false};};
+ const r=await dispatchRelay(f.req({operation:'discover',page:3,expectedAssignmentSha256:sha}),f.runtime);
+ assert.equal(r.status,'discovered');assert.equal(f.state.runs[0].page,3);assert.equal(f.state.runs[0].expectedAssignmentSha256,sha);
+ await assert.rejects(dispatchRelay(f.req({operation:'discover',page:1001}),f.runtime),/invalid_discovery_page/);
+ await assert.rejects(dispatchRelay(f.req({operation:'discover',commentId:88}),f.runtime),/invalid_comment_id/);
+ f.runtime.call=async()=>({result:{messages:[f.state.messages.get(7),f.state.messages.get(7)],hasMore:false}});
+ await assert.rejects(dispatchRelay(f.req({operation:'discover'}),f.runtime),/requested_assignment_not_current/);
+});

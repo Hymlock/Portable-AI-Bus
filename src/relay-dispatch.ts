@@ -11,18 +11,18 @@ import { runAppRelay } from './remote-relay-token';
 import { callSeatTool } from './worker-client';
 
 type Row=Record<string,unknown>;
-type Operation='export'|'import'|'adopt-export'|'adopt-import';
+type Operation='export'|'import'|'adopt-export'|'adopt-import'|'discover';
 type Policy={contentCategories:string[];workKinds:string[];capabilities:string[]};
 type Sender={sender:string;configPath:string;configSha256:string;policy:Policy};
 type Project={id:string;root:string;repo:string;repoId:number;issue:number;issueId:number;appId:number;installationId:number;pemPath:string;maxTaskBytes:number;senders:Sender[]};
 type Activation={schemaVersion:1;activationId:string;active:boolean;approvedAt:string;expiresAt?:string;project:Project};
-type Request={manifestPath:string;activationSha256:string;project:string;sender:string;seq:number;operation:Operation;commentId?:number;confirm:boolean;expectedAssignmentSha256?:string};
+type Request={manifestPath:string;activationSha256:string;project:string;sender:string;seq:number;operation:Operation;commentId?:number;page?:number;confirm:boolean;expectedAssignmentSha256?:string};
 type Runtime={now?:()=>number;run?:typeof runAppRelay;call?:typeof callSeatTool};
 const MAX_MANIFEST_BYTES=128*1024;
 const MAX_CONFIG_BYTES=8192;
 const MAX_SENDERS=64;
 const TASK_TAG='PAB-REMOTE-TASK/1\n';
-const ops=new Set<Operation>(['export','import','adopt-export','adopt-import']);
+const ops=new Set<Operation>(['export','import','adopt-export','adopt-import','discover']);
 const categories=new Set(['public-documentation','public-source-code','approved-nonsensitive-project']);
 const kinds=new Set(['task','handoff']);
 // Capability labels state the requested bounded work; they grant no tools,
@@ -128,7 +128,7 @@ function checkTask(msg:unknown,c:RelayConfig,a:Activation,policy:Policy,maxBytes
 /** Trusted host routing metadata. The plan CLI never emits private local paths. */
 export function readActivationRouting(manifestPath:string,activationSha256:string,now:number=Date.now()){
   const activation=readManifest(manifestPath,activationSha256,now),project=resolved(activation,manifestPath);
-  return {activationId:activation.activationId,project:project.id,root:project.root,remoteSeat:project.senders[0].config.seat,
+  return {activationId:activation.activationId,approvedAt:activation.approvedAt,project:project.id,root:project.root,repoId:project.repoId,issueId:project.issueId,remoteSeat:project.senders[0].config.seat,
     expiresAt:activation.expiresAt,senders:project.senders.map(s=>s.sender)};
 }
 /** For a host that already received an authenticated local message. This
@@ -149,7 +149,8 @@ export function planActivation(manifestPath:string,activationSha256:string,now:n
 }
 export async function dispatchRelay(req:Request,runtime:Runtime={}):Promise<Row>{
   invariant(req.confirm===true&&projectId(req.project)&&seat(req.sender)&&positive(req.seq)&&ops.has(req.operation),'explicit_dispatch_confirmation_required');
-  invariant(req.operation==='export'?req.commentId===undefined:positive(req.commentId),'invalid_comment_id');
+  invariant((req.operation==='export'||req.operation==='discover')?req.commentId===undefined:positive(req.commentId),'invalid_comment_id');
+  invariant(req.operation==='discover'?(req.page===undefined||positive(req.page)&&req.page<=1000):req.page===undefined,'invalid_discovery_page');
   const clock=runtime.now??Date.now;
   const activation=readManifest(req.manifestPath,req.activationSha256,clock());
   const project=resolved(activation,req.manifestPath),sender=project.senders.find(s=>s.sender===req.sender);
@@ -158,8 +159,10 @@ export async function dispatchRelay(req:Request,runtime:Runtime={}):Promise<Row>
   // the next message if the requested sequence is absent; never parse/export it.
   const r=await (runtime.call??callSeatTool)({root:project.root,seat:sender.config.seat},'mailbox_inbox',{agent:sender.config.seat,all:false,afterSeq:req.seq-1});
   const inbox=object(r.result);
-  invariant(inbox&&Array.isArray(inbox.messages)&&inbox.messages.length===1&&object(inbox.messages[0])?.seq===req.seq,'requested_assignment_not_current');
-  const assignmentSha256=checkTask(inbox.messages[0],sender.config,activation,sender.policy,project.maxTaskBytes);
+  invariant(inbox&&Array.isArray(inbox.messages),'requested_assignment_not_current');
+  const matching=inbox.messages.filter(x=>object(x)?.seq===req.seq);
+  invariant(matching.length===1,'requested_assignment_not_current');
+  const assignmentSha256=checkTask(matching[0],sender.config,activation,sender.policy,project.maxTaskBytes);
   invariant(req.expectedAssignmentSha256===undefined||req.expectedAssignmentSha256===assignmentSha256,'approved_assignment_digest_mismatch');
   invariant(isActive(activation,clock()),'activation_disabled_expired_or_not_yet_valid');
   // Re-read exact owner approval file and pin its digest in child; the wrapper
@@ -167,7 +170,7 @@ export async function dispatchRelay(req:Request,runtime:Runtime={}):Promise<Row>
   readManifest(req.manifestPath,req.activationSha256,clock());
   const result=await (runtime.run??runAppRelay)({
     root:project.root,relayConfigPath:sender.configPath,appId:project.appId,installationId:project.installationId,pemPath:project.pemPath,
-    operation:req.operation,seq:req.seq,...(req.commentId!==undefined?{commentId:req.commentId}:{}),
+    operation:req.operation,seq:req.seq,...(req.commentId!==undefined?{commentId:req.commentId}:{}),...(req.page!==undefined?{page:req.page}:{}),
     confirm:true,expectedConfigSha256:sender.configSha256,expectedAssignmentSha256:assignmentSha256,
     activationGuard:{path:realFile(req.manifestPath),sha256:req.activationSha256}
   });
@@ -178,7 +181,7 @@ async function cli(args:string[]):Promise<Row>{
   let confirm=false;const v:Record<string,string>={};
   for(let i=1;i<args.length;i++){
     const k=args[i];if(k==='--confirm'&&!confirm){confirm=true;continue;}
-    invariant(['--manifest','--activation-sha256','--project','--from','--seq','--comment-id','--assignment-sha256'].includes(k)&&!(k in v)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_dispatch_option');
+    invariant(['--manifest','--activation-sha256','--project','--from','--seq','--comment-id','--assignment-sha256','--page'].includes(k)&&!(k in v)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_dispatch_option');
     v[k]=args[++i];
   }
   invariant(v['--manifest']&&digest(v['--activation-sha256']),'manifest_and_approval_digest_required');
@@ -187,7 +190,7 @@ async function cli(args:string[]):Promise<Row>{
     return planActivation(v['--manifest'],v['--activation-sha256']);
   }
   return dispatchRelay({manifestPath:v['--manifest'],activationSha256:v['--activation-sha256'],project:v['--project'],sender:v['--from'],seq:Number(v['--seq']),operation:operation as Operation,
-    ...(v['--comment-id']===undefined?{}:{commentId:Number(v['--comment-id'])}),...(v['--assignment-sha256']===undefined?{}:{expectedAssignmentSha256:v['--assignment-sha256']}),confirm});
+    ...(v['--comment-id']===undefined?{}:{commentId:Number(v['--comment-id'])}),...(v['--assignment-sha256']===undefined?{}:{expectedAssignmentSha256:v['--assignment-sha256']}),...(v['--page']===undefined?{}:{page:Number(v['--page'])}),confirm});
 }
 if(require.main===module)Promise.resolve().then(()=>cli(process.argv.slice(2))).then(x=>console.log(JSON.stringify(x))).catch(()=>{
   console.error('relay-dispatch: refused or indeterminate; verify active owner-approved bus scope, exact route, task policy and relay receipts. Never blindly retry uncertain side effects.');

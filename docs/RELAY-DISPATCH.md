@@ -94,3 +94,12 @@ node --test tests/relay-dispatch.test.js tests/remote-relay.test.js tests/remote
 ```
 
 Fixtures test two allowlisted senders with dynamic tasks over a persistent single-bus activation, pause/revocation and optional expiry, incorrect project/config/recipient, policy/typed message limits, forbidden local/private indicators, expected assignment mismatch, and the revocation race before actual relay POST. All endpoint testing is synthetic or isolated local harness only; real activation/remote identity/transport setup is a separate authorized deployment.
+
+The standing activation also permits read-only discovery of responses to an
+exact current exported task: switch the dispatcher operation to discover,
+without a comment ID, and optionally pass --page (1 through 1000). The same
+manifest hash, authenticated sender/task and assignment digest remain required.
+The result contains only numeric candidate IDs, verified kinds, held IDs, and
+bounded continuation metadata. Controller events should be preferred; poll only
+outstanding approved work, then use exact import for individual candidates.
+An import returns its actual verified reply kind, not the earlier polling guess.

@@ -106,3 +106,21 @@ A remote worker whose provider can subscribe to PR conversation activity may use
 The explicit kind requires the issue resource's `pull_request.url` to be the matching numbered PR API URL in the same repository. An omitted kind retains the exact previous issue config and digest (legacy exports and imports continue to work); `"mailboxKind": "issue"` explicitly requires a regular issue. Wrong type, crossed PR URL/number/IDs, closed/locked conversations, private-visibility failures and unverified actor permissions fail closed. Do not modify an existing bridge config/transport while assignments are outstanding; create a distinct explicitly approved task and bridge for the PR transport. The local app token is scoped to Issues write/Metadata read, plus Pull requests read only for an explicit PR mailbox: GitHub may deny access to the PR issue resource without PR read. The default adds no Pull requests write or Contents permission. If PR comment creation fails with an authenticated HTTP 403 despite Issues write and PR read, the owner may separately authorize the narrowly repository-scoped opt-in `"pullRequestWrite": true` on a new PR config as documented in [REMOTE-RELAY-TOKEN.md](REMOTE-RELAY-TOKEN.md). The code still has no merge, branch, review-submission or source-writing route. This additional GitHub permission applies to the dedicated transport repository, not the source repository.
 
 Claude Duet may be configured to subscribe to pull-request comments/updates through its connected GitHub account, subject to the provider's capabilities and permissions; it does not necessarily wake from ordinary issue comments. This transport sets the eligible PR-conversation notification and an exact worker mention; it does **not** call an instant-wake API or guarantee response time. Subscription behavior must be separately verified by the operator. No new PR creation, branch manipulation, code changes, review submission, merging, or schedule changes are performed by the relay.
+
+### Read-only outstanding response discovery
+An authorized local controller can call discover with the exact already-exported
+sequence, using the existing pinned private transport and current assignment.
+This operation validates the export reservation, posted receipt, live outbound
+comment, and current sender/worker membership before reading any response page.
+It scans at most five pages of ten comments, within a 45-second discovery budget,
+and reports at most eight fresh candidates. Each candidate is re-fetched and
+checked for exact author, issue, unedited content and assignment digest; only
+numeric comment IDs and verified reply kinds are returned. Completed exact
+imports are omitted; uncertain/import-recovery reservations become held IDs.
+No comment is posted and no mailbox or relay journal is mutated by discovery.
+The serving harness may record normal authenticated read audit evidence.
+Use --page with nextPage when truncated; a partial page repeats intentionally
+after candidate imports so unprocessed entries are not skipped. A new polling
+pass starts at page 1. This is a bounded fallback, not proof of no replies.
+Provider events are preferable where supported. Import revalidates a candidate
+and returns its freshly verified kind, including on idempotent replay.

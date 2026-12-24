@@ -60,12 +60,12 @@ function makeFixture(t,relayConfig=config){
   };
   const runChild=(args,env)=>{
     state.child++;
-    assert.deepEqual(args,['export','--root',fs.realpathSync(root),'--config',fs.realpathSync(cfgPath),'--config-sha256',
-      crypto.createHash('sha256').update(JSON.stringify(relayConfig)).digest('hex'),'--seq','123','--confirm']);
+    assert.deepEqual(args,[input.operation,'--root',fs.realpathSync(root),'--config',fs.realpathSync(cfgPath),'--config-sha256',
+      crypto.createHash('sha256').update(JSON.stringify(relayConfig)).digest('hex'),'--seq','123',...(input.page===undefined?[]:['--page',String(input.page)]),'--confirm']);
     assert.equal(env.PAB_GITHUB_TOKEN,state.minted.token);
     assert.equal(Object.keys(env).some(k=>['node_path','node_options'].includes(k.toLowerCase())),false);
     assert.equal(process.env.PAB_GITHUB_TOKEN,undefined);
-    return state.childStatus===0?{status:0,stdout:JSON.stringify({status:'exported',assignment:'a'.repeat(64),commentId:51})}:{status:state.childStatus,stdout:'',stderr:state.childStderr??fakeToken};
+    return state.childStatus===0?{status:0,stdout:JSON.stringify(state.childReceipt??{status:'exported',assignment:'a'.repeat(64),commentId:51})}:{status:state.childStatus,stdout:'',stderr:state.childStderr??fakeToken};
   };
   return {tmp,root,input,state,fetch,runChild,execute:()=>runAppRelay(input,{fetch,runChild,now:()=>NOW})};
 }
@@ -189,4 +189,14 @@ test('dispatcher-pinned config digest mismatch refuses token mint before any net
  const f=makeFixture(t);f.input.expectedConfigSha256='0'.repeat(64);
  await assert.rejects(f.execute(),/approved_config_digest_mismatch/);
  assert.equal(f.state.calls.length,0);assert.equal(f.state.child,0);
+});
+
+test('discover wrapper accepts only bounded metadata and revokes token',async t=>{
+ const f=makeFixture(t);f.input.operation='discover';f.input.page=2;
+ const r={status:'discovered',assignment:'a'.repeat(64),candidates:[{commentId:61,kind:'result'}],heldCommentIds:[62],truncated:true,nextPage:2};
+ f.state.childReceipt=r;
+ assert.deepEqual(await f.execute(),{...r,tokenRevocation:'revoked'});
+ f.state.childReceipt={...r,candidates:[{commentId:61,kind:'result',body:'private response'}]};
+ await assert.rejects(f.execute(),/token_revoked/);
+ assert.equal(f.state.revocations,2);
 });

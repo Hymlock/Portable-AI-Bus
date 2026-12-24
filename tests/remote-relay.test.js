@@ -45,6 +45,12 @@ function fixture(t,override={},relayConfig=config) {
       if(state.failPost)throw new Error('simulated ambiguous post');
       return json(c,201);
     }
+    if(url.startsWith(issueUrl+'/comments?')){
+      const q=new URL(url).searchParams, page=Number(q.get('page')), size=Number(q.get('per_page'));
+      assert.equal(init.method,'GET');assert.equal(size,10);
+      const listed=state.listOverride??[...state.comments.values()];
+      return json(listed.slice((page-1)*size,page*size));
+    }
     if(url.startsWith(base+'/issues/comments/')){
       const id=Number(url.split('/').at(-1));
       return json(state.comments.get(id)??{},state.comments.has(id)?200:404);
@@ -405,4 +411,39 @@ test('approved assignment digest and owner activation guard refuse actual relay 
  await assert.rejects(changed.export(123,true),/activation_changed_or_revoked/);
  assert.equal(f.state.mutations,0);
  assert.equal(f.state.requests.filter(x=>x[1]==='POST').length,0);
+});
+
+test('read-only discover checks exact exported response, skip done and hold recovery without side effects',async t=>{
+ const f=fixture(t),dir=path.join(f.root,'.ai-bus','runtime','remote-relay');
+ await assert.rejects(f.relay.discover(123,true));
+ assert.equal(fs.existsSync(dir),false);
+ const a=await f.relay.export(123,true);
+ const ack=f.reply(a.assignment,61,{envelope:{kind:'ack'}});
+ const progress=f.reply(a.assignment,62,{envelope:{kind:'progress'}});
+ const result=f.reply(a.assignment,63);
+ f.reply(a.assignment,64,{user:99});
+ f.reply('incorrect',65);
+ f.reply(a.assignment,66,{comment:{updated_at:'2026-12-24T20:01:00Z'}});
+ const changed=f.reply(a.assignment,67);
+ f.state.listOverride=[...f.state.comments.values()].map(c=>c.id===changed?{...c,body:c.body.replace('Synthetic review','Changed review')}:c);
+ assert.equal((await f.relay.importResponse(123,ack,true)).kind,'ack');
+ f.state.failSend=true;await assert.rejects(f.relay.importResponse(123,progress,true));
+ const before=fs.readdirSync(dir).map(n=>[n,fs.readFileSync(path.join(dir,n),'utf8')]);
+ const sends=f.state.sends.length,mutations=f.state.mutations;
+ const r=await f.relay.discover(123,true);
+ assert.deepEqual(r,{status:'discovered',assignment:a.assignment,candidates:[{commentId:result,kind:'result'}],heldCommentIds:[progress],truncated:false});
+ assert.deepEqual(fs.readdirSync(dir).map(n=>[n,fs.readFileSync(path.join(dir,n),'utf8')]),before);
+ assert.equal(f.state.sends.length,sends);assert.equal(f.state.mutations,mutations);
+ assert.equal(JSON.stringify(r).includes('Synthetic review'),false);
+});
+
+test('discover bounded continuation preserves unprocessed rows across pages',async t=>{
+ const f=fixture(t),a=await f.relay.export(123,true);
+ for(let i=61;i<=72;i++)f.reply(a.assignment,i);
+ const first=await f.relay.discover(123,true);
+ assert.equal(first.candidates.length,8);assert.equal(first.nextPage,1);assert.equal(first.truncated,true);
+ for(const c of first.candidates)await f.relay.importResponse(123,c.commentId,true);
+ const rest=await f.relay.discover(123,true,first.nextPage);
+ assert.deepEqual(rest.candidates.map(c=>c.commentId),[69,70,71,72]);assert.equal(rest.truncated,false);
+ assert.equal(f.state.mutations,1);
 });

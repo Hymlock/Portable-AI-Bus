@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { assertActivationGuard, ActivationGuard, parseRelayConfig, relayConfigDigest, RelayConfig } from './remote-relay';
 
 type Row=Record<string,unknown>;
-type Input={root:string;relayConfigPath:string;appId:number;installationId:number;pemPath:string;operation:'export'|'import'|'adopt-export'|'adopt-import';seq:number;commentId?:number;confirm:boolean;expectedConfigSha256?:string;expectedAssignmentSha256?:string;activationGuard?:ActivationGuard};
+type Input={root:string;relayConfigPath:string;appId:number;installationId:number;pemPath:string;operation:'export'|'import'|'adopt-export'|'adopt-import'|'discover';seq:number;commentId?:number;page?:number;confirm:boolean;expectedConfigSha256?:string;expectedAssignmentSha256?:string;activationGuard?:ActivationGuard};
 type ChildResult={status:number|null;stdout:string;stderr?:string;error?:unknown};
 type Runtime={fetch?:typeof fetch;now?:()=>number;runChild?:(argv:string[],env:NodeJS.ProcessEnv)=>ChildResult};
 const API='https://api.github.com';
@@ -115,23 +115,39 @@ class ChildHttpDiagnostic extends Error {
 }
 function safeChildHttpDiagnostic(stderr:unknown):ChildHttpDiagnostic|undefined{
   if(typeof stderr!=='string'||stderr.length>256)return undefined;
-  const m=/^remote-relay: github_request_refused_(?:(repository|mailbox|export_comment|read_comment|operator_identity|worker_permission|request)_)?([1-5][0-9]{2}); inspect local receipts\. Never retry an indeterminate side effect blindly\.\r?\n?$/.exec(stderr);
+  const m=/^remote-relay: github_request_refused_(?:(repository|mailbox|export_comment|discover_comments|read_comment|operator_identity|worker_permission|request)_)?([1-5][0-9]{2}); inspect local receipts\. Never retry an indeterminate side effect blindly\.\r?\n?$/.exec(stderr);
   return m?new ChildHttpDiagnostic(m[1]??'request',m[2]):undefined;
 }
 function validChildOutput(raw:string,operation:Input['operation']):Row{
   const r=object(JSON.parse(raw));
-  invariant(r&&typeof r.status==='string'&&positive(r.commentId),'invalid_child_receipt');
+  invariant(r&&typeof r.status==='string','invalid_child_receipt');
   const keys=Object.keys(r).sort().join('|');
+  const replyKinds=['ack','progress','result','blocked'];
+  if(operation==='discover'){
+    invariant((keys==='assignment|candidates|heldCommentIds|status|truncated'||keys==='assignment|candidates|heldCommentIds|nextPage|status|truncated')&&
+      r.status==='discovered'&&typeof r.assignment==='string'&&/^[a-f0-9]{64}$/.test(r.assignment)&&typeof r.truncated==='boolean'&&
+      (r.nextPage===undefined||r.truncated===true&&positive(r.nextPage)&&r.nextPage<=1000)&&Array.isArray(r.candidates)&&r.candidates.length<=8&&
+      Array.isArray(r.heldCommentIds)&&r.heldCommentIds.length<=50&&r.heldCommentIds.every(positive),'invalid_discovery_receipt');
+    const candidates=r.candidates.map(x=>{
+      const c=object(x);
+      invariant(c&&Object.keys(c).sort().join('|')==='commentId|kind'&&positive(c.commentId)&&replyKinds.includes(String(c.kind)),'invalid_discovery_candidate');
+      return {commentId:c.commentId,kind:c.kind};
+    });
+    invariant(new Set([...candidates.map(c=>c.commentId),...r.heldCommentIds]).size===candidates.length+r.heldCommentIds.length,'duplicate_discovery_candidate');
+    return {status:r.status,assignment:r.assignment,candidates,heldCommentIds:r.heldCommentIds,truncated:r.truncated,...(r.nextPage===undefined?{}:{nextPage:r.nextPage})};
+  }
+  invariant(positive(r.commentId),'invalid_child_receipt');
   if(operation==='export'||operation==='adopt-export'){
     invariant(keys==='assignment|commentId|status'&&typeof r.assignment==='string'&&/^[a-f0-9]{64}$/.test(r.assignment)&&['exported','already-exported','adopted-export'].includes(r.status),'invalid_child_receipt');
     return {status:r.status,assignment:r.assignment,commentId:r.commentId};
   }
-  invariant(keys==='commentId|mailSeq|status'&&positive(r.mailSeq)&&['imported','already-imported'].includes(r.status),'invalid_child_receipt');
-  return {status:r.status,commentId:r.commentId,mailSeq:r.mailSeq};
+  invariant(keys==='commentId|kind|mailSeq|status'&&positive(r.mailSeq)&&replyKinds.includes(String(r.kind))&&['imported','already-imported'].includes(r.status),'invalid_child_receipt');
+  return {status:r.status,commentId:r.commentId,mailSeq:r.mailSeq,kind:r.kind};
 }
 export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
-  invariant(input.confirm===true&&positive(input.appId)&&positive(input.installationId)&&positive(input.seq)&&['export','import','adopt-export','adopt-import'].includes(input.operation),'explicit_confirmation_and_pinned_ids_required');
-  invariant(input.operation==='export'?input.commentId===undefined:positive(input.commentId),'invalid_comment_id');
+  invariant(input.confirm===true&&positive(input.appId)&&positive(input.installationId)&&positive(input.seq)&&['export','import','adopt-export','adopt-import','discover'].includes(input.operation),'explicit_confirmation_and_pinned_ids_required');
+  invariant((input.operation==='export'||input.operation==='discover')?input.commentId===undefined:positive(input.commentId),'invalid_comment_id');
+  invariant(input.operation==='discover'?(input.page===undefined||positive(input.page)&&input.page<=1000):input.page===undefined,'invalid_discovery_page');
   const root=fs.realpathSync(input.root),cfgPath=fs.realpathSync(input.relayConfigPath);
   assertActivationGuard(input.activationGuard);
   const c=cfgRead(cfgPath);
@@ -171,7 +187,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     // Recheck its exact fingerprint and keep the API token scoped to the verified repo.
     invariant(JSON.stringify(cfgRead(cfgPath))===JSON.stringify(c),'relay_config_changed');
     assertActivationGuard(input.activationGuard);
-    const args=[input.operation,'--root',root,'--config',cfgPath,'--config-sha256',createHash('sha256').update(JSON.stringify(c)).digest('hex'),...(input.expectedAssignmentSha256===undefined?[]:['--assignment-sha256',input.expectedAssignmentSha256]),...(input.activationGuard?['--activation-path',input.activationGuard.path,'--activation-sha256',input.activationGuard.sha256]:[]),'--seq',String(input.seq),...(input.commentId!==undefined?['--comment-id',String(input.commentId)]:[]),'--confirm'];
+    const args=[input.operation,'--root',root,'--config',cfgPath,'--config-sha256',createHash('sha256').update(JSON.stringify(c)).digest('hex'),...(input.expectedAssignmentSha256===undefined?[]:['--assignment-sha256',input.expectedAssignmentSha256]),...(input.activationGuard?['--activation-path',input.activationGuard.path,'--activation-sha256',input.activationGuard.sha256]:[]),'--seq',String(input.seq),...(input.commentId!==undefined?['--comment-id',String(input.commentId)]:[]),...(input.page!==undefined?['--page',String(input.page)]:[]),'--confirm'];
     // Never set process.env.PAB_GITHUB_TOKEN or print child stdout/stderr raw.
     // Give only the child its short-lived credential. Do not allow NODE_OPTIONS
     // or NODE_PATH to inject arbitrary preload code into that child.
@@ -200,15 +216,15 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
 }
 function parseArgs(argv:string[]):Input{
   const operation=argv[0] as Input['operation'];
-  invariant(['export','import','adopt-export','adopt-import'].includes(operation),'invalid_operation');
+  invariant(['export','import','adopt-export','adopt-import','discover'].includes(operation),'invalid_operation');
   const v:Record<string,string>={};let confirm=false;
   for(let i=1;i<argv.length;i++){
     const k=argv[i];if(k==='--confirm'&&!confirm){confirm=true;continue;}
-    invariant(['--root','--config','--app-id','--installation-id','--pem','--seq','--comment-id'].includes(k)&&!(k in v)&&argv[i+1]&&!argv[i+1].startsWith('--'),'invalid_option');
+    invariant(['--root','--config','--app-id','--installation-id','--pem','--seq','--comment-id','--page'].includes(k)&&!(k in v)&&argv[i+1]&&!argv[i+1].startsWith('--'),'invalid_option');
     v[k]=argv[++i];
   }
   invariant(confirm&&v['--root']&&v['--config']&&v['--pem']&&positive(Number(v['--app-id']))&&positive(Number(v['--installation-id']))&&positive(Number(v['--seq'])),'missing_required_option');
-  return {root:v['--root'],relayConfigPath:v['--config'],appId:Number(v['--app-id']),installationId:Number(v['--installation-id']),pemPath:v['--pem'],operation,seq:Number(v['--seq']),...(v['--comment-id']?{commentId:Number(v['--comment-id'])}:{}),confirm};
+  return {root:v['--root'],relayConfigPath:v['--config'],appId:Number(v['--app-id']),installationId:Number(v['--installation-id']),pemPath:v['--pem'],operation,seq:Number(v['--seq']),...(v['--comment-id']?{commentId:Number(v['--comment-id'])}:{}),...(v['--page']?{page:Number(v['--page'])}:{}),confirm};
 }
 if(require.main===module)Promise.resolve().then(()=>runAppRelay(parseArgs(process.argv.slice(2)))).then(result=>console.log(JSON.stringify(result))).catch(error=>{
   // Deliberately never echo errors from crypto, filesystem, HTTP, child, or
