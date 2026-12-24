@@ -1,5 +1,6 @@
 import { callSeatTool, WorkerClientOptions } from './worker-client';
 import { RemoteHostController, Membership, HostAdapters, CommentSignal } from './remote-host-controller';
+import { shareImportedResult } from './shared-relay-results';
 
 type Row=Record<string,unknown>;
 type Routing={activationId:string;project:string;root:string;remoteSeat:string;approvedAt:string;repoId:number;issueId:number;senders:string[]};
@@ -9,7 +10,7 @@ type Dispatcher={
   validateDispatchTask:(path:string,sha:string,project:string,sender:string,message:unknown,now?:number)=>{assignmentSha256:string;seq:number;project:string;from:string};
   dispatchRelay:(request:DispatchRequest)=>Promise<Row>;
 };
-type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions)=>Promise<void>}};
+type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;share?:typeof shareImportedResult;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions)=>Promise<void>}};
 type CliOptions={manifestPath:string;activationSha256:string;signal?:AbortSignal};
 const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -86,6 +87,14 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     import:async(receipt,commentId,signal)=>{
       const result=await dispatch(receipt,'import',signal,commentId);
       if(['imported','already-imported'].includes(String(result.status))){
+        // The imported note is already durable. Sharing is local and
+        // idempotent under the SAME activation; it cannot re-export or
+        // import a remote result. A failed share requires reconciliation,
+        // never retrying the remote side effect.
+        if(result.kind==='result'||result.kind==='blocked'){
+          try{await (runtime.share??shareImportedResult)(routing.root,routing.repoId,commentId);}
+          catch{console.error('remote-host: shared result publication pending; reconcile exact local import receipt.');}
+        }
         if(result.kind==='result')return 'result-received';
         if(result.kind==='blocked')return 'held';
         invariant(result.kind==='ack'||result.kind==='progress','invalid_verified_response_kind');return 'outstanding';

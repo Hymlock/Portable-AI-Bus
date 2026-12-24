@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { MailboxStore } from './mailbox';
 import { credentialWorkspaceKey } from './workspace-key';
+import { noLocalDisclosure } from './relay-dispatch';
 
 type Row=Record<string,unknown>;
 type Principal={kind:'seat'|'operator';id:string};
@@ -160,6 +161,7 @@ async function verify(root:string,p:Policy,a:Activation,repoId:number,commentId:
   need(original.body.startsWith(tag)&&Buffer.byteLength(original.subject)+Buffer.byteLength(original.body)<=a.maxTaskBytes,'shared_result_task_outside_activation');
   let task:Row|undefined;try{task=object(JSON.parse(original.body.slice(tag.length)));}catch{throw new Error('shared_result_task_outside_activation');}
   need(task&&exact(task,['schemaVersion','activationId','contentCategory','workKind','capabilities','body'])&&task.schemaVersion===1&&task.activationId===a.activationId&&task.workKind===original.kind&&senderPolicy.workKinds.includes(original.kind)&&typeof task.contentCategory==='string'&&senderPolicy.contentCategories.includes(task.contentCategory)&&Array.isArray(task.capabilities)&&task.capabilities.length>0&&new Set(task.capabilities).size===task.capabilities.length&&task.capabilities.every(c=>typeof c==='string'&&senderPolicy.capabilities.includes(c))&&typeof task.body==='string'&&!!task.body.trim(),'shared_result_task_outside_activation');
+  need(noLocalDisclosure(original.subject)&&noLocalDisclosure(task.body as string),'shared_result_local_or_sensitive_reference_held');
   need(note.schema===1&&note.seq===msg.seq&&note.from===msg.from&&note.to===msg.to&&note.kind===msg.kind&&note.subject===msg.subject&&note.body===msg.body&&note.createdAt===msg.createdAt,'shared_result_local_note_mismatch');
   const ref:RecordRef={schemaVersion:1,activationId:p.activationId,activationSha256:p.activationSha256,repoId,commentId,requester:msg.to,relaySeat:p.remoteSeat,assignmentSeq:reserve.seq,mailSeq:done.mailSeq,kind,importDigest:reserve.digest as string,assignmentDigest:reserve.assignment as string,requestFingerprint:fingerprint,receiptHash:request.digest};
   return{ref,body:msg.body,originCurrent:!original.supersededBy&&!original.expiredAt&&!original.parkedAt};

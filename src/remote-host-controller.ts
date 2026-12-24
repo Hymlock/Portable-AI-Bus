@@ -11,7 +11,7 @@ export type Membership = {
 };
 export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
 export type CommentSignal = { repoId: number; issueId: number; commentId: number; assignmentId?: string };
-type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[] };
+type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; pendingCommentId?: number };
 export type HostAdapters = {
   /** Local trusted operator configuration. Never supplied by remote messages. */
   membership: () => Membership | Promise<Membership>;
@@ -82,6 +82,12 @@ export class RemoteHostController {
     requireValue(JSON.stringify(readFile(marker))===JSON.stringify(readFile(path.join(this.dir,'initialized.json'))),'host_generation_missing_or_changed');
     this.lock=path.join(this.dir,'controller.lock');
     write(this.lock,{pid:process.pid,pin:this.pin});
+    // A hard stop between reserving an import and recording its outcome
+    // is not a confirmed ignored message. Hold it for exact receipt
+    // reconciliation after the operator has cleared the stale lock.
+    for(const receipt of this.receipts())if(receipt.pendingCommentId!==undefined&&receipt.state==='outstanding'){
+      receipt.state='held';write(this.file(receipt.id),receipt,true);
+    }
   }
   private async active() {
     if(this.closed||this.stop.signal.aborted)return false;
@@ -95,6 +101,7 @@ export class RemoteHostController {
     const r=readFile(p) as Receipt;
     validateAssignment(r);
     requireValue(positive(r.acceptedAt)&&r.acceptedAt<=this.now()&&Number.isSafeInteger(r.polls)&&r.polls>=0&&Number.isSafeInteger(r.lastPollAt)&&r.lastPollAt>=0&&['reserved','outstanding','held','completed','result-received'].includes(r.state)&&Array.isArray(r.commentIds)&&r.commentIds.length<=1000&&r.commentIds.every(positive)&&Array.isArray(r.matchedCommentIds)&&r.matchedCommentIds.every(x=>positive(x)&&r.commentIds.includes(x)),'invalid_assignment_receipt');
+    requireValue(r.pendingCommentId===undefined||(positive(r.pendingCommentId)&&r.commentIds.includes(r.pendingCommentId)&&!r.matchedCommentIds.includes(r.pendingCommentId)),'invalid_pending_comment_receipt');
     requireValue(this.file(r.id)===p,'receipt_identity_mismatch');
     return r;
   }
@@ -131,11 +138,13 @@ export class RemoteHostController {
       if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
       // Persist attempt before import; ambiguous delivery cannot be repeated automatically.
       requireValue(r.commentIds.length<1000,'comment_budget_exhausted');
-      r.commentIds.push(c.commentId);write(this.file(r.id),r,true);
+      r.commentIds.push(c.commentId);r.pendingCommentId=c.commentId;write(this.file(r.id),r,true);
       if(!await this.active())return;
       let result:Awaited<ReturnType<HostAdapters['import']>>; try { result=await this.adapters.import(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),c.commentId,this.stop.signal); } catch(error) { r.state='held';write(this.file(r.id),r,true);throw error; }
       requireValue(['outstanding','completed','held','ignored','result-received'].includes(result),'invalid_import_outcome');
+      delete r.pendingCommentId;
       if(result!=='ignored'){r.state=result;r.matchedCommentIds.push(c.commentId);write(this.file(r.id),r,true);return;}
+      write(this.file(r.id),r,true);
     }
   }
   onComment(c:CommentSignal){return this.serial(()=>this.acceptComment(c));}

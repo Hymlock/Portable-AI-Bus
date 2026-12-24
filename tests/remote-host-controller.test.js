@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
+require('./helpers/require-fresh-dist')();
 const {RemoteHostController}=require('../dist/remote-host-controller');
 function fixture(t){
  let now=1700000000000;
@@ -52,6 +53,19 @@ test('ambiguous export remains reserved on disk; no repeat after restart',async 
  f.adapter.export=async()=>{calls++;throw new Error('ambiguous');};
  let c=f.open();await assert.rejects(c.onMailbox(1),/ambiguous/);
  await f.close();c=f.open();assert.equal(await c.onMailbox(1),'reserved');assert.equal(calls,1);
+});
+
+test('hard interruption after import reservation holds exact assignment on restart',async t=>{
+ const f=fixture(t);f.add(1);f.add(2);let c=f.open();await c.onMailbox(1);await c.onMailbox(2);await f.close();
+ const dir=path.join(f.membership.root,'.ai-bus','runtime','remote-host');
+ const receipts=fs.readdirSync(dir).filter(x=>/^[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(x));
+ const file=receipts.map(x=>path.join(dir,x)).find(x=>JSON.parse(fs.readFileSync(x,'utf8')).seq===1);
+ assert.ok(file);const r=JSON.parse(fs.readFileSync(file,'utf8'));r.commentIds.push(11);r.pendingCommentId=11;
+ fs.writeFileSync(file,JSON.stringify(r)); // simulated power loss immediately before import outcome receipt
+ c=f.open();assert.equal(await c.onMailbox(1),'held');
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
+ await c.onComment({repoId:1,issueId:2,commentId:12,assignmentId:'assignment-2'});
+ assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',2,12]]);
 });
 
 test('fallback discovery is bound to the exact outstanding receipt; result received stops only that receipt',async t=>{

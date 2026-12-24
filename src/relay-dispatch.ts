@@ -110,7 +110,7 @@ function resolved(activation:Activation,manifestPath:string){
 }
 // Declared owner-approved categories are not permission to disclose secrets.
 // These checks are defense in depth, not an assertion that arbitrary prose is safe.
-function noLocalDisclosure(text:string):boolean{
+export function noLocalDisclosure(text:string):boolean{
   return !/(?:\bfile:\/\/|\b[A-Za-z]:[\\/]+|\\\\[^\s\\/]+[\\/]|(?:^|\s)\/(?:home|Users|tmp|mnt|var|etc|private)\/|\bdata:[^;\s]+;base64,|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9+/=]{512,})/i.test(text);
 }
 function checkTask(msg:unknown,c:RelayConfig,a:Activation,policy:Policy,maxBytes:number):string {
