@@ -54,6 +54,20 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
   const limits = new Set<string>();
   const findings: Finding[] = [];
   const add = (f: Finding) => findings.push(f);
+  const validDate = (value: unknown) => Number.isFinite(millis(value));
+  const optionalDate = (value: unknown) => value === undefined || validDate(value);
+  /** Do not silently project malformed entries out of the coverage claim. */
+  function checkedRows(value: unknown, label: string, valid: (item: Row) => boolean, optional = false): Row[] {
+    if (optional && value === undefined) return [];
+    if (!Array.isArray(value)) { limits.add(label + ': invalid collection'); return []; }
+    const accepted: Row[] = [];
+    for (const entry of value) {
+      const item = row(entry);
+      if (!item || !valid(item)) limits.add(label + ': invalid member');
+      else accepted.push(item);
+    }
+    return accepted;
+  }
   const realRoot = fs.realpathSync(rootPath);
   const runtime = path.join(realRoot, '.ai-bus', 'runtime');
   // Resolve each actual path: a junction/symlink must not turn a local inspection
@@ -89,7 +103,9 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
   function list(dir: string, label: string, optional = false): string[] {
     try {
       const dirents = fs.readdirSync(checked(dir), { withFileTypes: true });
-      const entries = dirents.filter(v => v.isFile() && v.name.endsWith('.json')).map(v => v.name).sort();
+      const jsonEntries = dirents.filter(v => v.name.toLowerCase().endsWith('.json'));
+      if (jsonEntries.some(v => !v.isFile() || v.isSymbolicLink())) limits.add(label + ': non-regular JSON entry skipped');
+      const entries = jsonEntries.filter(v => v.isFile() && !v.isSymbolicLink()).map(v => v.name).sort();
       if (entries.length > MAX_ROWS) limits.add(label + ': file count exceeded');
       return entries.slice(0, MAX_ROWS);
     } catch (e) {
@@ -101,18 +117,45 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
   const initialStateText = readText(statePath, 'mailbox state');
   const state = parse(initialStateText, 'mailbox state');
   const knownSeats = new Set((Array.isArray(state?.agents) ? state.agents : []).map(id).filter((s): s is string => !!s));
-  if (!state || ![1, 2].includes(Number(state.schema)) || typeof state.halted !== 'boolean' ||
+  if (!state || (state.schema !== 1 && state.schema !== 2) || typeof state.halted !== 'boolean' ||
       !Array.isArray(state.agents) || !Array.isArray(state.completions)) limits.add('mailbox state: unsupported or incomplete schema');
+  if (state && (!Array.isArray(state.agents) || state.agents.some(x => !id(x)) ||
+      knownSeats.size !== state.agents.length)) limits.add('mailbox state agents: invalid or duplicate seat');
+  const completions = checkedRows(state?.completions, 'mailbox state completions',
+    c => !!id(c.actor) && !!id(c.id) && ['step', 'goal'].includes(String(c.scope)) && validDate(c.at));
+  for (const c of completions) {
+    // Keep the absence-of-evidence finding, but disclose malformed evidence content too.
+    if (c.evidence !== undefined && (!Array.isArray(c.evidence) || c.evidence.some(v => typeof v !== 'string'))) {
+      limits.add('mailbox state completions: invalid evidence collection');
+    }
+  }
+  if (state && state.goal !== null && state.goal !== undefined) {
+    const goal = row(state.goal);
+    const assignments = row(goal?.assignments);
+    if (!goal || !validDate(goal.setAt) || !assignments ||
+        Object.entries(assignments).some(([seat, value]) => !id(seat) || typeof value !== 'string')) {
+      limits.add('mailbox state goal: invalid assignment or timestamp');
+    }
+  }
+  if (state && state.baton !== null && state.baton !== undefined) {
+    const baton = row(state.baton);
+    if (!baton || !id(baton.holder) || !validDate(baton.since)) limits.add('mailbox state baton: invalid holder or timestamp');
+  }
   const messages: Row[] = [];
   const inbox = path.join(runtime, 'mailbox', 'inbox');
   for (const file of list(inbox, 'hot mailbox')) {
     const m = parse(readText(path.join(inbox, file), 'hot mailbox row'), 'hot mailbox row');
-    if (m && integer(m.seq) !== undefined && typeof m.read === 'boolean' && Number.isFinite(millis(m.createdAt))) messages.push({
-      seq:m.seq, to:m.to, kind:m.kind, read:m.read, createdAt:m.createdAt,
-      supersededBy:m.supersededBy, parkedAt:m.parkedAt, expiredAt:m.expiredAt,
-      recoveryCheckpoints:rows(m.recoveryCheckpoints).map(c=>({seat:c.seat,workId:c.workId,status:c.status,updatedAt:c.updatedAt}))
-    });
-    else limits.add('hot mailbox: invalid row');
+    if (m && integer(m.seq) !== undefined && !!id(m.to) && typeof m.kind === 'string' && m.kind.trim() &&
+        typeof m.read === 'boolean' && validDate(m.createdAt) && optionalDate(m.parkedAt) && optionalDate(m.expiredAt) &&
+        (m.supersededBy === undefined || (integer(m.supersededBy) ?? 0) > 0)) {
+      const checkpoints = checkedRows(m.recoveryCheckpoints, 'hot mailbox recovery checkpoints',
+        c => !!id(c.seat) && integer(c.workId) === m.seq && ['open', 'closed'].includes(String(c.status)) && validDate(c.updatedAt), true);
+      messages.push({
+        seq:m.seq, to:m.to, kind:m.kind, read:m.read, createdAt:m.createdAt,
+        supersededBy:m.supersededBy, parkedAt:m.parkedAt, expiredAt:m.expiredAt,
+        recoveryCheckpoints:checkpoints.map(c=>({seat:c.seat,workId:c.workId,status:c.status,updatedAt:c.updatedAt}))
+      });
+    } else limits.add('hot mailbox: invalid row');
   }
   const requests: Row[] = [];
   const requestDir = path.join(runtime, 'harness', 'requests');
@@ -126,9 +169,13 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
   const stalls: Row[] = [];
   for (const file of list(stallDir, 'stall ledgers', true)) {
     const s = parse(readText(path.join(stallDir, file), 'stall ledger'), 'stall ledger');
-    if (s?.version === 1 && id(s.seat) && Array.isArray(s.open) && Array.isArray(s.recent)) stalls.push({seat:s.seat,open:rows(s.open).map(x=>({id:x.id,startedAt:x.startedAt})),
-      recent:rows(s.recent).map(x=>({outcome:x.outcome,resolvedAt:x.resolvedAt}))});
-    else limits.add('stall ledgers: invalid row');
+    if (s?.version === 1 && id(s.seat) && Array.isArray(s.open) && Array.isArray(s.recent)) {
+      const open = checkedRows(s.open, 'stall ledgers open', x => !!id(x.id) && validDate(x.startedAt));
+      const recent = checkedRows(s.recent, 'stall ledgers recent',
+        x => ['returned','timed-out','exited','abandoned','threw'].includes(String(x.outcome)) && validDate(x.resolvedAt));
+      stalls.push({seat:s.seat,open:open.map(x=>({id:x.id,startedAt:x.startedAt})),
+        recent:recent.map(x=>({outcome:x.outcome,resolvedAt:x.resolvedAt}))});
+    } else limits.add('stall ledgers: invalid row');
   }
   let audit: Row[] = [];
   const auditPath = path.join(runtime, 'harness', 'audit.ndjson');
@@ -198,7 +245,7 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
       }
     }
   }
-  if (stateStable && state) for (const c of rows(state.completions)) {
+  if (stateStable && state) for (const c of completions) {
     if (!inWindow(c.at) || !['step','goal'].includes(String(c.scope))) continue;
     if (!Array.isArray(c.evidence) || !c.evidence.some(x => typeof x === 'string' && x.trim())) {
       add({ code: 'COMPLETION_WITHOUT_EVIDENCE', severity: c.scope === 'goal' ? 'error' : 'warning',

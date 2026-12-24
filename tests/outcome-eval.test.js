@@ -148,3 +148,48 @@ test('actual mailbox state and ledger compatibility, no report artifacts or sour
   assert.ok(codes(report).includes('UNRESOLVED_PROVIDER_STALL'));
   assert.deepEqual(snap(),before);
 });
+test('invalid state collection members and timestamps make coverage incomplete instead of a false green', t => {
+  const f = fixture(t, { agents: [{}], completions: [null], goal: { setAt: 'bad', assignments: {} },
+    baton: { holder: 'dot', since: 'bad' } });
+  const report = f.report();
+  assert.equal(report.coverage.complete, false);
+  assert.ok(report.coverage.limitations.some(x => x.includes('agents')));
+  assert.ok(report.coverage.limitations.some(x => x.includes('completions')));
+  assert.ok(report.coverage.limitations.some(x => x.includes('goal')));
+  assert.ok(report.coverage.limitations.some(x => x.includes('baton')));
+  const proc = cp.spawnSync(process.execPath, [path.join(__dirname,'../dist/outcome-eval.js'), '--root', f.root,
+    '--now', new Date(NOW).toISOString(), '--check'], { encoding:'utf8' });
+  assert.equal(proc.status, 2);
+});
+
+test('malformed checkpoint/stall/completion entries are not silently discarded', t => {
+  const f = fixture(t, { completions: [{ scope: 'step', actor: 'dot', id: 'test', at: 'bad', evidence: [] }] });
+  f.message(1, { recoveryCheckpoints: [null, { seat: 'dot', status: 'open', workId: 1, updatedAt: 'bad' }] });
+  f.write('stalls/dot.json', { version: 1, seat: 'dot',
+    open: [null, { id: 'open-one', startedAt: 'bad' }],
+    recent: [{ outcome: 'timed-out', resolvedAt: 'bad' }, 'omitted'] });
+  const report = f.report();
+  assert.equal(report.coverage.complete, false);
+  assert.ok(report.coverage.limitations.some(x => x.includes('checkpoints')));
+  assert.ok(report.coverage.limitations.some(x => x.includes('stall')));
+  assert.ok(report.coverage.limitations.some(x => x.includes('completion')));
+});
+
+test('JSON symlinks/non-regular records are disclosed as unread coverage instead of silently skipped', t => {
+  const f = fixture(t, { halted: true });
+  // Non-regular JSON path must be reported even on platforms without file-symlink permission.
+  fs.mkdirSync(path.join(f.runtime, 'mailbox', 'inbox', 'not-a-file.json'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(),'pab-eval-link-'));
+  t.after(() => fs.rmSync(outside,{recursive:true,force:true}));
+  const target = path.join(outside, 'private.json');
+  fs.writeFileSync(target, JSON.stringify({ body: 'PRIVATE OUTSIDE ROOT' }));
+  try { fs.symlinkSync(target, path.join(f.runtime, 'mailbox', 'inbox', 'link.json'), 'file'); }
+  catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+    // The non-regular path above still exercises the same limitation branch.
+  }
+  const report = f.report();
+  assert.equal(report.coverage.complete, false);
+  assert.ok(report.coverage.limitations.some(x => x.includes('non-regular')));
+  assert.ok(!JSON.stringify(report).includes('PRIVATE OUTSIDE ROOT'));
+});
