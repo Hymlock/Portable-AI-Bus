@@ -143,6 +143,8 @@ function bootstrapCoordinationRoot(repo, root) {
       [path.join(repo, 'dist', 'evidence.js'), path.join(busDir, 'bin', 'evidence.js')],
       [path.join(repo, 'dist', 'claim-walk.js'), path.join(busDir, 'bin', 'claim-walk.js')],
     [path.join(repo, 'dist', 'capabilities.js'), path.join(busDir, 'bin', 'capabilities.js')],
+    [path.join(repo, 'dist', 'jobs.js'), path.join(busDir, 'bin', 'jobs.js')],
+    [path.join(repo, 'dist', 'outcome-eval.js'), path.join(busDir, 'bin', 'outcome-eval.js')],
     [path.join(repo, 'dist', 'harness.js'), path.join(busDir, 'bin', 'harness.js')],
     [path.join(repo, 'dist', 'worker-client.js'), path.join(busDir, 'bin', 'worker-client.js')],
     [path.join(repo, 'dist', 'workspace-key.js'), path.join(busDir, 'bin', 'workspace-key.js')],
