@@ -136,6 +136,8 @@ test('wrong sender, assignment type, superseded or credential-bearing content re
  await assert.rejects(f.relay.export(123,true),/assignment_not_current/);
  delete f.task.supersededBy;f.task.body='Bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ';
  await assert.rejects(f.relay.export(123,true),/unsafe_or_oversized/);
+ f.task.body='ghs_101_eyJhbGciOiJSUzI1NiJ9.eyJmaXh0dXJlIjp0cnVlfQ.c2lnbmF0dXJl';
+ await assert.rejects(f.relay.export(123,true),/unsafe_or_oversized/);
  f.task.body='a'.repeat(17*1024);
  await assert.rejects(f.relay.export(123,true),/unsafe_or_oversized/);
  assert.equal(f.state.mutations,0);

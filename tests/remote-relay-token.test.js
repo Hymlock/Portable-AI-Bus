@@ -18,16 +18,16 @@ function decodeJWT(jwt){
   assert.ok(crypto.verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),keys.publicKey,Buffer.from(parts[2],'base64url')));
   return [JSON.parse(Buffer.from(parts[0],'base64url')),JSON.parse(Buffer.from(parts[1],'base64url'))];
 }
-function makeFixture(t){
+function makeFixture(t,relayConfig=config){
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'pab-app-token-fixture-'));
   t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
   const root=path.join(tmp,'workspace');fs.mkdirSync(root);
   const keyPath=path.join(tmp,'fixture-key.pem');
   fs.writeFileSync(keyPath,keys.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
-  const cfgPath=path.join(tmp,'relay.json');fs.writeFileSync(cfgPath,JSON.stringify(config));
+  const cfgPath=path.join(tmp,'relay.json');fs.writeFileSync(cfgPath,JSON.stringify(relayConfig));
   const input={root,relayConfigPath:cfgPath,appId:101,installationId:202,pemPath:keyPath,operation:'export',seq:123,confirm:true};
   const state={app:{id:101,slug:'example-relay'},installation:{id:202,app_id:101,suspended_at:null},operator:{id:22,login:'example-relay[bot]'},
-    minted:{token:fakeToken,expires_at:new Date(NOW+3600000).toISOString(),permissions:{metadata:'read',issues:'write'},repositories:[repo]},
+    minted:{token:fakeToken,expires_at:new Date(NOW+3600000).toISOString(),permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:'read'}:{})},repositories:[repo]},
     accessible:{total_count:1,repositories:[repo]},calls:[],child:0,revocations:0,childStatus:0,revocationFail:false,mutateConfig:false};
   const fetch=async(url,init)=>{
     assert.equal(init.redirect,'error');
@@ -43,13 +43,13 @@ function makeFixture(t){
       if(route==='/app')return json(state.app);
       if(route==='/repos/owner/private-task/installation')return json(state.installation);
       assert.equal(init.method,'POST');
-      assert.deepEqual(JSON.parse(init.body),{repository_ids:[123],permissions:{metadata:'read',issues:'write'}});
+      assert.deepEqual(JSON.parse(init.body),{repository_ids:[123],permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:'read'}:{})}});
       return json(state.minted,201);
     }
-    assert.equal(token,fakeToken);
+    assert.equal(token,state.minted.token);
     if(route==='/installation/repositories?per_page=2')return json(state.accessible);
     if(route==='/users/example-relay%5Bbot%5D'){
-      if(state.mutateConfig)fs.writeFileSync(cfgPath,JSON.stringify({...config,issue:8}));
+      if(state.mutateConfig)fs.writeFileSync(cfgPath,JSON.stringify({...relayConfig,issue:8}));
       return json(state.operator);
     }
     if(route==='/installation/token'&&init.method==='DELETE'){
@@ -61,8 +61,8 @@ function makeFixture(t){
   const runChild=(args,env)=>{
     state.child++;
     assert.deepEqual(args,['export','--root',fs.realpathSync(root),'--config',fs.realpathSync(cfgPath),'--config-sha256',
-      crypto.createHash('sha256').update(JSON.stringify(config)).digest('hex'),'--seq','123','--confirm']);
-    assert.equal(env.PAB_GITHUB_TOKEN,fakeToken);
+      crypto.createHash('sha256').update(JSON.stringify(relayConfig)).digest('hex'),'--seq','123','--confirm']);
+    assert.equal(env.PAB_GITHUB_TOKEN,state.minted.token);
     assert.equal(Object.keys(env).some(k=>['node_path','node_options'].includes(k.toLowerCase())),false);
     assert.equal(process.env.PAB_GITHUB_TOKEN,undefined);
     return state.childStatus===0?{status:0,stdout:JSON.stringify({status:'exported',assignment:'a'.repeat(64),commentId:51})}:{status:state.childStatus,stdout:'',stderr:fakeToken};
@@ -116,4 +116,41 @@ test('failed child raw output is suppressed and token revoked; failed revocation
  const r=await f.execute();
  assert.equal(r.tokenRevocation,'unconfirmed_expires_automatically');
  assert.ok(!JSON.stringify(r).includes(fakeToken));
+});
+test('stateless GitHub installation token format validates pinned App ID and revokes malformed safe shapes',async t=>{
+ const f=makeFixture(t);
+ // Synthetic compact JWT-shaped credential; cryptographic trust is from
+ // the actual authenticated mint endpoint, not decoding these fake claims.
+ const jwt=Buffer.from('{"alg":"RS256"}').toString('base64url')+'.'+Buffer.from('{"fixture":true}').toString('base64url')+'.'+Buffer.from('synthetic-signature').toString('base64url');
+ const stateless='ghs_101_'+jwt;
+ f.state.minted.token=stateless;
+ const r=await f.execute();assert.equal(r.tokenRevocation,'revoked');
+ assert.ok(!JSON.stringify(r).includes(stateless));
+ assert.equal(f.state.child,1);assert.equal(f.state.revocations,1);
+ for(const wrong of ['ghs_102_'+jwt,'ghs_0101_'+jwt,'ghs_101_invalid..signature','ghs_101_'+jwt+'.extra','ghs_101_opaqueNotAJwt123456789']){
+   f.state.minted.token=wrong;
+   await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked'&&!e.message.includes(wrong));
+ }
+ assert.equal(f.state.child,1);assert.equal(f.state.revocations,6);
+ f.state.minted.token=stateless+'\n';
+ await assert.rejects(f.execute(),/failed_check_token_expiry/);
+ assert.equal(f.state.revocations,6,'unsafe header value was never used even to revoke');
+ assert.equal(f.state.child,1);
+});
+test('pull request scope adds only pull_requests read; issue scope rejects any extra returned grant',async t=>{
+ const issue=makeFixture(t);
+ issue.state.minted.permissions.pull_requests='read';
+ await assert.rejects(issue.execute(),/failed_token_revoked/);
+ assert.equal(issue.state.child,0);assert.equal(issue.state.revocations,1);
+ const pr=makeFixture(t,{...config,mailboxKind:'pull_request'});
+ assert.equal((await pr.execute()).status,'exported');
+ assert.equal(pr.state.child,1);
+ pr.state.minted.permissions.pull_requests='write';
+ await assert.rejects(pr.execute(),/failed_token_revoked/);
+ delete pr.state.minted.permissions.pull_requests;
+ await assert.rejects(pr.execute(),/failed_token_revoked/);
+ pr.state.minted.permissions.pull_requests='read';
+ pr.state.minted.permissions.contents='read';
+ await assert.rejects(pr.execute(),/failed_token_revoked/);
+ assert.equal(pr.state.child,1);assert.equal(pr.state.revocations,4);
 });

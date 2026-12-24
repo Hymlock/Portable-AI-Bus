@@ -71,13 +71,31 @@ function cfgRead(p:string):RelayConfig{
 function sameRepo(r:unknown,c:RelayConfig):boolean{
   const x=object(r);return !!x&&x.id===c.repoId&&typeof x.full_name==='string'&&x.full_name.toLowerCase()===c.repo.toLowerCase()&&x.private===true&&x.visibility==='private';
 }
-function tokenValue(x:unknown):x is string{
-  // GitHub currently uses ghs_ and may evolve token length/format; do not allow
-  // arbitrary control characters or tokens copied from unrelated auth families.
-  return typeof x==='string'&&/^ghs_[A-Za-z0-9_-]{20,4090}$/.test(x);
+function safeRevocationCandidate(x:unknown):x is string{
+  // A freshly minted value with this strictly header-safe, bounded IAT prefix
+  // may be revoked even if its more specific usage format is unrecognized.
+  return typeof x==='string'&&x===x.trim()&&x.length<=4096&&/^ghs_[A-Za-z0-9_.-]{12,}$/.test(x);
 }
-function scopeIsNarrow(x:unknown):boolean{
-  const p=object(x);return !!p&&p.issues==='write'&&p.metadata==='read'&&Object.keys(p).every(k=>k==='issues'||k==='metadata'||p[k]==='none');
+function tokenValue(x:unknown,appId:number):x is string{
+  if(!safeRevocationCandidate(x))return false;
+  // GitHub's documented Apr 2026 stateless format is ghs_APPID_JWT. Never
+  // trust decoded claims here: authenticated mint + scope checks are authority.
+  // Accept a compact three-segment base64url JWT only with the pinned app ID.
+  if(x.includes('.')||/^ghs_[0-9]+_/.test(x)){
+    const m=/^ghs_([1-9][0-9]{0,15})_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(x);
+    return !!m&&m[1]===String(appId)&&m.slice(2).every(v=>v.length>=2&&v.length%4!==1);
+  }
+  // Legacy IATs remain accepted within the preceding opaque safe alphabet.
+  return /^ghs_[A-Za-z0-9_-]{20,4090}$/.test(x);
+}
+function requestedScope(c:RelayConfig):Record<string,string>{
+  // A dedicated PR mailbox needs PR read to resolve its resource on GitHub;
+  // issue-only configs must not acquire this permission.
+  return {metadata:'read',issues:'write',...(c.mailboxKind==='pull_request'?{pull_requests:'read'}:{})};
+}
+function scopeIsNarrow(x:unknown,expected:Record<string,string>):boolean{
+  const p=object(x);return !!p&&Object.keys(p).length===Object.keys(expected).length&&
+    Object.entries(expected).every(([k,v])=>Object.prototype.hasOwnProperty.call(p,k)&&p[k]===v);
 }
 function fixedRun(argv:string[],env:NodeJS.ProcessEnv):ChildResult{
   // One known Node script in the same staged directory; never evaluate shell,
@@ -115,17 +133,19 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
   invariant(app.id===input.appId&&typeof app.slug==='string'&&(app.slug+'[bot]').toLowerCase()===c.operatorLogin.toLowerCase(),'app_identity_mismatch');
   const installation=await github(client,'/repos/'+c.repo+'/installation',jwt);
   invariant(installation.id===input.installationId&&installation.app_id===input.appId&&installation.suspended_at===null,'installation_identity_or_status_mismatch');
-  let token:string|undefined, result:Row|undefined, failure:unknown, revoked=false;
+  let token:string|undefined, revocationCandidate:string|undefined, result:Row|undefined, failure:unknown, revoked=false;
+  const scope=requestedScope(c);
   try{
     const minted=await github(client,'/app/installations/'+input.installationId+'/access_tokens',jwt,'POST',{
-      repository_ids:[c.repoId],permissions:{metadata:'read',issues:'write'}
+      repository_ids:[c.repoId],permissions:scope
     });
-    invariant(tokenValue(minted.token),'invalid_installation_token');
+    if(safeRevocationCandidate(minted.token))revocationCandidate=minted.token;
+    invariant(tokenValue(minted.token,input.appId),'invalid_installation_token');
     token=minted.token;
     // Drop the JWT reference as soon as the installation token has been minted.
     jwt='';
     const expiration=Date.parse(String(minted.expires_at)),now=clock();
-    invariant(scopeIsNarrow(minted.permissions)&&Number.isFinite(expiration)&&expiration-now>=240_000&&expiration-now<=3_660_000,'installation_token_scope_or_expiration_mismatch');
+    invariant(scopeIsNarrow(minted.permissions,scope)&&Number.isFinite(expiration)&&expiration-now>=240_000&&expiration-now<=3_660_000,'installation_token_scope_or_expiration_mismatch');
     if(minted.repositories!==undefined)invariant(Array.isArray(minted.repositories)&&minted.repositories.length===1&&sameRepo(minted.repositories[0],c),'minted_repository_scope_mismatch');
     const accessible=await github(client,'/installation/repositories?per_page=2',token);
     invariant(accessible.total_count===1&&Array.isArray(accessible.repositories)&&accessible.repositories.length===1&&sameRepo(accessible.repositories[0],c),'installation_repository_scope_mismatch');
@@ -147,10 +167,11 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     result=validChildOutput(child.stdout,input.operation);
   }catch(e){failure=e;}
   finally{
-    if(token){
-      try{await github(client,'/installation/token',token,'DELETE');revoked=true;}catch{/* expires soon; do not retry blindly or log token */}
-      token=undefined;
+    if(revocationCandidate){
+      try{await github(client,'/installation/token',revocationCandidate,'DELETE');revoked=true;}catch{/* expires soon; do not retry blindly or log token */}
+      revocationCandidate=undefined;
     }
+    token=undefined;
     jwt='';
   }
   if(failure)throw new Error('app_token_or_relay_failed'+(revoked?'_token_revoked':'_check_token_expiry'));

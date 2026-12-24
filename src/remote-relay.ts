@@ -32,7 +32,7 @@ function exact(x:Row, keys:string[]):boolean { return Object.keys(x).sort().join
 function text(x:unknown, maximum=MAX_TEXT):x is string {
   return typeof x==='string'&&!!x.trim()&&Buffer.byteLength(x)<=maximum&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(x);
 }
-const obviousSecret=/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|pab1\.[\w.-]{16,}|sk-[A-Za-z0-9_-]{25,})|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}|\b(?:password|api[_-]?key|secret[_-]?key|access[_-]?token)\s*[:=]\s*["']?[^\s"'<>]{12,})/i;
+const obviousSecret=/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|ghs_[0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|github_pat_[A-Za-z0-9_]{20,}|pab1\.[\w.-]{16,}|sk-[A-Za-z0-9_-]{25,})|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}|\b(?:password|api[_-]?key|secret[_-]?key|access[_-]?token)\s*[:=]\s*["']?[^\s"'<>]{12,})/i;
 function safePlain(s:unknown,max=MAX_TEXT):asserts s is string {
   invariant(text(s,max)&&!obviousSecret.test(s),'unsafe_or_oversized_text');
 }
