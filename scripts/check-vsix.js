@@ -20,7 +20,10 @@ const path = require('node:path');
 
 const REQUIRED = [
   { prefix: 'extension/node_modules/node-pty/', why: 'the extension would throw when it spawns a brain' },
-  { prefix: 'extension/dist/extension.js', why: 'there is no compiled entry point' }
+  { prefix: 'extension/dist/extension.js', why: 'there is no compiled entry point' },
+  { prefix: 'extension/dist/jobs.js', why: 'capability runner requires the resource registry' },
+  { prefix: 'extension/dist/outcome-eval.js', why: 'outcome evaluator is part of the upgrade' },
+  { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
 ];
 
 /** Filenames listed in a zip's central directory. Throws if the file is not a zip. */

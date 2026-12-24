@@ -24,11 +24,14 @@ function fixture(t) {
     ['dist/evidence.js', 'evidence.js'],
     ['dist/claim-walk.js', 'claim-walk.js'],
     ['dist/capabilities.js', 'capabilities.js'],
+    ['dist/jobs.js', 'jobs.js'],
+    ['dist/outcome-eval.js', 'outcome-eval.js'],
     ['dist/harness.js', 'harness.js'],
     ['dist/worker-client.js', 'worker-client.js'],
     ['dist/workspace-key.js', 'workspace-key.js'],
     ['dist/adapters/skse-devkit.js', 'skse-devkit.js']
   ];
+  for(const name of ['bus-up.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js']) files.push(['scripts/'+name,name]);
   for (const [from] of files) {
     const target = path.join(root, from);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -118,7 +121,9 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 10);
+  assert.equal(Object.keys(manifest.files).length, 12);
+  assert.equal(Object.keys(manifest.scripts).length, 7);
+  assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));
 });
 
 for (const relative of ['bin/tool-catalog.js', 'templates/tool-catalog.json']) {
@@ -131,3 +136,35 @@ for (const relative of ['bin/tool-catalog.js', 'templates/tool-catalog.json']) {
     assert.equal(fs.existsSync(path.join(f.target, 'bin', 'bin-manifest.json')), false);
   });
 }
+
+
+test('installer compares compiled mailbox against its own source, not unrelated tool catalog', t => {
+  const f=fixture(t);
+  const source=path.join(f.root,'src','mailbox.ts');
+  const compiled=path.join(f.root,'dist','mailbox.js');
+  const catalog=path.join(f.root,'bin','tool-catalog.js');
+  fs.utimesSync(compiled,new Date(10_000),new Date(10_000));
+  fs.utimesSync(source,new Date(20_000),new Date(20_000));
+  fs.utimesSync(catalog,new Date(30_000),new Date(30_000));
+  const result=install(f,['--allow-dirty']);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/mailbox.js is older than .*mailbox.ts/);
+  assert.equal(fs.existsSync(f.target),false);
+});
+
+test('installer refuses unknown local script then verified backup on explicit override', t => {
+  const f=fixture(t);
+  const local=path.join(f.target,'scripts','bus-supervise.js');
+  fs.mkdirSync(path.dirname(local),{recursive:true});
+  fs.writeFileSync(local,'custom local script');
+  let result=install(f);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/customized local scripts/);
+  assert.equal(fs.readFileSync(local,'utf8'),'custom local script');
+  assert.equal(fs.existsSync(path.join(f.target,'bin','bin-manifest.json')),false);
+  result=install(f,['--replace-scripts']);
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const manifest=JSON.parse(fs.readFileSync(path.join(f.target,'bin','bin-manifest.json'),'utf8'));
+  assert.equal(fs.readFileSync(path.join(f.target,manifest.scriptBackup,'bus-supervise.js'),'utf8'),'custom local script');
+  assert.equal(fs.readFileSync(local,'utf8'),fs.readFileSync(path.join(f.root,'scripts','bus-supervise.js'),'utf8'));
+});

@@ -2,6 +2,7 @@ import { ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { JobRegistry } from './jobs';
 
 export type CapabilityDefinition = {
   id: string;
@@ -14,6 +15,8 @@ export type CapabilityDefinition = {
   allowOutsideWorkspace?: boolean;
   inheritEnv?: string[];
   allowedSeats?: string[];
+  /** Host-wide exclusive resource names, for example gpu. Opt-in only. */
+  resources?: string[];
 };
 
 export type CapabilityConfig = {
@@ -59,6 +62,8 @@ type RunnerOptions = {
   allowOutsideWorkspace?: boolean;
   /** Root that owns Bus configuration and durable receipts when coordination is centralized. */
   configRoot?: string;
+  /** Test/embedded registry override; normal runs share the OS user's registry. */
+  jobRegistryDirectory?: string;
 };
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -73,11 +78,13 @@ export class CapabilityRunner {
   readonly configRoot: string;
 
   private readonly allowOutsideWorkspace: boolean;
+  private readonly jobRegistryDirectory?: string;
 
   constructor(readonly workspaceRoot: string, options: RunnerOptions = {}) {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.configRoot = path.resolve(options.configRoot ?? this.workspaceRoot);
     this.allowOutsideWorkspace = options.allowOutsideWorkspace === true;
+    this.jobRegistryDirectory = options.jobRegistryDirectory;
     this.configPath = path.join(this.configRoot, '.ai-bus', 'capabilities.json');
     this.receiptsDir = path.join(this.configRoot, '.ai-bus', 'runtime', 'receipts');
   }
@@ -108,6 +115,12 @@ export class CapabilityRunner {
     const started = Date.now();
     const startedAt = new Date(started).toISOString();
     const runId = `${startedAt.replace(/[-:.TZ]/g, '')}-${randomUUID().slice(0, 8)}`;
+    const jobRegistry = definition.resources?.length ? new JobRegistry(this.configRoot, { directory: this.jobRegistryDirectory }) : undefined;
+    const jobToken = randomUUID();
+    if (jobRegistry) {
+      const reserved = await jobRegistry.reserve({ id: 'cap-' + runId, kind: 'capability', resources: definition.resources }, jobToken, timeoutMs + 60_000);
+      if (!reserved.acquired) throw new Error('Capability reservation was not acquired; refusing duplicate process');
+    }
     const stdout = new OutputCapture(maxOutputBytes);
     const stderr = new OutputCapture(maxOutputBytes);
     let timedOut = false;
@@ -218,6 +231,12 @@ export class CapabilityRunner {
 
     await atomicWriteJson(path.join(this.receiptsDir, `${runId}.json`), receipt);
     await atomicWriteJson(path.join(this.receiptsDir, 'latest.json'), receipt);
+    if (jobRegistry) {
+      // Termination can be ambiguous (a remote queue or detached child may
+      // survive). Preserve the reservation for explicit operator reconciliation.
+      const state = timedOut || cancelled ? 'held' : receipt.status === 'passed' ? 'succeeded' : 'failed';
+      await jobRegistry.finish('cap-' + runId, jobToken, state, 'capability-receipt:' + runId);
+    }
     return receipt;
   }
 
@@ -383,8 +402,17 @@ function validateCapability(value: unknown, seen: Set<string>): CapabilityDefini
     timeoutMs: item.timeoutMs,
     allowOutsideWorkspace: item.allowOutsideWorkspace === true,
     inheritEnv: validateEnvironmentNames(item.id, item.inheritEnv),
-    allowedSeats: validateSeatGrants(item.id, item.allowedSeats)
+    allowedSeats: validateSeatGrants(item.id, item.allowedSeats),
+    resources: validateResources(item.id, item.resources)
   };
+}
+
+function validateResources(id: string, value: unknown) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 64 || value.some(item => typeof item !== 'string' || !/^[a-z0-9][a-z0-9_.:-]{0,63}$/.test(item))) {
+    throw new Error(`Capability ${id} has an invalid resources list.`);
+  }
+  return Array.from(new Set(value)).sort();
 }
 
 function validateSeatGrants(id: string, value: unknown) {
