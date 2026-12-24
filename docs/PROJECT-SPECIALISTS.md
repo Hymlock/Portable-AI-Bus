@@ -1,0 +1,39 @@
+# Project-local named specialists
+
+A named specialist is a project-scoped virtual reviewer identity, not a bus seat, human, remote account, tool grant, or release approval. Its role and memory can be rehydrated by an authorized local host or operator without mixing the owner's global/private context into the project.
+
+## Enroll once, update deliberately
+
+In the actual project root create a small UTF-8 JSON profile (example only):
+
+    {"id":"critic","name":"Critic","role":"Review continuity, staging and visual coherence against this project's agreed storyboard. Return concrete findings.","authority":"review-recommendation","restartTemplate":"Read only the current approved project material and report findings with evidence.","memory":{"path":"production/review-memory.md","sha256":"<exact SHA-256 of approved memory file>"}}
+
+Roles can be advisory or review-recommendation. Neither grants new capabilities. Memory and restartTemplate are optional. Memory must be an explicitly selected project-relative UTF-8 text file, at most 32 KiB, with its exact SHA-256. Absolute paths, traversal, symlink escapes, private bus runtime and .git/.env paths are refused. Do not put secrets or unrelated private information into an approved document. Role/restart text is bounded; no external files, global memory or credential stores are read automatically.
+
+Calculate the profile SHA-256 locally, show the owner the role and approved memory scope, and enroll only after explicit approval:
+
+    node bin/project-specialists.js enroll --root PROJECT_ROOT --profile relative/profile.json --profile-sha256 PROFILE_SHA --previous none --confirm
+
+From a source checkout after compiling, use dist/project-specialists.js. The owner-approved local operator supplies --confirm; it is not an authentication mechanism against a malicious local OS user. Store the returned revision SHA in the project handoff. Revision records and memory snapshot are exclusive append-only files under .ai-bus/runtime/project-specialists, keyed to canonical filesystem identity. The record stores the approved profile digest. Updates repeat the same command with the latest revision SHA instead of none. Concurrent writes cannot silently overwrite revisions. A partial/corrupt revision fails closed. Existing historical memory snapshots remain retrievable even when the live document changes; rehydration verifies exact pinned revision and memory content integrity. Never copy this private runtime into a public repo.
+
+    node bin/project-specialists.js list --root PROJECT_ROOT
+    node bin/project-specialists.js show --root PROJECT_ROOT --id critic
+    node bin/project-specialists.js rehydrate --root PROJECT_ROOT --id critic --revision-sha256 APPROVED_REVISION_SHA
+
+These are read-only. Only rehydrate with an explicit revision pin returns the stored approved memory content; show/list return bounded metadata. A restarted named specialist is a new model instance using that role, not proof of model continuity. No named role overrides current user authority or existing tool permissions. Do not pass retrieved memory to an external provider without the project's separately approved data scope.
+
+## Record recommendations without claiming human verification
+
+Use the existing trusted local bus evidence-record workflow to record an observation with the exact work ID and recorder, subject:
+
+    specialist:critic:artifact:sha256:ARTIFACT_SHA:revision:APPROVED_REVISION_SHA
+
+The evidence statement must be exactly review:relayed-ai:revise (or the corresponding operator-recorded source and accept/revise/reject/hold recommendation). Keep detailed observations in the existing evidence system, not copied into specialist records. Then link that existing evidence ID:
+
+    node bin/project-specialists.js review --root PROJECT_ROOT --id critic --revision-sha256 APPROVED_REVISION_SHA --artifact relative/artifact --artifact-sha256 ARTIFACT_SHA --work-id 12 --evidence-id EXISTING_UUID --recorded-by operator --source relayed-ai --recommendation revise --confirm
+
+The artifact itself is hashed locally, the approved role revision must authorize review recommendations, and the existing current evidence record must match work ID, recorder, artifact and role revision, source and recommendation. No evidence receipt can be supplied as an arbitrary JSON object. A duplicate evidence reference is refused; a later revision/recommendation uses its own new evidence record, preserving previous metadata.
+
+    node bin/project-specialists.js reviews --root PROJECT_ROOT --id critic
+
+Returns recorded recommendations and record SHA-256s, not evidence statement content. Even if the evidence store marks a particular observation verified, this does not prove human identity, artistic judgment or owner authorization to publish. Relayed AI and operator-recorded recommendations are distinguishable; neither is represented as verified human review. All output is recommendation-only. An independent production decision remains with the actual authorized owner/operator. No network calls, remote registration, publishing or automatic approval occurs.
