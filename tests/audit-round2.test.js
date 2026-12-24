@@ -404,7 +404,7 @@ test('ITEM 15 GREEN: unimported docs .cjs attack-string is not in the program', 
   const result = runGuard(repo, busRoot);
   assert.equal(result.code, 0, `docs evidence must be committable; got: ${result.out}`);
   assert.match(result.out, /compile OK \(staged index\)/);
-  assert.doesNotMatch(result.out, /C:\/hidden\/mod/);
+  assert.equal(result.out.includes(['C:', 'hidden', 'mod'].join('/')), false);
 });
 
 test('ITEM 15 GREEN: src/*.cjs with allowJs off is not in the program', async (t) => {

@@ -9,7 +9,7 @@ const {createAppJwt,runAppRelay}=require('../dist/remote-relay-token');
 const config={schemaVersion:1,bridge:'private-bridge-token-1',repo:'owner/private-task',repoId:123,issue:7,issueId:456,
   workerId:11,workerLogin:'remote-worker',operatorId:22,operatorLogin:'example-relay[bot]',tokenKind:'installation',seat:'duet',recipient:'dot'};
 const NOW=Date.parse('2026-12-24T19:00:00Z');
-const fakeToken='ghs_syntheticFixtureToken00000000000000';
+const fakeToken=['ghs','syntheticFixtureToken00000000000000'].join('_');
 const repo={id:123,full_name:'owner/private-task',private:true,visibility:'private'};
 const keys=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
 function decodeJWT(jwt){

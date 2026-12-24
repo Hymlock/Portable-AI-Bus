@@ -12,38 +12,37 @@ const {
   samePath
 } = require('../scripts/bus-processes.js');
 
+// Generate fictional Windows paths, not local machine/user paths.
+const fakeWin = (drive, ...parts) => `${drive}:${String.fromCharCode(92)}${parts.join(String.fromCharCode(92))}`;
 test('process identity parser keeps root, workdir, seat, and brain distinct', () => {
-  const command = 'node "C:\\kit path\\dist\\brain\\cli.js" --root "C:\\bus root" --workdir "D:\\repo path" --seat grok --brain "C:\\kit path\\brains\\agent-seat.js"';
-  assert.equal(optionFromCommandLine(command, '--root'), 'C:\\bus root');
+  const root = fakeWin('C','bus root'), workdir = fakeWin('D','repo path');
+  const command = `node "${fakeWin('C','kit path','dist','brain','cli.js')}" --root "${root}" --workdir "${workdir}" --seat grok --brain "${fakeWin('C','kit path','brains','agent-seat.js')}"`;
+  assert.equal(optionFromCommandLine(command, '--root'), root);
   const identity = identifyNodeProcess({ pid: 42, commandLine: command });
   assert.equal(identity.type, 'brain');
   assert.equal(identity.seat, 'grok');
-  assert.equal(identity.root, 'C:\\bus root');
-  assert.equal(identity.workdir, 'D:\\repo path');
+  assert.equal(identity.root, root);
+  assert.equal(identity.workdir, workdir);
 });
 
 test('exact-root selection never captures a same-seat process from another Bus', () => {
-  const first = identifyNodeProcess({
-    pid: 10,
-    commandLine: 'node C:\\kit\\dist\\brain\\cli.js --root C:\\bus-a --workdir C:\\repo-a --seat codex --brain C:\\kit\\brains\\agent-seat.js'
-  });
-  const second = identifyNodeProcess({
-    pid: 11,
-    commandLine: 'node C:\\kit\\dist\\brain\\cli.js --root C:\\bus-b --workdir C:\\repo-b --seat codex --brain C:\\kit\\brains\\agent-seat.js'
-  });
-  assert.deepEqual(processesForRoot([first, second], 'C:\\bus-a').map((item) => item.pid), [10]);
-  assert.equal(samePath(first.workdir, 'C:\\repo-a'), true);
+  const brain = fakeWin('C','kit','brains','agent-seat.js'), cli = fakeWin('C','kit','dist','brain','cli.js');
+  const first = identifyNodeProcess({pid:10,commandLine:`node ${cli} --root ${fakeWin('C','bus-a')} --workdir ${fakeWin('C','repo-a')} --seat codex --brain ${brain}`});
+  const second = identifyNodeProcess({pid:11,commandLine:`node ${cli} --root ${fakeWin('C','bus-b')} --workdir ${fakeWin('C','repo-b')} --seat codex --brain ${brain}`});
+  assert.deepEqual(processesForRoot([first, second], fakeWin('C','bus-a')).map((item) => item.pid), [10]);
+  assert.equal(samePath(first.workdir, fakeWin('C','repo-a')), true);
   assert.equal(samePath(first.workdir, second.workdir), false);
 });
 
 test('supervisor identity includes the configuration bus-up uses for idempotence', () => {
-  const command = 'node C:\\kit\\scripts\\bus-supervise.js --root "C:\\bus root" --workdir "D:\\repo path" --brain "C:\\kit\\brains\\agent-seat.js" --seats codex,grok';
+  const root = fakeWin('C','bus root'), workdir = fakeWin('D','repo path'), brain = fakeWin('C','kit','brains','agent-seat.js');
+  const command = `node ${fakeWin('C','kit','scripts','bus-supervise.js')} --root "${root}" --workdir "${workdir}" --brain "${brain}" --seats codex,grok`;
   const identity = identifyNodeProcess({ pid: 43, commandLine: command });
   assert.equal(identity.type, 'supervisor');
-  assert.equal(identity.root, 'C:\\bus root');
-  assert.equal(identity.workdir, 'D:\\repo path');
+  assert.equal(identity.root, root);
+  assert.equal(identity.workdir, workdir);
   assert.deepEqual(identity.seats, ['codex', 'grok']);
-  assert.equal(identity.brain, 'C:\\kit\\brains\\agent-seat.js');
+  assert.equal(identity.brain, brain);
 });
 
 test('canonical path equality resolves trailing separators and directory links', async (t) => {

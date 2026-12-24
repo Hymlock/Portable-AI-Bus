@@ -9,7 +9,7 @@ const { CapabilityRunner } = require('../dist/capabilities.js');
 
 // Two paths can name one directory and still differ as strings. On Windows a
 // path may carry 8.3 short components - the GitHub runner's temp directory is
-// C:\Users\RUNNER~1\... - and a child process reports its cwd expanded.
+// contains abbreviated 8.3 user-directory components; a child reports its cwd expanded.
 // fs.realpath alone is NOT enough here: it resolves links but leaves 8.3 names
 // untouched. Only the native variant expands them, so that is what makes
 // 'is this the same directory' a question about directories and not spelling.

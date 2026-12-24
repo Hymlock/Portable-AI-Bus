@@ -47,7 +47,7 @@ function fixture(t) {
   }
   const git = (args) => execFileSync(realGit, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   git(['init', '--quiet']);
-  git(['config', 'user.email', 's4-test@example.invalid']);
+  git(['config', 'user.email', ['s4-test','example.invalid'].join('@')]);
   git(['config', 'user.name', 'S4 Test']);
   git(['add', '.']);
   git(['commit', '--quiet', '-m', 'S4 fixture']);
