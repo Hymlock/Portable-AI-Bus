@@ -389,3 +389,20 @@ test('PR write is explicit schema opt-in; legacy config retains exact representa
    assert.throws(()=>parseRelayConfig(invalid),/pull_request_write_requires_explicit_pr_mailbox/);
  }
 });
+test('approved assignment digest and owner activation guard refuse actual relay POST after revocation race',async t=>{
+ const f=fixture(t);
+ const {relayAssignmentDigest}=require('../dist/remote-relay');
+ const manifestPath=path.join(f.root,'activation-fixture.json');
+ fs.writeFileSync(manifestPath,JSON.stringify({schemaVersion:1,active:true,approvedAt:'2026-01-01T00:00:00Z'}));
+ const guard={path:manifestPath,sha256:digest(fs.readFileSync(manifestPath))};
+ const wrong=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:f.call,assertFeature:f.assertFeature,expectedAssignmentSha256:'0'.repeat(64),activationGuard:guard});
+ await assert.rejects(wrong.export(123,true),/approved_assignment_digest_mismatch/);
+ const changed=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:async(...args)=>{
+   const r=await f.call(...args);
+   fs.writeFileSync(manifestPath,JSON.stringify({schemaVersion:1,active:false,approvedAt:'2026-01-01T00:00:00Z'}));
+   return r;
+ },assertFeature:f.assertFeature,expectedAssignmentSha256:relayAssignmentDigest(config,f.task),activationGuard:guard});
+ await assert.rejects(changed.export(123,true),/activation_changed_or_revoked/);
+ assert.equal(f.state.mutations,0);
+ assert.equal(f.state.requests.filter(x=>x[1]==='POST').length,0);
+});

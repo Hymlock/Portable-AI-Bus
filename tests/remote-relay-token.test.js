@@ -185,3 +185,8 @@ test('explicit PR write scope is exact opt-in and only available for a dedicated
  await assert.rejects(issue.execute(),/pull_request_write_requires_explicit_pr_mailbox/);
  assert.equal(issue.state.calls.length,0);
 });
+test('dispatcher-pinned config digest mismatch refuses token mint before any network call',async t=>{
+ const f=makeFixture(t);f.input.expectedConfigSha256='0'.repeat(64);
+ await assert.rejects(f.execute(),/approved_config_digest_mismatch/);
+ assert.equal(f.state.calls.length,0);assert.equal(f.state.child,0);
+});

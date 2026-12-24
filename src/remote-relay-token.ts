@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { parseRelayConfig, RelayConfig } from './remote-relay';
+import { assertActivationGuard, ActivationGuard, parseRelayConfig, relayConfigDigest, RelayConfig } from './remote-relay';
 
 type Row=Record<string,unknown>;
-type Input={root:string;relayConfigPath:string;appId:number;installationId:number;pemPath:string;operation:'export'|'import'|'adopt-export'|'adopt-import';seq:number;commentId?:number;confirm:boolean};
+type Input={root:string;relayConfigPath:string;appId:number;installationId:number;pemPath:string;operation:'export'|'import'|'adopt-export'|'adopt-import';seq:number;commentId?:number;confirm:boolean;expectedConfigSha256?:string;expectedAssignmentSha256?:string;activationGuard?:ActivationGuard};
 type ChildResult={status:number|null;stdout:string;stderr?:string;error?:unknown};
 type Runtime={fetch?:typeof fetch;now?:()=>number;runChild?:(argv:string[],env:NodeJS.ProcessEnv)=>ChildResult};
 const API='https://api.github.com';
@@ -133,7 +133,10 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
   invariant(input.confirm===true&&positive(input.appId)&&positive(input.installationId)&&positive(input.seq)&&['export','import','adopt-export','adopt-import'].includes(input.operation),'explicit_confirmation_and_pinned_ids_required');
   invariant(input.operation==='export'?input.commentId===undefined:positive(input.commentId),'invalid_comment_id');
   const root=fs.realpathSync(input.root),cfgPath=fs.realpathSync(input.relayConfigPath);
+  assertActivationGuard(input.activationGuard);
   const c=cfgRead(cfgPath);
+  invariant(input.expectedConfigSha256===undefined||input.expectedConfigSha256===relayConfigDigest(c),'approved_config_digest_mismatch');
+  invariant(input.expectedAssignmentSha256===undefined||/^[a-f0-9]{64}$/.test(input.expectedAssignmentSha256),'invalid_expected_assignment_digest');
   invariant(c.tokenKind==='installation'&&c.operatorLogin.endsWith('[bot]'),'installation_bot_config_required');
   const pem=path.resolve(input.pemPath),realPem=fs.realpathSync(pem);
   invariant(!within(root,realPem),'key_must_be_outside_workspace');
@@ -167,7 +170,8 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     // Config could have changed on disk between validation and the child.
     // Recheck its exact fingerprint and keep the API token scoped to the verified repo.
     invariant(JSON.stringify(cfgRead(cfgPath))===JSON.stringify(c),'relay_config_changed');
-    const args=[input.operation,'--root',root,'--config',cfgPath,'--config-sha256',createHash('sha256').update(JSON.stringify(c)).digest('hex'),'--seq',String(input.seq),...(input.commentId!==undefined?['--comment-id',String(input.commentId)]:[]),'--confirm'];
+    assertActivationGuard(input.activationGuard);
+    const args=[input.operation,'--root',root,'--config',cfgPath,'--config-sha256',createHash('sha256').update(JSON.stringify(c)).digest('hex'),...(input.expectedAssignmentSha256===undefined?[]:['--assignment-sha256',input.expectedAssignmentSha256]),...(input.activationGuard?['--activation-path',input.activationGuard.path,'--activation-sha256',input.activationGuard.sha256]:[]),'--seq',String(input.seq),...(input.commentId!==undefined?['--comment-id',String(input.commentId)]:[]),'--confirm'];
     // Never set process.env.PAB_GITHUB_TOKEN or print child stdout/stderr raw.
     // Give only the child its short-lived credential. Do not allow NODE_OPTIONS
     // or NODE_PATH to inject arbitrary preload code into that child.

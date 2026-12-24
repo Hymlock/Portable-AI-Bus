@@ -14,7 +14,7 @@ export type RelayConfig = {
   issueId: number; workerId: number; workerLogin: string; operatorId: number; operatorLogin: string;
   tokenKind: 'user' | 'installation'; seat: string; recipient: string; mailboxKind?: 'issue' | 'pull_request'; pullRequestWrite?: true;
 };
-type Runtime = {fetch?: typeof fetch; call?: typeof callSeatTool; assertFeature?: typeof assertPreserveBatonSupport};
+type Runtime = {fetch?: typeof fetch; call?: typeof callSeatTool; assertFeature?: typeof assertPreserveBatonSupport; expectedAssignmentSha256?: string; activationGuard?: ActivationGuard};
 const API='https://api.github.com';
 const TAG='PAB-RELAY/1\n';
 // Claude Code's fixed attribution footer is a transport decoration, not reply content.
@@ -44,6 +44,15 @@ export function parseRelayConfig(x:unknown):RelayConfig {
   invariant(c.mailboxKind===undefined||c.mailboxKind==='issue'||c.mailboxKind==='pull_request','invalid_mailbox_kind');
   invariant(c.pullRequestWrite===undefined||(c.pullRequestWrite===true&&c.mailboxKind==='pull_request'),'pull_request_write_requires_explicit_pr_mailbox');
   return {schemaVersion:1,bridge:c.bridge,repo:c.repo,repoId:c.repoId,issue:c.issue,issueId:c.issueId,workerId:c.workerId,workerLogin:c.workerLogin,operatorId:c.operatorId,operatorLogin:c.operatorLogin,tokenKind:c.tokenKind,seat:c.seat,recipient:c.recipient,...(c.mailboxKind===undefined?{}:{mailboxKind:c.mailboxKind}),...(c.pullRequestWrite===undefined?{}:{pullRequestWrite:c.pullRequestWrite})} as RelayConfig;
+}
+/** Canonical local config and assignment digests used by an owner-approved
+ * activation manifest. No network, export, or message acknowledgement. */
+export function relayConfigDigest(config:unknown):string{return hash(JSON.stringify(parseRelayConfig(config)));}
+export function relayAssignmentDigest(config:unknown,value:unknown):string{
+  const c=parseRelayConfig(config),m=obj(value);
+  invariant(m&&m.schema===1&&positive(m.seq)&&m.from===c.recipient&&m.to===c.seat&&m.read===false&&!m.supersededBy&&!m.parkedAt&&!m.expiredAt&&['task','handoff'].includes(String(m.kind))&&typeof m.createdAt==='string'&&Number.isFinite(Date.parse(m.createdAt)),'assignment_not_current_or_not_permitted');
+  safePlain(m.subject,1024);safePlain(m.body);
+  return hash(JSON.stringify([relayConfigDigest(c),m.seq,m.createdAt,m.subject,m.body]));
 }
 function inside(root:string,p:string):boolean{
   const rel=path.relative(root,p);return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));
@@ -106,6 +115,24 @@ class Journal {
     return true;
   }
 }
+export type ActivationGuard={path:string;sha256:string};
+/** Recheck owner-controlled activation file before a side effect. No raw
+ * contents or identity claim is emitted; the host must pin owner-approved hash. */
+export function assertActivationGuard(guard:ActivationGuard|undefined,now=Date.now()):void{
+  if(!guard)return;
+  invariant(path.isAbsolute(guard.path)&&/^[a-f0-9]{64}$/.test(guard.sha256),'invalid_activation_guard');
+  const stat=fs.lstatSync(guard.path);
+  invariant(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=128*1024,'invalid_activation_guard_file');
+  const fd=fs.openSync(guard.path,'r');
+  try{
+    const s=fs.fstatSync(fd);invariant(s.isFile()&&s.size>0&&s.size<=128*1024,'invalid_activation_guard_file');
+    const bytes=Buffer.alloc(s.size),n=fs.readSync(fd,bytes,0,bytes.length,0);
+    invariant(n===s.size&&fs.fstatSync(fd).size===s.size&&createHash('sha256').update(bytes).digest('hex')===guard.sha256,'activation_changed_or_revoked');
+    const a=obj(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')));
+    invariant(a?.schemaVersion===1&&a.active===true&&typeof a.approvedAt==='string'&&Date.parse(a.approvedAt)<=now&&
+      (a.expiresAt===undefined||(typeof a.expiresAt==='string'&&Date.parse(a.expiresAt)>now)),'activation_disabled_or_expired');
+  }finally{fs.closeSync(fd);}
+}
 type Data={assignment:string;originKey:string;seq:number;subject:string;body:string};
 type ExportRecord={schemaVersion:1;config:string;assignment:string;seq:number;digest:string};
 function equalRecord(actual:Row|undefined,expected:Row):boolean{
@@ -120,8 +147,13 @@ export class RemoteRelay {
   private readonly client:typeof fetch;
   private readonly bus:typeof callSeatTool;
   private readonly assertFeature:typeof assertPreserveBatonSupport;
+  private readonly expectedAssignmentSha256?:string;
+  private readonly activationGuard?:ActivationGuard;
   constructor(private readonly root:string,config:unknown,private readonly token:string,runtime:Runtime={}){
     this.cfg=parseRelayConfig(config);
+    invariant(runtime.expectedAssignmentSha256===undefined||/^[a-f0-9]{64}$/.test(runtime.expectedAssignmentSha256),'invalid_expected_assignment_digest');
+    this.expectedAssignmentSha256=runtime.expectedAssignmentSha256;
+    this.activationGuard=runtime.activationGuard;
     invariant(typeof token==='string'&&token.trim()===token&&token.length>=12&&token.length<=4096&&!/[\r\n]/.test(token),'missing_or_invalid_token');
     this.configHash=hash(JSON.stringify(this.cfg));
     this.senderBase='/repos/'+this.cfg.repo;
@@ -195,7 +227,8 @@ export class RemoteRelay {
     const m=inbox.messages.map(obj).find(x=>x?.seq===seq);
     invariant(m&&m.schema===1&&m.from===this.cfg.recipient&&m.to===this.cfg.seat&&m.read===false&&!m.supersededBy&&!m.parkedAt&&!m.expiredAt&&['task','handoff'].includes(String(m.kind))&&typeof m.createdAt==='string'&&Number.isFinite(Date.parse(m.createdAt)),'assignment_not_current_or_not_permitted');
     safePlain(m.subject,1024);safePlain(m.body);
-    const assignment=hash(JSON.stringify([this.configHash,seq,m.createdAt,m.subject,m.body]));
+    const assignment=relayAssignmentDigest(this.cfg,m);
+    invariant(this.expectedAssignmentSha256===undefined||assignment===this.expectedAssignmentSha256,'approved_assignment_digest_mismatch');
     return {assignment,originKey:hash(JSON.stringify([this.cfg.seat,this.cfg.recipient,seq,m.createdAt])),seq,subject:m.subject,body:m.body};
   }
   private envelope(d:Data,notify=true):string{
@@ -239,6 +272,7 @@ export class RemoteRelay {
   // An explicit export publishes ONE current task/handoff. Never marks it read.
   async export(seq:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_export_confirmation_required');
+    assertActivationGuard(this.activationGuard);
     await this.verifyDestination();await this.verifyOperator();await this.verifyWorker();
     const d=await this.pending(seq), names=this.exportNames(d);
     const j=new Journal(this.root);
@@ -254,10 +288,12 @@ export class RemoteRelay {
       }
       throw new Error('export_indeterminate_use_adopt_export');
     }
+    assertActivationGuard(this.activationGuard);
     const record=this.exportRecord(d);
     invariant(j.create(names.reserve,record),'export_already_reserved');
     // On timeout, leave the immutable reservation. A human can adopt a
     // verified comment ID, never silently post another assignment.
+    assertActivationGuard(this.activationGuard);
     const comment=await this.github(this.senderBase+'/issues/'+this.cfg.issue+'/comments','POST',{body:this.envelope(d)});
     const commentId=await this.validatePosted(comment,d);
     invariant(j.create(names.posted,{...record,commentId})||equalRecord(j.read(names.posted),{...record,commentId}),'posted_receipt_mismatch');
@@ -265,6 +301,7 @@ export class RemoteRelay {
   }
   async adoptExport(seq:number,commentId:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_adopt_confirmation_required');
+    assertActivationGuard(this.activationGuard);
     await this.verifyDestination();await this.verifyOperator();await this.verifyWorker();
     const d=await this.pending(seq), names=this.exportNames(d),j=new Journal(this.root);
     const {record,notify}=this.existingExport(d,j.read(names.reserve));
@@ -301,6 +338,7 @@ export class RemoteRelay {
   // never expose the local seat token to the remote actor.
   async importResponse(seq:number,commentId:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_import_confirmation_required');
+    assertActivationGuard(this.activationGuard);
     const x=await this.response(seq,commentId);
     const prior=x.j.read(x.name+'.json');
     invariant(prior||!x.j.read(x.name+'-done.json'),'orphan_import_receipt_hold');
@@ -314,7 +352,9 @@ export class RemoteRelay {
     // local side effect. callSeatTool repeats this preflight on the actual
     // discovered endpoint before sending to fence a serving-instance change.
     await this.assertFeature({root:this.root,seat:this.cfg.seat});
+    assertActivationGuard(this.activationGuard);
     invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
+    assertActivationGuard(this.activationGuard);
     const result=await this.bus({root:this.root,seat:this.cfg.seat},'mailbox_send',
       {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,preserveBaton:true},x.requestId);
     return this.recordImported(x,result.result,commentId);
@@ -328,6 +368,7 @@ export class RemoteRelay {
   }
   async adoptImport(seq:number,commentId:number,approved:boolean):Promise<Row>{
     invariant(approved,'explicit_adopt_confirmation_required');
+    assertActivationGuard(this.activationGuard);
     const x=await this.response(seq,commentId);
     invariant(equalRecord(x.j.read(x.name+'.json'),x.receipt),'missing_or_mismatched_import_reservation');
     // Inspect only the deterministic request receipt (no resending). Existing
@@ -347,14 +388,15 @@ async function cli(args:string[]):Promise<void>{
   const vals:Record<string,string>={};let confirm=false;
   for(let i=1;i<args.length;i++){
     const a=args[i];if(a==='--confirm'&&!confirm){confirm=true;continue;}
-    invariant(['--root','--config','--config-sha256','--seq','--comment-id'].includes(a)&&!(a in vals)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_option');
+    invariant(['--root','--config','--config-sha256','--assignment-sha256','--activation-path','--activation-sha256','--seq','--comment-id'].includes(a)&&!(a in vals)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_option');
     vals[a]=args[++i];
   }
   invariant(confirm&&vals['--root']&&vals['--config']&&positive(Number(vals['--seq'])),'explicit_confirmation_root_config_seq_required');
   invariant(command==='export'?vals['--comment-id']===undefined:positive(Number(vals['--comment-id'])),'invalid_comment_id');
   const config=parseRelayConfig(safeRead(path.resolve(vals['--config'])));
   if(vals['--config-sha256']!==undefined)invariant(vals['--config-sha256']===hash(JSON.stringify(config)),'relay_config_changed');
-  const relay=new RemoteRelay(path.resolve(vals['--root']),config,process.env.PAB_GITHUB_TOKEN??'');
+  invariant((vals['--activation-path']===undefined)===(vals['--activation-sha256']===undefined),'invalid_activation_guard');
+  const relay=new RemoteRelay(path.resolve(vals['--root']),config,process.env.PAB_GITHUB_TOKEN??'',{expectedAssignmentSha256:vals['--assignment-sha256'],activationGuard:vals['--activation-path']?{path:vals['--activation-path'],sha256:vals['--activation-sha256']}:undefined});
   const seq=Number(vals['--seq']),comment=Number(vals['--comment-id']);
   const report=command==='export'?await relay.export(seq,true):command==='adopt-export'?await relay.adoptExport(seq,comment,true):command==='import'?await relay.importResponse(seq,comment,true):await relay.adoptImport(seq,comment,true);
   console.log(JSON.stringify(report));

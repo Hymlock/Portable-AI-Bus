@@ -26,6 +26,7 @@ const FILES = [
   ['dist/outcome-eval.js', 'outcome-eval.js'],
   ['dist/remote-relay.js', 'remote-relay.js'],
   ['dist/remote-relay-token.js', 'remote-relay-token.js'],
+  ['dist/relay-dispatch.js', 'relay-dispatch.js'],
   ['dist/remote-connection.js', 'remote-connection.js'],
   ['dist/harness.js', 'harness.js'],
   ['dist/worker-client.js', 'worker-client.js'],

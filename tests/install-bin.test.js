@@ -28,6 +28,7 @@ function fixture(t) {
     ['dist/outcome-eval.js', 'outcome-eval.js'],
   ['dist/remote-relay.js', 'remote-relay.js'],
   ['dist/remote-relay-token.js', 'remote-relay-token.js'],
+    ['dist/relay-dispatch.js', 'relay-dispatch.js'],
   ['dist/remote-connection.js', 'remote-connection.js'],
     ['dist/harness.js', 'harness.js'],
     ['dist/worker-client.js', 'worker-client.js'],
@@ -124,7 +125,8 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 15);
+  assert.equal(Object.keys(manifest.files).length, 16);
+  assert.ok(manifest.files['relay-dispatch.js']);
   assert.equal(Object.keys(manifest.scripts).length, 7);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));
 });

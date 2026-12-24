@@ -656,6 +656,7 @@ export class WorkspaceBus {
       { from: 'dist/outcome-eval.js', to: path.join(paths.busDir, 'bin', 'outcome-eval.js') },
       { from: 'dist/remote-relay.js', to: path.join(paths.busDir, 'bin', 'remote-relay.js') },
       { from: 'dist/remote-relay-token.js', to: path.join(paths.busDir, 'bin', 'remote-relay-token.js') },
+      { from: 'dist/relay-dispatch.js', to: path.join(paths.busDir, 'bin', 'relay-dispatch.js') },
       { from: 'dist/remote-connection.js', to: path.join(paths.busDir, 'bin', 'remote-connection.js') },
       { from: 'dist/harness.js', to: path.join(paths.busDir, 'bin', 'harness.js') },
       { from: 'dist/worker-client.js', to: path.join(paths.busDir, 'bin', 'worker-client.js') },
