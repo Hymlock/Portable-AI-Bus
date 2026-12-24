@@ -592,7 +592,7 @@ class HarnessRequestError extends Error {
 
 async function runCli(argv = process.argv.slice(2)) {
   const command = argv[0];
-  const commands = new Set(['wait', 'watch', 'listen', 'status', 'inbox', 'read', 'send', 'claim', 'release', 'complete-step', 'complete-goal', 'record-evidence', 'promote-evidence', 'list-evidence', 'capabilities', 'run', 'tool']);
+  const commands = new Set(['wait', 'watch', 'listen', 'status', 'inbox', 'read', 'send', 'supersede', 'claim', 'release', 'complete-step', 'complete-goal', 'record-evidence', 'promote-evidence', 'list-evidence', 'capabilities', 'run', 'tool']);
   if (!command || !commands.has(command)) throw new Error(cliUsage());
   validateCliArguments(command, argv.slice(1));
   const controller = new AbortController();
@@ -931,7 +931,7 @@ function validateCliArguments(command: string, args: string[]) {
     status: [],
     inbox: ['--after-seq'],
     read: ['--seqs'],
-    send: ['--to', '--kind', '--subject', '--body', '--body-file'],
+    send: ['--to', '--kind', '--subject', '--body', '--body-file', '--supersedes', '--supersede-reason'],
     supersede: ['--seq', '--by', '--reason'],
     claim: ['--paths', '--why'],
     release: ['--paths'],

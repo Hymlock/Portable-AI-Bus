@@ -3,6 +3,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { promisify } = require('node:util');
+const execFile = promisify(require('node:child_process').execFile);
 require('./helpers/require-fresh-dist')();
 const { HarnessServer } = require('../dist/harness.js');
 const { callSeatTool, waitForMailbox, watchMailbox, seatToolInvocation } = require('../dist/worker-client.js');
@@ -12,6 +14,27 @@ test('worker-client supersede verb maps exact message identities and reason', ()
     seatToolInvocation('supersede', ['--seq', '12', '--by', '14', '--reason', 'corrected'], 'worker'),
     { name: 'mailbox_supersede', input: { agent: 'worker', seq: 12, by: 14, reason: 'corrected' } }
   );
+});
+
+test('real worker-client CLI supersedes mail and atomically replaces a task', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-cli-supersede-'));
+  const credentialsDir = path.join(root, '.test-credentials');
+  await fs.mkdir(path.join(root, '.ai-bus'), {recursive:true});
+  await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({version:1, capabilities:[]}));
+  const server = new HarnessServer(root, { credentialsDir });
+  await server.mailbox.ensureInitialized(['sender','worker']);
+  await server.start(0);
+  t.after(async()=>{ await server.stop(); await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50}); });
+  const cli = async (verb, args) => JSON.parse((await execFile(process.execPath,[path.join(__dirname,'../dist/worker-client.js'),verb,'--root',root,'--seat','sender','--credentials-dir',credentialsDir,...args])).stdout).result;
+  const task = (subject,extra=[]) => cli('send',['--to','worker','--kind','task','--subject',subject,'--body','safe work',...extra]);
+  const first=await task('first'),second=await task('second');
+  const old=await cli('supersede',['--seq',String(first.seq),'--by',String(second.seq),'--reason','replaced']);
+  assert.equal(old.supersededBy,second.seq);
+  const third=await task('third',['--supersedes',String(second.seq),'--supersede-reason','atomic replacement']);
+  assert.ok(third.seq>second.seq);
+  assert.equal(third.superseded,true);
+  const inbox=await callSeatTool({root,seat:'worker',credentialsDir},'mailbox_inbox',{agent:'worker'});
+  assert.deepEqual(inbox.result.messages.map(x=>x.seq),[third.seq]);
 });
 
 const TOKEN_A = `pab1.worker.${'a'.repeat(48)}`;
