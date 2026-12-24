@@ -1,0 +1,183 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {MailboxStore} from './mailbox';
+import {EvidenceStore} from './evidence';
+import {ProjectSpecialists} from './project-specialists';
+import {credentialWorkspaceKey} from './workspace-key';
+type Account=string;
+type Rubric={outcome:number;evidence:number;quality:number;efficiency:number};
+type Disposition='accepted'|'valid-rejection'|'valid-hold';
+type Award={type:'award';account:Account;reviewer:string;workerSeat:string;workId:number;evidenceId:string;evidenceRefSha256:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;points:number;reason:string};
+type Correction={type:'correction';account:Account;reviewer:string;reverses:string;points:number;reason:string};
+type Entry={schemaVersion:1;workspace:string;generation:string;sequence:number;previous:string|null;at:string;event:Award|Correction};
+type Stored={sha256:string;entry:Entry};
+type Row=Record<string,unknown>;
+const caps={outcome:40,evidence:25,quality:20,efficiency:15};
+const maxEntries=10000;
+const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
+const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+const seat=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,64}$/.test(x);
+const account=(x:unknown):x is Account=>typeof x==='string'&&/^(seat:[A-Za-z0-9_.-]{1,64}|specialist:[a-z][a-z0-9-]{0,47})$/.test(x);
+const pos=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
+const text=(x:unknown):x is string=>typeof x==='string'&&!!x.trim()&&Buffer.byteLength(x)<=1024&&!/[\x00-\x1f]/.test(x);
+const date=(x:unknown)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
+function req(x:unknown,msg:string):asserts x{if(!x)throw Error(msg);}
+function obj(x:unknown):Row{req(x&&typeof x==='object'&&!Array.isArray(x),'invalid_ledger_record');return x as Row;}
+function exact(x:Row,fields:string[]){req(Object.keys(x).length===fields.length&&fields.every(k=>Object.hasOwn(x,k)),'invalid_ledger_fields');}
+function dir(parent:string,name:string,create=false):string|undefined{
+ const p=path.join(parent,name);
+ if(create){try{fs.mkdirSync(p);}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}}
+ try{const st=fs.lstatSync(p);req(st.isDirectory()&&!st.isSymbolicLink()&&path.dirname(fs.realpathSync(p))===parent,'unsafe_ledger_directory');return fs.realpathSync(p);}
+ catch(e){if(!create&&(e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
+}
+function read(p:string,max=16384):Buffer{const st=fs.lstatSync(p);req(st.isFile()&&!st.isSymbolicLink()&&st.size<=max,'unsafe_ledger_file');const b=fs.readFileSync(p);req(b.length===st.size,'file_changed');return b;}
+function exists(p:string){try{fs.lstatSync(p);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e;}}
+function write(p:string,x:unknown){const fd=fs.openSync(p,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(x)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+function score(x:unknown):number{
+ const r=obj(x);exact(r,Object.keys(caps));
+ let total=0;
+ for(const [k,max] of Object.entries(caps)){const v=r[k];req(typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max,'rubric_out_of_range');total+=v;}
+ req(Number(r.outcome)>0&&Number(r.evidence)>0,'no_credit_for_unsubstantiated_volume');
+ return total;
+}
+function event(x:unknown):Award|Correction{
+ const r=obj(x);
+ req(account(r.account)&&seat(r.reviewer)&&text(r.reason)&&r.account!=='seat:'+r.reviewer,'invalid_or_self_review');
+ if(r.type==='award'){
+  exact(r,['type','account','reviewer','workerSeat','workId','evidenceId','evidenceRefSha256',...(r.specialistRevision===undefined?[]:['specialistRevision']),'disposition','rubric','points','reason']);
+  req(seat(r.workerSeat)&&r.workerSeat!==r.reviewer&&pos(r.workId)&&uuid(r.evidenceId)&&hex(r.evidenceRefSha256)&&['accepted','valid-rejection','valid-hold'].includes(String(r.disposition))&&r.points===score(r.rubric)&&((String(r.account).startsWith('specialist:')&&hex(r.specialistRevision))||(String(r.account).startsWith('seat:')&&r.specialistRevision===undefined)),'invalid_award');
+ }else{exact(r,['type','account','reviewer','reverses','points','reason']);req(r.type==='correction'&&hex(r.reverses)&&typeof r.points==='number'&&Number.isSafeInteger(r.points)&&r.points<0&&r.points>=-100,'invalid_correction');}
+ return r as Award|Correction;
+}
+export class RewardAccounts{
+ readonly root:string;readonly workspace:string;
+ constructor(root:string){this.root=fs.realpathSync(path.resolve(root));req(fs.statSync(this.root).isDirectory(),'project_root_required');this.workspace=credentialWorkspaceKey(this.root);}
+ private runtime(create=false){const p=dir(this.root,'.ai-bus',create);return p&&dir(p,'runtime',create);}
+ private ledger(create=false){
+  const runtime=this.runtime(create);if(!runtime)return;
+  const marker=path.join(runtime,'reward-accounts.initialized.json'),folder=path.join(runtime,'reward-accounts');
+  if(!exists(marker)&&!exists(folder)){if(!create)return;const generation=randomUUID();write(marker,{schemaVersion:1,workspace:this.workspace,generation});const d=dir(runtime,'reward-accounts',true)!;write(path.join(d,'initialized.json'),{schemaVersion:1,workspace:this.workspace,generation});}
+  req(exists(marker)&&exists(folder),'ledger_generation_missing_hold');
+  const d=dir(runtime,'reward-accounts')!,m=obj(JSON.parse(read(marker).toString('utf8'))),inner=obj(JSON.parse(read(path.join(d,'initialized.json')).toString('utf8')));
+  exact(m,['schemaVersion','workspace','generation']);
+  req(m.schemaVersion===1&&m.workspace===this.workspace&&uuid(m.generation)&&JSON.stringify(m)===JSON.stringify(inner),'ledger_generation_mismatch_hold');
+  return {dir:d,generation:m.generation};
+ }
+ private entries():Stored[]{
+  const l=this.ledger();if(!l)return [];
+  const files=fs.readdirSync(l.dir),names=files.filter(n=>/^entry-\d{5}-[a-f0-9]{64}\.json$/.test(n)).sort(),anchors=files.filter(n=>/^head-\d{5}\.json$/.test(n)).sort();
+  req(names.length===anchors.length&&names.length<=maxEntries,'ledger_missing_entry_or_anchor');
+  let previous:string|null=null;const usedEvidence=new Set<string>(),usedWork=new Set<string>(),awards=new Map<string,Award>(),reversed=new Set<string>();
+  return names.map((name,index)=>{
+   const seq=String(index+1).padStart(5,'0');
+   const bytes=read(path.join(l.dir,name)),sha256=hash(bytes),e=obj(JSON.parse(bytes.toString('utf8')));
+   const anchor=obj(JSON.parse(read(path.join(l.dir,anchors[index])).toString('utf8')));
+   exact(anchor,['sha256']);exact(e,['schemaVersion','workspace','generation','sequence','previous','at','event']);
+   req(name==='entry-'+seq+'-'+sha256+'.json'&&anchors[index]==='head-'+seq+'.json'&&anchor.sha256===sha256&&e.schemaVersion===1&&e.workspace===this.workspace&&e.generation===l.generation&&e.sequence===index+1&&e.previous===previous&&date(e.at),'ledger_integrity_failed');
+   const a=event(e.event);
+   if(a.type==='award'){
+    const work=a.account+'#'+a.workId;req(!usedEvidence.has(a.evidenceId)&&!usedWork.has(work),'duplicate_reward');
+    usedEvidence.add(a.evidenceId);usedWork.add(work);awards.set(sha256,a);
+   }else{const old=awards.get(a.reverses);req(old&&old.account===a.account&&old.workerSeat!==a.reviewer&&old.points===-a.points&&!reversed.has(a.reverses),'invalid_or_duplicate_correction');reversed.add(a.reverses);}
+   previous=sha256;return {sha256,entry:e as Entry};
+  });
+ }
+ private async roster(){
+  const runtime=this.runtime(),mailbox=runtime&&dir(runtime,'mailbox');
+  if(!mailbox)return {seats:[] as string[],specialists:new ProjectSpecialists(this.root).list()};
+  if(!exists(path.join(mailbox,'state.json')))return {seats:[] as string[],specialists:new ProjectSpecialists(this.root).list()};
+  read(path.join(mailbox,'state.json'),4*1024*1024);
+  const state=await new MailboxStore(this.root).snapshot();
+  req(Array.isArray(state.agents)&&state.agents.every(seat),'invalid_roster');
+  return {seats:state.agents,specialists:new ProjectSpecialists(this.root).list()};
+ }
+ private async withLock<T>(fn:()=>Promise<T>):Promise<T>{
+  const l=this.ledger(true)!;const lock=path.join(l.dir,'ledger.lock');
+  write(lock,{pid:process.pid});try{return await fn();}finally{fs.unlinkSync(lock);}
+ }
+ private append(a:Award|Correction,rows:Stored[]){
+  const l=this.ledger()!;req(rows.length<maxEntries,'ledger_limit');
+  const e:Entry={schemaVersion:1,workspace:this.workspace,generation:l.generation,sequence:rows.length+1,previous:rows.at(-1)?.sha256??null,at:new Date().toISOString(),event:a};
+  const digest=hash(JSON.stringify(e)+'\n'),seq=String(e.sequence).padStart(5,'0');
+  // Write the independent anchor first. An interruption fails closed; no duplicate payout.
+  write(path.join(l.dir,'head-'+seq+'.json'),{sha256:digest});
+  write(path.join(l.dir,'entry-'+seq+'-'+digest+'.json'),e);
+  return {sha256:digest,entry:e};
+ }
+ async list(){
+  const accounts=new Map<string,{account:string;balance:number;awardCount:number;acceptedCount:number;validRejectionCount:number;validHoldCount:number;qualityPoints:number;corrections:number;enrolled:boolean}>();
+  const ensure=(id:string)=>{let a=accounts.get(id);if(!a){a={account:id,balance:0,awardCount:0,acceptedCount:0,validRejectionCount:0,validHoldCount:0,qualityPoints:0,corrections:0,enrolled:false};accounts.set(id,a);}return a;};
+  const roster=await this.roster();for(const s of roster.seats)ensure('seat:'+s).enrolled=true;for(const s of roster.specialists)ensure('specialist:'+s.id).enrolled=true;
+  const rows=this.entries(),reversed=new Set(rows.filter(r=>r.entry.event.type==='correction').map(r=>(r.entry.event as Correction).reverses));
+  for(const r of rows){const e=r.entry.event,a=ensure(e.account);a.balance+=e.points;if(e.type==='correction'){a.corrections++;continue;}if(reversed.has(r.sha256))continue;a.awardCount++;a.qualityPoints+=e.rubric.quality;if(e.disposition==='accepted')a.acceptedCount++;if(e.disposition==='valid-rejection')a.validRejectionCount++;if(e.disposition==='valid-hold')a.validHoldCount++;}
+  return [...accounts.values()].sort((a,b)=>a.account.localeCompare(b.account)).map(({qualityPoints,...a})=>({...a,qualityRate:a.awardCount?Math.round(10000*qualityPoints/(20*a.awardCount))/100:null,acceptedRate:a.awardCount?Math.round(10000*a.acceptedCount/a.awardCount)/100:null,unit:'virtual production points; no money/quota/authority'}));
+ }
+ async show(id:Account){req(account(id),'invalid_account');const a=(await this.list()).find(x=>x.account===id);req(a,'unknown_account');return {...a,history:this.entries().filter(x=>x.entry.event.account===id)};}
+ async reputation(id:string){
+  const before=this.entries(),generation=this.ledger()?.generation;
+  const a=await this.show('specialist:'+id);
+  const after=this.entries(),afterGeneration=this.ledger()?.generation;
+  req(a.enrolled&&before.length===after.length&&before.at(-1)?.sha256===after.at(-1)?.sha256&&generation===afterGeneration,'specialist_not_enrolled_or_ledger_changed');
+  const ledgerGenerationSha256=hash(generation??('uninitialized:'+this.workspace));
+  return {specialistId:id,credits:a.balance,assessed:a.awardCount,accepted:a.acceptedCount,qualityRate:a.qualityRate,acceptedRate:a.acceptedRate,validRejections:a.validRejectionCount,validHolds:a.validHoldCount,corrections:a.corrections,ledgerSequence:after.length,ledgerGenerationSha256,ledgerSha256:after.at(-1)?.sha256??hash('empty:'+ledgerGenerationSha256)};
+ }
+ async award(input:{account:Account;reviewer:string;workId:number;evidenceId:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;reason:string;confirm:boolean}){
+  req(input.confirm===true,'operator_confirmation_required');
+  const a:Award={type:'award',account:input.account,reviewer:input.reviewer,workerSeat:'',workId:input.workId,evidenceId:input.evidenceId,evidenceRefSha256:'0'.repeat(64),...(input.specialistRevision===undefined?{}:{specialistRevision:input.specialistRevision}),disposition:input.disposition,rubric:{...input.rubric},points:score(input.rubric),reason:input.reason};req(account(a.account)&&seat(a.reviewer)&&a.account!=='seat:'+a.reviewer&&pos(a.workId)&&uuid(a.evidenceId)&&text(a.reason)&&['accepted','valid-rejection','valid-hold'].includes(a.disposition),'invalid_award_input');
+  return this.withLock(async()=>{
+   const roster=await this.roster();req(roster.seats.includes(a.reviewer),'independent_registered_reviewer_required');
+   const runtime=this.runtime(),mailbox=runtime&&dir(runtime,'mailbox');req(mailbox,'local_mailbox_required');
+   const inbox=dir(mailbox,'inbox');req(inbox,'current_work_inbox_required');
+   const prefix=String(a.workId).padStart(6,'0')+'-',matches=fs.readdirSync(inbox).filter(n=>n.startsWith(prefix));
+   req(matches.length===1,'current_unarchived_work_required');read(path.join(inbox,matches[0]),4*1024*1024);
+   const work=await new MailboxStore(this.root).show(a.workId);
+   req(work.seq===a.workId&&['task','handoff'].includes(work.kind)&&!work.archivedIn&&!work.supersededBy&&!work.expiredAt&&roster.seats.includes(work.to)&&work.to!==a.reviewer,'work_not_current_or_independent');
+   a.workerSeat=work.to;event(a);
+   read(path.join(mailbox,'evidence.json'),8*1024*1024);
+   const store=new EvidenceStore(this.root),e=await store.get(a.evidenceId),current=await store.current(a.workId,e.subject);
+   req(e.workId===a.workId&&e.recordedBy===a.reviewer&&e.trust==='verified'&&e.verifier&&!e.supersededBy&&!e.invalidateReason&&current?.id===e.id,'current_verified_independent_evidence_required');
+   if(e.verifier.kind==='lifecycle-transition'){
+     const observed=obj(e.verifier.observed),snapshot=await new MailboxStore(this.root).snapshot();
+     req(snapshot.completions.some(c=>c.id===observed.eventId&&c.actor===work.to&&c.evidence.includes('#'+a.workId)),'lifecycle_evidence_not_bound_to_work');
+   }
+   if(a.account.startsWith('seat:'))req(a.account==='seat:'+work.to&&roster.seats.includes(a.account.slice(5))&&e.statement.startsWith('reward:'+a.disposition+':'),'seat_work_or_disposition_not_bound');
+   else{
+    const id=a.account.slice(11),s=roster.specialists.find(x=>x.id===id);req(s&&s.sha256===a.specialistRevision,'current_approved_specialist_revision_required');
+    const reviews=new ProjectSpecialists(this.root).reviews(id);
+    req(reviews.some(r=>r.revisionSha256===a.specialistRevision&&r.workId===a.workId&&r.evidenceId===e.id&&r.recordedBy===a.reviewer&&(a.disposition==='accepted'?r.recommendation==='accept':a.disposition==='valid-hold'?r.recommendation==='hold':['reject','revise'].includes(r.recommendation))),'specialist_review_evidence_not_bound');
+   }
+   a.evidenceRefSha256=hash(JSON.stringify([e.id,e.workId,e.subject,e.recordedBy,e.createdAt,e.verifier]));
+   const rows=this.entries();req(!rows.some(r=>r.entry.event.type==='award'&&(r.entry.event.evidenceId===a.evidenceId||(r.entry.event.account===a.account&&r.entry.event.workId===a.workId))),'duplicate_reward');
+   // Recheck cross-store authority and current work immediately before the local ledger append.
+   const fresh=await new MailboxStore(this.root).show(a.workId),latest=await store.current(a.workId,e.subject);
+   req(!fresh.archivedIn&&!fresh.supersededBy&&!fresh.expiredAt&&fresh.to===a.workerSeat&&latest?.id===e.id&&latest.trust==='verified'&&!latest.invalidateReason&&!latest.supersededBy,'work_or_evidence_changed_before_award');
+   return this.append(a,rows);
+  });
+ }
+ async correct(input:{awardSha256:string;reviewer:string;reason:string;confirm:boolean}){
+  req(input.confirm===true&&hex(input.awardSha256)&&seat(input.reviewer)&&text(input.reason),'operator_confirmation_required');
+  return this.withLock(async()=>{
+   const roster=await this.roster();req(roster.seats.includes(input.reviewer),'registered_reviewer_required');
+   const rows=this.entries(),old=rows.find(r=>r.sha256===input.awardSha256)?.entry.event;
+   req(old?.type==='award'&&old.account!=='seat:'+input.reviewer&&old.workerSeat!==input.reviewer&&!rows.some(r=>r.entry.event.type==='correction'&&r.entry.event.reverses===input.awardSha256),'invalid_or_duplicate_correction');
+   return this.append({type:'correction',account:old.account,reviewer:input.reviewer,reverses:input.awardSha256,points:-old.points,reason:input.reason},rows);
+  });
+ }
+}
+/** A deliberately narrow owner-local reputation export. The catalog receives
+ * only aggregates and an opaque digest, never work/evidence IDs or memory. */
+export async function verifiedReputation(root:string,id:string){
+ return new RewardAccounts(root).reputation(id);
+}
+async function cli(argv:string[]){
+ const cmd=argv[0],v:Record<string,string>={};let confirm=false;
+ for(let i=1;i<argv.length;i++){const k=argv[i];if(k==='--confirm'&&!confirm){confirm=true;continue;}req(/^--[a-z-]+$/.test(k)&&!(k in v)&&argv[i+1]&&!argv[i+1].startsWith('--'),'invalid_option');v[k]=argv[++i];}
+ const fields:Record<string,string[]>={list:['--root'],show:['--root','--account'],award:['--root','--account','--reviewer','--work-id','--evidence-id','--disposition','--outcome','--evidence','--quality','--efficiency','--reason',...(v['--specialist-revision']?['--specialist-revision']:[])],correct:['--root','--award-sha256','--reviewer','--reason']};
+ req(fields[cmd]&&confirm===['award','correct'].includes(cmd),'invalid_command_or_confirmation');exact(v,fields[cmd]);const s=new RewardAccounts(v['--root']);
+ if(cmd==='list')return s.list();if(cmd==='show')return s.show(v['--account']);
+ if(cmd==='correct')return s.correct({awardSha256:v['--award-sha256'],reviewer:v['--reviewer'],reason:v['--reason'],confirm});
+ return s.award({account:v['--account'],reviewer:v['--reviewer'],workId:Number(v['--work-id']),evidenceId:v['--evidence-id'],specialistRevision:v['--specialist-revision'],disposition:v['--disposition'] as Disposition,rubric:{outcome:Number(v['--outcome']),evidence:Number(v['--evidence']),quality:Number(v['--quality']),efficiency:Number(v['--efficiency'])},reason:v['--reason'],confirm});
+}
+if(require.main===module)cli(process.argv.slice(2)).then(x=>console.log(JSON.stringify(x,null,2))).catch(()=>{console.error('reward-accounts: refused; verify current independent evidence, approved account, owner confirmation and ledger integrity');process.exitCode=1;});

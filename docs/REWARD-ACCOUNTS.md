@@ -1,0 +1,43 @@
+# Virtual production reward accounts
+
+Every enrolled project bus seat (local or remote) and every enrolled named specialist has its own project-local accounting record, starting at zero. Named specialists use specialist:id; bus seats use seat:id, so a similarly named seat and specialist are not the same account. A named specialist retains its cumulative account across approved role revisions; the exact current role revision is pinned on each award. These are virtual production points only. They are not money, billable model credits, provider usage limits, employee compensation, access rights, tool grants, publication authority, or authorization to perform additional work.
+
+## Award verified work, not activity volume
+
+A local authorized operator records a scored award only after a different enrolled reviewer recorded current verified bus evidence for an actual current task/handoff. Score independently using four integer categories:
+
+- Outcome 0–40: demonstrated useful outcome against the assignment, including warranted rejection/hold with a clear reason.
+- Evidence 0–25: reproducibility, objective corroboration and traceability.
+- Quality 0–20: reviewer-assessed fit, precision, usefulness and craft.
+- Efficiency 0–15: appropriate use of time/resources without sacrificing accuracy.
+
+Positive outcome and evidence scores are required; message counts, claimed progress, unverified output and mere participation do not earn points. A valid rejection or hold can be valuable when the independent reviewer documents it; it is separately classified, not disguised as acceptance. The quality and efficiency scoring is an operator assessment, not independently measured by the framework.
+
+For a seat, use the existing authenticated bus evidence recorder and promoter. The record's workId must identify the exact task/handoff, recorder must be the independent reviewer, and the verifier must be current, verified, and not superseded or invalidated. The statement begins reward:accepted:, reward:valid-rejection:, or reward:valid-hold:, with the reviewer rationale thereafter. A lifecycle observation must be tied to a completion event from the actual assigned worker and have the explicit #WORK_ID evidence reference; a generic unrelated transition or model claim is not enough. Existing typed commit/runner verification remains supported. A verified observation is not a guarantee of subjective quality or human identity.
+
+For a specialist, use the existing ProjectSpecialists review workflow to link the exact artifact SHA, current approved specialist revision, workId and existing verified evidence ID. The independent reviewer is the enrolled local recorder, not the assigned worker. The recommendation must correspond to the disposition: accept/accepted, reject or revise/valid-rejection, hold/valid-hold. A specialist role without a review evidence binding cannot award itself. A remote participant's reply or AI claim is not inherently a verified fact.
+
+## Local CLI
+
+After building or installing the bus, the authorized local operator may run:
+
+    node bin/reward-accounts.js list --root PROJECT_ROOT
+    node bin/reward-accounts.js show --root PROJECT_ROOT --account seat:worker
+
+The source-checkout equivalent is dist/reward-accounts.js. List/show never initialize an absent ledger or create accounts as files; current roster/specialists are represented with zero balance automatically. The output includes credited balance, active award count, accepted count/rate, valid rejection/hold counts, correction count and normalized rubric quality rate (0–100%, null before an award).
+
+After independently checking the evidence and agreeing to the scoring:
+
+    node bin/reward-accounts.js award --root PROJECT_ROOT --account seat:worker --reviewer reviewer --work-id 12 --evidence-id UUID --disposition accepted --outcome 35 --evidence 25 --quality 18 --efficiency 12 --reason "Specific verified result" --confirm
+
+For named specialist use --account specialist:critic with the required --specialist-revision APPROVED_REVISION_SHA. The assigned host worker cannot act as independent reviewer. The operator confirmation is a local deliberate acknowledgment, not a cryptographic human identity proof. Do not pass it automatically on untrusted messages.
+
+One evidence ID can credit only one account, and an account can earn at most one award for a given assignment. Awards derive the independent evidence fingerprint from the existing local EvidenceStore, not an arbitrary caller receipt. Superseded or expired work and archived tasks fail closed; reconcile the local bus evidence before crediting old work. Recorded work is evaluated at the time of award, not retrospectively re-verified each time a balance is shown. If new evidence invalidates an earlier award, append a visible correction; never silently edit history:
+
+    node bin/reward-accounts.js correct --root PROJECT_ROOT --award-sha256 AWARD_RECORD_SHA --reviewer independent-seat --reason "Specific correction rationale" --confirm
+
+Corrections fully reverse one award, retain the original and cannot repeat; the same evidence/work cannot be re-awarded as a workaround. Corrected awards are removed from active quality and acceptance metrics.
+
+Ledger records are immutable, exclusive local append files and hash-chain anchors, scoped to the canonical filesystem workspace identity under .ai-bus/runtime/reward-accounts. A separate generation marker, per-entry digest/anchor and exclusive lock fail closed on partial writes, missing records, ordinary tampering or concurrent mutation. A crashed lock requires operator reconciliation, not automatic stealing. This is trusted local OS storage rather than a defense against a malicious OS owner rewriting both records and anchors. Do not publish or copy raw runtime ledger/history to other projects. No network calls, payments, external model usage or tool privilege changes occur.
+
+The exported verifiedReputation(root, specialistId) adapter recomputes and validates the local ledger and current enrolled specialist, returning only aggregate credits, assessed/accepted counts, quality and acceptance percentages, valid rejection/hold counts, corrections and opaque full ledger chain head SHA-256, sequence count and generation SHA-256 (no raw generation). An uninitialized zero ledger uses deterministic empty digests; the first real append initializes a new generation. No private project path, work IDs, evidence IDs, role or memory are exported. A separate owner-local catalog may use this minimal adapter; it is not a remote trust attestation or proof of independent human judgment.
