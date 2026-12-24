@@ -410,6 +410,12 @@ type SendInput = {
    */
   keepBaton?: boolean;
   /**
+   * Send an informational message without altering the existing decision baton, including
+   * its reason, age, or null/unheld state. Mutually exclusive with an explicit keepBaton.
+   * This differs from keepBaton:true, which intentionally assigns the sender.
+   */
+  preserveBaton?: boolean;
+  /**
    * Item 18. Supersede this message atomically with the one being sent.
    *
    * send(correction) followed by supersedeMessage(target) is two steps, and between them BOTH
@@ -641,6 +647,13 @@ export class MailboxStore {
       const state = await this.loadStateUnsafe();
       this.assertSeated(state, input.from, 'sender');
       this.assertSeated(state, input.to, 'recipient');
+      // Validate before sequence allocation, supersession or any durable send writes.
+      if (input.preserveBaton !== undefined && typeof input.preserveBaton !== 'boolean') {
+        throw new Error('preserveBaton must be a boolean.');
+      }
+      if (input.preserveBaton !== undefined && input.keepBaton !== undefined) {
+        throw new Error('preserveBaton and keepBaton are mutually exclusive.');
+      }
       if (!input.subject.trim()) {
         throw new Error('Message subject must not be empty.');
       }
@@ -763,7 +776,9 @@ export class MailboxStore {
       // holder. An ack still confirms work when its sender already holds the baton (the normal
       // handoff path), while an explicit keepBaton value retains its existing semantics.
       const staleAck = implicitAck && state.baton !== null && state.baton.holder !== message.from;
-      state.baton = staleAck
+      // No synthetic read/reassignment: preserving the exact existing object happens
+      // inside this same locked state transition, even when a third seat holds it.
+      state.baton = input.preserveBaton === true || staleAck
         ? state.baton
         : keepsBaton
         ? {
@@ -3879,8 +3894,12 @@ async function runCli(argv = process.argv.slice(2)) {
       // only do the two-step send-then-supersede, which is the exact window this replaced:
       // between the two calls BOTH instructions are live and unread.
       const supersedes = intArg(args, 'supersedes', 0);
+      if (args['preserve-baton'] !== undefined && args['keep-baton'] !== undefined) {
+        throw new Error('--preserve-baton and --keep-baton are mutually exclusive.');
+      }
       const message = await store.send({
         keepBaton: optionalBoolArg(args, 'keep-baton'),
+        preserveBaton: args['preserve-baton'] === true ? true : optionalBoolArg(args, 'preserve-baton'),
         from: stringArg(args, 'from', true),
         to: stringArg(args, 'to', true),
         kind: stringArg(args, 'kind') || 'note',

@@ -412,7 +412,8 @@ export class HarnessServer {
             // and everything else passes it. This was missing from the schema AND from the
             // handler below, so --keep-baton worked on the direct CLI and was silently
             // dropped on the HTTP path - which is the only path agents actually use.
-            keepBaton: { type: 'boolean' },
+            keepBaton: { type: 'boolean', description: 'Explicitly assign the sender (true) or recipient (false).' },
+            preserveBaton: { type: 'boolean', description: 'True sends without changing the existing baton holder, since or reason (including unheld). Cannot be combined with keepBaton.' },
             // Item 18, audit finding - and it is the SAME defect the keepBaton note above
             // records, made twice. `supersedes` reached only MailboxStore.send, so the
             // atomic superseding send was unreachable from the HTTP path, which is the only
@@ -745,6 +746,9 @@ export class HarnessServer {
         const from = this.authorizedAgent(principal, input.from);
         const to = requireAgent(input.to);
         await Promise.all([this.assertRegisteredAgent(from), this.assertRegisteredAgent(to)]);
+        if (input.preserveBaton !== undefined && input.keepBaton !== undefined) {
+          throw new InputValidationError('preserveBaton and keepBaton are mutually exclusive.');
+        }
         return this.mailbox.send({
           from,
           to,
@@ -757,6 +761,9 @@ export class HarnessServer {
           ...(input.keepBaton === undefined
             ? {}
             : { keepBaton: optionalBoolean(input.keepBaton, 'keepBaton') }),
+          ...(input.preserveBaton === undefined
+            ? {}
+            : { preserveBaton: optionalBoolean(input.preserveBaton, 'preserveBaton') }),
           // Item 18: same forwarding discipline. The store owns every rule about what a
           // supersession means, including refusing to supersede a message this seat did not
           // send; passing `undefined` through keeps that the single definition.
