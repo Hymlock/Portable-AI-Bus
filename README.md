@@ -34,6 +34,8 @@ discovery).
 
 ## Current release: 0.6.2
 
+New remote bus activations require one complete, exact [provider-readiness preflight](docs/RELAY-ACTIVATE.md): all planned ordinary capability permissions or explicit provider limits, separate repository/branch scope when needed, and a final confirmed preview. Existing activations remain valid. Vendor-mandated approval boundaries remain; a bus cannot confer provider permissions.
+
 The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
 a stopping limit. Update installed binaries as a consistent set using
 `node scripts/install-bin.js --to <coordination-root>/.ai-bus --with-brain` after compiling
