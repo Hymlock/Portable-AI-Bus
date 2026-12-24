@@ -179,7 +179,7 @@ export async function shareImportedResult(rootPath:string,repoId:number,commentI
   const current=policy(root);need(current&&equal(current.p,p),'shared_result_activation_changed');
   await authorized(root,p,{kind:'seat',id:verified.ref.requester});
   const destination=path.join(dir,recordName(repoId,commentId));
-  need(exists(destination)||fs.readdirSync(dir).filter(n=>/^result-[1-9]\\d*-[1-9]\\d*\\.json$/.test(n)).length<MAX_BOARD,'shared_result_board_size_limit');
+  need(exists(destination)||fs.readdirSync(dir).filter(n=>/^result-[1-9]\d*-[1-9]\d*\.json$/.test(n)).length<MAX_BOARD,'shared_result_board_size_limit');
   const isNew=writeImmutable(destination,verified.ref);
   return{status:isNew?'shared':'already-shared',commentId,mailSeq:verified.ref.mailSeq,requester:verified.ref.requester};
 }
