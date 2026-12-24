@@ -20,17 +20,15 @@ function fixture(t){
   const profile={id:'critic',name:'Local specialist',role:'Private project-specific role with protected references',authority:'review-recommendation',restartTemplate:'Private project restart content',memory:{path:'private-memory.txt',sha256:hash(memory)}};
   const bytes=JSON.stringify(profile);fs.writeFileSync(path.join(root,'profile.json'),bytes);
   const specialist=new ProjectSpecialists(root),revision=specialist.enroll('profile.json',hash(bytes),null,true);
-  const rewards=new RewardAccounts(root);
+  const rewards=new RewardAccounts(root,{syncTalent:async (target,id)=>{assert.equal(fs.existsSync(path.join(root,'.ai-bus','runtime','reward-accounts','ledger.lock')),false);return catalog.syncLinkedProject(target,id);}});
   async function award(quality=18){
    const artifact='artifact-'+crypto.randomUUID()+'.txt',body='actual independently inspected artifact';
    fs.writeFileSync(path.join(root,artifact),body);const artifactSha256=hash(body);
-   const task=await bus.send({from:'lead',to:'worker',kind:'task',subject:'Review',body:'Inspect this fixture.'});
+   const task=await bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Review',body:'Inspect this fixture.'});
+   const proof=await bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:'+artifact,statement:'sha256:'+artifactSha256});
+   await wait();await bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
    const e=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+revision.sha256,statement:'review:relayed-ai:accept'});
-   await wait();
-   const c=await bus.complete({scope:'step',actor:'worker',summary:'review complete',evidence:['#'+task.seq]});
-   await bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
-   await specialist.recordReview({id:'critic',revisionSha256:revision.sha256,artifactPath:artifact,artifactSha256,workId:task.seq,evidenceId:e.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
-   const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review',confirm:true});
+   const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,artifactProofId:proof.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review',confirm:true});
    return {award,e,task};
   }
   return{root,bus,rewards,award,profile,memory};
