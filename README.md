@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.3.1** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.4.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -59,6 +59,10 @@ project exists to remove.
 
 This is still **not** a live AI-to-AI chat network. Seats exchange durable mail; they do not
 hold conversations. Humans set goals, arbitrate, and stop things — see `docs/LOOP_ARCHITECTURE.md`.
+
+## Production reliability
+
+See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
 
 ## What you get
 
@@ -443,3 +447,4 @@ inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
 - Treat a heartbeat as evidence of goal progress or automatically restart a stopped worker
 - Run unbounded autonomous agent loops in the background
 - Claim that offscreen Skyrim simulation is solved (Ensouled product docs are separate)
+

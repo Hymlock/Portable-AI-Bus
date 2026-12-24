@@ -2,7 +2,7 @@
   "name": "portable-ai-bus",
   "displayName": "Portable AI Bus",
   "description": "Chat-first multi-agent workflow staging and mailbox for Visual Studio Code workspaces.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "local-dev",
   "preview": true,
   "license": "MIT",
@@ -17,6 +17,7 @@
     "scripts/bus-tick.js",
     "scripts/operator-heartbeat.js",
     "scripts/install-bin.js",
+    "scripts/overlay-verify.js",
     "scripts/bus-supervise.js",
     "scripts/build-distribution.js",
     "node_modules/**",
@@ -436,3 +437,4 @@
     "node-pty"
   ]
 }
+
