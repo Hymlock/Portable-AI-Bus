@@ -194,16 +194,41 @@ export class JobRegistry {
         }
       }
       const file = path.join(directory,'registry.json');
+      // Sibling marker survives loss of registry.json or even the registry directory.
+      // Written and flushed BEFORE initial state publication while holding the lock.
+      const marker = directory+'.initialized';
+      const markerContent = 'portable-ai-bus job registry v1\n';
+      let established = false;
+      try {
+        const st=await fs.lstat(marker);
+        if (!st.isFile() || st.isSymbolicLink() || st.size !== Buffer.byteLength(markerContent) ||
+            await fs.readFile(marker,'utf8') !== markerContent) throw new Error('Invalid registry initialization marker; reconcile manually');
+        established=true;
+      } catch(err) { if (!missing(err)) throw err; }
       let db: Database = {version:1,jobs:[]};
+      let hasState=false;
       try {
         const st = await fs.lstat(file);
         if (!st.isFile() || st.isSymbolicLink() || st.size > 32 * 1024 * 1024) throw new Error('Unsafe registry state');
         db = JSON.parse(await fs.readFile(file,'utf8'));
         this.verify(db);
+        hasState=true;
       } catch(err) { if (!missing(err)) throw err; }
+      if (established && !hasState) throw new Error('Established registry state missing; restore/reconcile, do not reset reservations');
+      if (!established && hasState) throw new Error('Registry initialization marker missing; reconcile state manually before use');
       const result = fn(db);
       if (write) {
         this.verify(db);
+        if (!established) {
+          const mark = await fs.open(marker,'wx',0o600);
+          try { await mark.writeFile(markerContent); await mark.sync(); } finally { await mark.close(); }
+          // POSIX durable metadata boundary; Windows directory handles cannot
+          // reliably be fsynced by Node, so retain the flushed marker.
+          if (process.platform !== 'win32') {
+            const parent = await fs.open(path.dirname(marker),'r');
+            try { await parent.sync(); } finally { await parent.close(); }
+          }
+        }
         const tmp = path.join(directory,'registry-'+randomUUID()+'.tmp');
         const fh = await fs.open(tmp,'wx',0o600);
         try { await fh.writeFile(JSON.stringify(db)+'\n'); await fh.sync(); } finally { await fh.close(); }
@@ -218,6 +243,10 @@ export class JobRegistry {
             }
           }
         } finally { await fs.unlink(tmp).catch(err => { if (!missing(err)) throw err; }); }
+        if (process.platform !== 'win32') {
+          const savedDir = await fs.open(directory,'r');
+          try { await savedDir.sync(); } finally { await savedDir.close(); }
+        }
       }
       return result;
     } finally {

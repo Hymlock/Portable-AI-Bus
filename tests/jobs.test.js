@@ -99,3 +99,54 @@ test('timed out capability holds reservation despite process-tree terminate atte
   await a.recover(held.id,'cancelled','process tree independently reconciled for fixture');
   assert.equal((await b.reserve({id:'next',resources:['gpu']},tb,1000)).acquired,true);
 });
+
+test('established registry missing after relocation blocks another root and retains marker',async t=>{
+  const f=await fixture(t), a=f.create(f.a), b=f.create(f.b);
+  await a.reserve({id:'render',resources:['gpu']},ta,1000);
+  await fs.rename(path.join(f.directory,'registry.json'),path.join(f.directory,'registry-preserved.json'));
+  await assert.rejects(b.reserve({id:'next',resources:['gpu']},tb,1000),/Established registry state missing/);
+  await assert.rejects(a.list(),/Established registry state missing/);
+  await fs.rename(path.join(f.directory,'registry-preserved.json'),path.join(f.directory,'registry.json'));
+  await assert.rejects(b.reserve({id:'next',resources:['gpu']},tb,1000),/Resource busy/);
+});
+
+test('established directory relocation and interrupted initialization both fail closed', async t=>{
+  const f=await fixture(t), a=f.create(f.a), b=f.create(f.b);
+  await a.reserve({id:'render',resources:['gpu']},ta,1000);
+  await fs.rename(f.directory,f.directory+'-preserved');
+  await assert.rejects(b.reserve({id:'next',resources:['gpu']},tb,1000),/Established registry state missing/);
+  // A marker without a database is also exactly the first-write interrupt state.
+  // It cannot be mistaken for an uninitialized registry.
+  await assert.rejects(b.list(),/Established registry state missing/);
+});
+
+test('state without initialization marker fails closed instead of adopting ambiguous state',async t=>{
+  const f=await fixture(t), a=f.create(f.a), b=f.create(f.b);
+  await a.reserve({id:'render',resources:['gpu']},ta,1000);
+  await fs.rename(f.directory+'.initialized',f.directory+'.marker-preserved');
+  await assert.rejects(b.reserve({id:'next',resources:['gpu']},tb,1000),/initialization marker missing/);
+});
+
+test('nonzero resource capability completion conservatively holds reservation',async t=>{
+  const f=await fixture(t);
+  await fs.mkdir(path.join(f.a,'.ai-bus'));
+  await fs.writeFile(path.join(f.a,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[{id:'fake-render',command:process.execPath,args:['-e','process.exit(7)'],resources:['gpu'],timeoutMs:5000}]}));
+  const out=await new CapabilityRunner(f.a,{jobRegistryDirectory:f.directory}).run('fake-render');
+  assert.equal(out.status,'failed');
+  const a=new JobRegistry(f.a,{directory:f.directory}), b=new JobRegistry(f.b,{directory:f.directory});
+  const held=(await a.list())[0]; assert.equal(held.state,'held');
+  await assert.rejects(b.reserve({id:'next',resources:['gpu']},tb,1000),/Resource busy/);
+  await a.recover(held.id,'failed','actual queue verified empty after nonzero fixture');
+  assert.equal((await b.reserve({id:'next',resources:['gpu']},tb,1000)).acquired,true);
+});
+
+test('pre-spawn launch error releases a resource capability reservation',async t=>{
+  const f=await fixture(t);
+  await fs.mkdir(path.join(f.a,'.ai-bus'));
+  await fs.writeFile(path.join(f.a,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[{id:'fake-render',command:path.join(f.a,'does-not-exist-null-fixture'),resources:['gpu'],timeoutMs:5000}]}));
+  const out=await new CapabilityRunner(f.a,{jobRegistryDirectory:f.directory}).run('fake-render');
+  assert.equal(out.status,'launch_error');
+  const a=new JobRegistry(f.a,{directory:f.directory}), b=new JobRegistry(f.b,{directory:f.directory});
+  assert.equal((await a.list())[0].state,'failed');
+  assert.equal((await b.reserve({id:'next',resources:['gpu']},tb,1000)).acquired,true);
+});

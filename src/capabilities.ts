@@ -126,6 +126,7 @@ export class CapabilityRunner {
     let timedOut = false;
     let cancelled = false;
     let launchError: Error | undefined;
+    let spawned = false;
 
     const result = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       let settled = false;
@@ -138,6 +139,8 @@ export class CapabilityRunner {
         stdio: ['ignore', 'pipe', 'pipe']
       });
 
+      spawned = child.pid !== undefined;
+      child.once('spawn', () => { spawned = true; });
       child.stdout?.on('data', (chunk: Buffer | string) => stdout.append(chunk));
       child.stderr?.on('data', (chunk: Buffer | string) => stderr.append(chunk));
       let exitFallback: NodeJS.Timeout | undefined;
@@ -234,7 +237,12 @@ export class CapabilityRunner {
     if (jobRegistry) {
       // Termination can be ambiguous (a remote queue or detached child may
       // survive). Preserve the reservation for explicit operator reconciliation.
-      const state = timedOut || cancelled ? 'held' : receipt.status === 'passed' ? 'succeeded' : 'failed';
+      // A nonzero exit or signal does not prove an asynchronously submitted job
+      // (or descendant process) is terminal. Only a clean success or a proven
+      // pre-spawn launch failure can release the automatic reservation.
+      const state = timedOut || cancelled || result.signal !== null ? 'held'
+        : receipt.status === 'passed' ? 'succeeded'
+        : launchError && !spawned ? 'failed' : 'held';
       await jobRegistry.finish('cap-' + runId, jobToken, state, 'capability-receipt:' + runId);
     }
     return receipt;
