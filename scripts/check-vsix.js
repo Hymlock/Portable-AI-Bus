@@ -26,6 +26,12 @@ const REQUIRED = [
   { prefix: 'extension/dist/remote-relay.js', why: 'remote seat relay is part of the upgrade' },
   { prefix: 'extension/dist/remote-relay-token.js', why: 'optional scoped App token wrapper' },
   { prefix: 'extension/dist/remote-connection.js', why: 'remote capability negotiation planner' },
+  { prefix: 'extension/dist/relay-dispatch.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/remote-host-controller.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/remote-host-cli.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/shared-relay-results.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/relay-activate.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/project-specialists.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
 ];
 

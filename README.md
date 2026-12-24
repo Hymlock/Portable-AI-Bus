@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.4.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.5.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -32,7 +32,7 @@ discovery).
 >
 > The package includes CLI entry points as well as the optional VS Code extension.
 
-## Current release: 0.3.1
+## Current release: 0.5.0
 
 The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
 a stopping limit. Update installed binaries as a consistent set using
@@ -52,15 +52,17 @@ files; changed or missing anchors make the result `stale`. A passed narrow check
 as an API image export) does not certify every model or workflow in that application.
 
 Work is moved forward by **brains**: long-lived processes that own a seat, wake on mail, call a
-model, act through bus tools, and keep going across turns until the work is done. A brain
-outlives the shell that started it, so an agent no longer stops merely because a chat turn
-ended — that equivalence between *reporting* and *stopping* was the original problem this
-project exists to remove.
+model and act through bus tools. A running brain can continue across turns while the
+host, gateway, and authorization remain available; exhaustion, failures, approval holds,
+or host shutdown can stop progress. Durable checkpoints support recovery rather than
+treating every completed chat turn as completed work.
 
 This is still **not** a live AI-to-AI chat network. Seats exchange durable mail; they do not
 hold conversations. Humans set goals, arbitrate, and stop things — see `docs/LOOP_ARCHITECTURE.md`.
 
 ## Production reliability
+
+Remote seats use [connection negotiation](docs/REMOTE-CONNECTION.md), [project activation](docs/RELAY-ACTIVATE.md), and [named specialist memory](docs/PROJECT-SPECIALISTS.md). A verified remote wake confirms delivery, not successful execution; providers may require their own permissions.
 
 See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
 
@@ -85,7 +87,7 @@ See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable 
 Install with **Extensions: Install from VSIX...** or:
 
 ```bash
-code --install-extension portable-ai-bus-0.3.1.vsix
+code --install-extension portable-ai-bus-0.5.0.vsix
 ```
 
 Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize
@@ -120,9 +122,10 @@ If one shared Bus coordinates a different repository, name it explicitly so mode
 inspect and edit the intended tree: `--root ../ai-bus --workdir .`.
 
 On Windows, `node .ai-bus/scripts/bus-console.js --root .` keeps all brains under one visible
-console for the strongest no-flash guarantee. Brains continue after each wake. Clarification is
-an open dependency, never goal completion. A provider credit failure falls through to another
-vendor; whole-chain exhaustion hands off the baton. Use the controlled replacement command after
+console for the strongest no-flash guarantee. Brains can continue after each wake when their host and authorized gateway remain available. Clarification is
+an open dependency, never goal completion. A credit failure can fall through only to another authorized route for the same named vendor.
+When that vendor is exhausted, its seat stops and another authorized seat can take over
+through the bus; it does not borrow the other vendor’s credits. Use the controlled replacement command after
 a build or path change:
 
 ```bash
