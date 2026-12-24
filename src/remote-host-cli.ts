@@ -1,5 +1,5 @@
 import { callSeatTool, WorkerClientOptions } from './worker-client';
-import { RemoteHostController, Membership, HostAdapters, CommentSignal } from './remote-host-controller';
+import { RemoteHostController, Membership, HostAdapters, CommentSignal, queueRemoteHint, subscribeRemoteHints } from './remote-host-controller';
 import { shareImportedResult } from './shared-relay-results';
 
 type Row=Record<string,unknown>;
@@ -10,7 +10,7 @@ type Dispatcher={
   validateDispatchTask:(path:string,sha:string,project:string,sender:string,message:unknown,now?:number)=>{assignmentSha256:string;seq:number;project:string;from:string};
   dispatchRelay:(request:DispatchRequest)=>Promise<Row>;
 };
-type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;share?:typeof shareImportedResult;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions)=>Promise<void>}};
+type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;share?:typeof shareImportedResult;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions,subscribe?:undefined,hintSubscribe?:(receive:(c:CommentSignal)=>Promise<boolean>,signal:AbortSignal)=>Promise<()=>void>)=>Promise<void>}};
 type CliOptions={manifestPath:string;activationSha256:string;signal?:AbortSignal};
 const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -26,6 +26,19 @@ export function parseHostArgs(args:string[]):CliOptions {
   invariant(values['--manifest']&&hex(values['--activation-sha256']),'invalid_approval_digest');
   return {manifestPath:values['--manifest'],activationSha256:values['--activation-sha256']};
 }
+function membershipFor(routing:Routing,activationSha256:string):Membership{
+  const membership:Membership={schemaVersion:1,approvalDigest:activationSha256,state:'active',root:routing.root,seat:routing.remoteSeat,repoId:routing.repoId,issueId:routing.issueId,acceptedAt:Date.parse(routing.approvedAt),windowMs:86400000,maxPolls:288,pollMs:300000,includeExisting:false};
+  invariant(positive(membership.acceptedAt)&&positive(routing.repoId)&&positive(routing.issueId),'invalid_pinned_routing_metadata');return membership;
+}
+/** Callback entrypoint, only validated IDs from a trusted local operator adapter. */
+export function submitEventHint(args:string[],runtime:CliRuntime={}){
+  invariant(args[0]==='hint'&&args.length===11,'hint_requires_pinned_approval_and_exact_ids');
+  const v:Record<string,string>={};for(let i=1;i<args.length;i+=2){const k=args[i],x=args[i+1];invariant(['--manifest','--activation-sha256','--repo-id','--issue-id','--comment-id'].includes(k)&&!(k in v)&&x&&!x.startsWith('--'),'invalid_hint_option');v[k]=x;}
+  invariant(hex(v['--activation-sha256'])&&v['--manifest'],'invalid_approval_digest');
+  const ids=['--repo-id','--issue-id','--comment-id'].map(k=>{invariant(/^[1-9]\d*$/.test(v[k])&&positive(Number(v[k])),'invalid_hint_id');return Number(v[k]);});
+  const d:Dispatcher=runtime.dispatcher??require('./relay-dispatch');const route=d.readActivationRouting(v['--manifest'],v['--activation-sha256'],(runtime.now??Date.now)());
+  return {status:queueRemoteHint(membershipFor(route,v['--activation-sha256']),{repoId:ids[0],issueId:ids[1],commentId:ids[2]})?'queued':'already-queued'};
+}
 /** Fixed bounded defaults. No CLI override can silently expand approved task scope. */
 export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Promise<void>{
   invariant(typeof options.manifestPath==='string'&&hex(options.activationSha256),'invalid_host_options');
@@ -35,8 +48,7 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
   const now=runtime.now??Date.now;
   const route=()=>dispatcher.readActivationRouting(options.manifestPath,options.activationSha256,now());
   const routing=route();
-  const membership:Membership={schemaVersion:1,approvalDigest:options.activationSha256,state:'active',root:routing.root,seat:routing.remoteSeat,repoId:routing.repoId,issueId:routing.issueId,acceptedAt:Date.parse(routing.approvedAt),windowMs:86400000,maxPolls:288,pollMs:300000,includeExisting:false};
-  invariant(positive(membership.acceptedAt)&&positive(routing.repoId)&&positive(routing.issueId),'invalid_pinned_routing_metadata');
+  const membership=membershipFor(routing,options.activationSha256);
   const call=runtime.call??callSeatTool;
   const worker:WorkerClientOptions={root:routing.root,seat:routing.remoteSeat,signal:options.signal};
   const readCurrent=async(seq:number)=>{
@@ -103,12 +115,12 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     }
   };
   const controller=(runtime.controller??((m,a)=>new RemoteHostController(m,a)))(membership,adapters);
-  await controller.run(worker);
+  await controller.run(worker,undefined,(receive,signal)=>subscribeRemoteHints(membership,receive,signal));
 }
 if(require.main===module){
   const stop=new AbortController();
   process.once('SIGINT',()=>stop.abort());process.once('SIGTERM',()=>stop.abort());
-  Promise.resolve().then(()=>runRemoteHost({...parseHostArgs(process.argv.slice(2)),signal:stop.signal})).catch(()=>{
+  Promise.resolve().then(()=>{const args=process.argv.slice(2);if(args[0]==='hint'){process.stdout.write(JSON.stringify(submitEventHint(args))+'\n');return;}return runRemoteHost({...parseHostArgs(args),signal:stop.signal});}).catch(()=>{
     console.error('remote-host: stopped or indeterminate; check owner-approved activation and local relay receipts before restarting.');process.exitCode=1;
   });
 }

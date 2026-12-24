@@ -76,3 +76,39 @@ test('fallback discovery is bound to the exact outstanding receipt; result recei
  assert.equal(await c.onMailbox(2),'result-received');
  f.advance(60000);await c.tick();assert.deepEqual(f.calls,[['export',1,'alice'],['export',2,'bob'],['import',2,12]]);
 });
+
+test('untrusted hint accelerates verified discovery, not raw import; shares durable poll budget',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);
+ f.adapter.discover=async r=>{f.calls.push(['poll',r.seq]);return r.seq===2?[{repoId:1,issueId:2,commentId:12}]:[];};
+ const c=f.open();await c.onMailbox(1);await c.onMailbox(2);
+ assert.equal(await c.onHint({repoId:999,issueId:2,commentId:12}),true);
+ assert.equal(await c.onHint({repoId:1,issueId:2,commentId:999}),true);
+ assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['poll',1],['poll',2],['import',2,12]]);
+ assert.equal(await c.onHint({repoId:1,issueId:2,commentId:12}),true); // verified replay, no extra poll
+ assert.equal(await c.onHint({repoId:1,issueId:2,commentId:998}),false); // rate limit
+ await f.close();const d=f.open();f.advance(10000);
+ assert.equal(await d.onHint({repoId:1,issueId:2,commentId:998}),true);
+ f.advance(60000);await d.tick(); // still bounded; prior hint attempts persisted
+ assert.deepEqual(f.calls.slice(-2),[['import',2,12],['poll',1]]);
+});
+
+test('metadata spool is pinned and bounded; local watcher consumes only valid ID hints; optional failure leaves fallback',async t=>{
+ const {queueRemoteHint,subscribeRemoteHints}=require('../dist/remote-host-controller');
+ const f=fixture(t),m=f.membership,signal=new AbortController(),seen=[];
+ assert.throws(()=>queueRemoteHint(m,{repoId:9,issueId:2,commentId:12}),/outside/);
+ assert.throws(()=>queueRemoteHint(m,{repoId:1,issueId:2,commentId:12,body:'forbidden'}),/outside/);
+ const hint={repoId:1,issueId:2,commentId:12};
+ assert.equal(queueRemoteHint(m,hint),true);assert.equal(queueRemoteHint(m,hint),false);
+ const stop=await subscribeRemoteHints(m,async c=>{seen.push(c);return true;},signal.signal);t.after(stop);
+ for(let i=0;i<40&&!seen.length;i++)await new Promise(r=>setTimeout(r,25));
+ assert.deepEqual(seen,[hint]);
+ const other={...hint,commentId:13};queueRemoteHint(m,other);
+ for(let i=0;i<100&&seen.length<2;i++)await new Promise(r=>setTimeout(r,25));
+ assert.deepEqual(seen,[hint,other]);
+ signal.abort();await new Promise(r=>setTimeout(r,25));
+ const root=path.join(m.root,'.ai-bus','runtime','remote-hints');
+ const dir=path.join(root,fs.readdirSync(root)[0]);
+ assert.equal(fs.readdirSync(dir).filter(n=>n.endsWith('.json')).length,0);
+ const unavailable={...m,root:path.join(m.root,'absent')};
+ const closed=await subscribeRemoteHints(unavailable,async()=>{throw Error('must not call');},new AbortController().signal);closed();
+});

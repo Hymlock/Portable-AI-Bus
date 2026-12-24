@@ -29,3 +29,14 @@ test('host adapter re-reads authenticated exact task, exports only approved send
  assert.equal(calls.length,4);for(const c of calls){assert.equal(c.expectedAssignmentSha256,assignment);assert.equal(c.sender,'alice');assert.equal(c.seq,1);assert.equal(c.activationSha256,hash);}
  assert.deepEqual(shared,[['fixture',10,100]]);
 });
+
+test('event callback requires exact pinned metadata and writes no raw payload',async t=>{
+ const {submitEventHint}=require('../dist/remote-host-cli');const fs=require('fs'),os=require('os'),path=require('path');
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pab-hint-cli-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dispatcher={readActivationRouting:(manifest,digest)=>{assert.equal(manifest,'owner.json');assert.equal(digest,hash);return {activationId:'activation',project:'p',root,remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']};}};
+ const a=['hint','--manifest','owner.json','--activation-sha256',hash,'--repo-id','10','--issue-id','20','--comment-id','42'];
+ assert.equal(submitEventHint(a,{dispatcher}).status,'queued');assert.equal(submitEventHint(a,{dispatcher}).status,'already-queued');
+ assert.throws(()=>submitEventHint([...a.slice(0,-1),'42.5'],{dispatcher}),/invalid_hint_id/);
+ assert.throws(()=>submitEventHint([...a.slice(0,-3),'99','--comment-id','43'],{dispatcher}),/outside_approved_route/);
+ const dir=path.join(root,'.ai-bus','runtime','remote-hints');const p=path.join(dir,fs.readdirSync(dir)[0],'hint-42.json');assert.deepEqual(JSON.parse(fs.readFileSync(p,'utf8')),{repoId:10,issueId:20,commentId:42});
+});

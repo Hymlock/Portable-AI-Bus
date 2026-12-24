@@ -56,6 +56,49 @@ function directory(parent:string,name:string):string {
   requireValue(fs.lstatSync(p).isDirectory()&&!fs.lstatSync(p).isSymbolicLink()&&path.dirname(fs.realpathSync(p))===parent,'unsafe_host_path');
   return fs.realpathSync(p);
 }
+const HINT_NAME=/^hint-([1-9]\d*)\.json$/;
+function hintDirectory(m:Membership){
+  return directory(directory(directory(directory(m.root,'.ai-bus'),'runtime'),'remote-hints'),digestMembership(m));
+}
+/** Local verified event adapter writes only IDs, never remote content/credentials. */
+export function queueRemoteHint(m:Membership,c:CommentSignal){
+  validateMembership(m,Date.now());
+  requireValue(m.state==='active'&&fs.realpathSync(m.root)===m.root&&c.repoId===m.repoId&&c.issueId===m.issueId&&positive(c.commentId)&&Object.keys(c).length===3,'hint_outside_approved_route');
+  const dir=hintDirectory(m),file=path.join(dir,'hint-'+c.commentId+'.json');
+  if(fs.existsSync(file))return false;
+  requireValue(fs.readdirSync(dir).filter(n=>HINT_NAME.test(n)).length<128,'hint_spool_full');
+  write(file,{repoId:c.repoId,issueId:c.issueId,commentId:c.commentId},true);
+  return true;
+}
+/** Optional local watcher plus short local-only recheck. Never asserts that
+ * upstream events are healthy. Unavailable/unsafe spool does not stop fallback. */
+export async function subscribeRemoteHints(m:Membership,receive:(c:CommentSignal)=>Promise<boolean>,signal:AbortSignal):Promise<()=>void>{
+  let dir:string;try{dir=hintDirectory(m);}catch{return ()=>{};}
+  let closed=false,busy=false,watcher:fs.FSWatcher|undefined;
+  const drain=async()=>{
+    if(closed||busy||signal.aborted)return;
+    busy=true;
+    try{
+      let names:string[];try{if(hintDirectory(m)!==dir)return;names=fs.readdirSync(dir).filter(n=>HINT_NAME.test(n)).slice(0,16);}catch{return;}
+      for(const name of names){
+        if(closed||signal.aborted)return;
+        const file=path.join(dir,name);let c:CommentSignal;
+        try{
+          const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>128)continue;
+          c=JSON.parse(fs.readFileSync(file,'utf8'));
+          if(!c||Object.keys(c).length!==3||c.repoId!==m.repoId||c.issueId!==m.issueId||!positive(c.commentId)||name!=='hint-'+c.commentId+'.json')continue;
+        }catch{continue;}
+        if(await receive(c)){try{fs.unlinkSync(file);}catch{/* idempotent replay after failed removal */}}
+      }
+    }finally{busy=false;}
+  };
+  const kick=()=>{void drain().catch(()=>{/* controller records real effect failure; no repeated retry */});};
+  try{watcher=fs.watch(dir,kick);watcher.on('error',()=>{watcher?.close();watcher=undefined;});}catch{/* timer still works */}
+  const timer=setInterval(kick,2000);
+  const close=()=>{if(closed)return;closed=true;clearInterval(timer);watcher?.close();signal.removeEventListener('abort',close);};
+  signal.addEventListener('abort',close,{once:true});if(signal.aborted)close();else kick();
+  return close;
+}
 /** One operator-owned controller per root. Lock deliberately cannot be stolen after a crash:
  * reconcile the relay receipts before an operator clears a stale lock. */
 export class RemoteHostController {
@@ -148,6 +191,30 @@ export class RemoteHostController {
     }
   }
   onComment(c:CommentSignal){return this.serial(()=>this.acceptComment(c));}
+  /** Untrusted local event metadata is not direct import authority. Discover exact
+   * candidates read-only, under the same durable poll budget. A hint can hurry
+   * discovery, but cannot expand scope or make the event channel healthy. */
+  onHint(c:CommentSignal){return this.serial(async()=>{
+    if(!await this.active()||c.repoId!==this.approved.repoId||c.issueId!==this.approved.issueId||!positive(c.commentId)||!this.adapters.discover)return true;
+    const receipts=this.receipts();
+    if(receipts.some(r=>r.matchedCommentIds.includes(c.commentId)))return true;
+    let deferred=false;
+    for(const r of receipts){
+      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId))continue;
+      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      if(r.polls>=this.approved.maxPolls)continue;
+      if(this.now()-r.lastPollAt<10000){deferred=true;continue;}
+      r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
+      if(!await this.active())return true;
+      const candidates=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
+      requireValue(Array.isArray(candidates)&&candidates.length<=50,'discovery_page_exceeds_bound');
+      // Discovery pagination must not skip otherwise verified replies; process
+      // all candidates from this page, not arbitrary incoming hint metadata.
+      for(const candidate of candidates)await this.acceptComment({...candidate,assignmentId:r.id});
+      if(candidates.some(x=>x.repoId===c.repoId&&x.issueId===c.issueId&&x.commentId===c.commentId))return true;
+    }
+    return !deferred;
+  });}
   /** Call from host timer. Never poll the provider when idle or when events are healthy. */
   tick(){return this.serial(async()=>{
     if(!await this.active())return;
@@ -174,8 +241,8 @@ export class RemoteHostController {
   /** Run until the operator pauses/revokes, caller aborts, or a real host error occurs.
    * subscribe is an already verified provider event adapter, not an implicit wake API.
    * The periodic local tick does not call providers unless an assignment needs fallback. */
-  async run(options:WorkerClientOptions,subscribe?:(receive:(c:CommentSignal)=>Promise<void>,signal:AbortSignal)=>Promise<()=>void>){
-    let unsubscribe:(()=>void)|undefined;
+  async run(options:WorkerClientOptions,subscribe?:(receive:(c:CommentSignal)=>Promise<void>,signal:AbortSignal)=>Promise<()=>void>,hintSubscribe?:(receive:(c:CommentSignal)=>Promise<boolean>,signal:AbortSignal)=>Promise<()=>void>){
+    let unsubscribe:(()=>void)|undefined, unhint:(()=>void)|undefined;
     let failure:unknown;
     let pending=false;
     const safeTick=()=>{if(pending||this.stop.signal.aborted)return;pending=true;void this.tick().catch(e=>{failure=e;this.stop.abort();}).finally(()=>{pending=false;});};
@@ -183,10 +250,11 @@ export class RemoteHostController {
     try {
       if(!await this.active())return;
       if(subscribe)unsubscribe=await subscribe(async c=>{try{await this.onComment(c);}catch(e){failure=e;this.stop.abort();throw e;}},this.stop.signal);
+      if(hintSubscribe)unhint=await hintSubscribe(async c=>{try{return await this.onHint(c);}catch(e){failure=e;this.stop.abort();throw e;}},this.stop.signal);
       safeTick();
       await this.watch(options);
     } catch(e) { if(!this.stop.signal.aborted&&!options.signal?.aborted)throw e; }
-    finally { clearInterval(timer);try{unsubscribe?.();}finally{await this.close();} }
+    finally { clearInterval(timer);try{unsubscribe?.();unhint?.();}finally{await this.close();} }
     if(failure)throw failure;
   }
   async close(){if(this.closed)return;this.closed=true;this.stop.abort();await this.tail;fs.unlinkSync(this.lock);}
