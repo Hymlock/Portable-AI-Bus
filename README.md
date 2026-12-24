@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.6.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.6.1** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -32,7 +32,7 @@ discovery).
 >
 > The package includes CLI entry points as well as the optional VS Code extension.
 
-## Current release: 0.6.0
+## Current release: 0.6.1
 
 The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
 a stopping limit. Update installed binaries as a consistent set using
@@ -64,7 +64,7 @@ hold conversations. Humans set goals, arbitrate, and stop things — see `docs/L
 
 Remote seats use [connection negotiation](docs/REMOTE-CONNECTION.md), [project activation](docs/RELAY-ACTIVATE.md), and [named specialist memory](docs/PROJECT-SPECIALISTS.md). A verified remote wake confirms delivery, not successful execution; providers may require their own permissions.
 
-Project-local [specialist virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. Ordinary worker seats use the existing task and evidence workflow. The [talent directory](docs/TALENT-DIRECTORY.md) and [portable procedural playbooks](docs/TALENT-PLAYBOOKS.md) support reusing approved specialist skills and lessons across projects without transferring private project memory.
+Project-local [specialist virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. Ordinary worker seats use the existing task and evidence workflow. Under an explicit standing project policy, specialists can also receive evidence-bound, constructive demerits with a corrective lesson; justified HOLD and candid risk reporting are protected. The [talent directory](docs/TALENT-DIRECTORY.md) and [portable procedural playbooks](docs/TALENT-PLAYBOOKS.md) support reusing approved specialist skills and lessons across projects without transferring private project memory.
 
 See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
 
@@ -89,7 +89,7 @@ See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable 
 Install with **Extensions: Install from VSIX...** or:
 
 ```bash
-code --install-extension portable-ai-bus-0.6.0.vsix
+code --install-extension portable-ai-bus-0.6.1.vsix
 ```
 
 Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize
