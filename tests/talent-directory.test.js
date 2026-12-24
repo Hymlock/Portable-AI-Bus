@@ -98,3 +98,33 @@ test('registry state removal/alias and unverified arbitrary account cannot creat
  assert.throws(()=>f.catalog.search(),/state_or_marker_missing/);
  assert.throws(()=>f.enroll({...baseTemplate,id:'second'}),/state_or_marker_missing/);
 });
+
+test('standing approved project link synchronizes only verified awards and corrections; changed or revoked policy stops',async t=>{
+ const f=fixture(t);f.enroll(baseTemplate);
+ const a=await f.project('linked-project'),b=await f.project('unlinked-project');
+ assert.equal((await f.catalog.syncLinkedProject(b.root,'critic')).status,'skipped');
+ assert.equal((await f.catalog.syncLinkedProject(b.root)).status,'skipped');
+ await assert.rejects(f.catalog.linkProject(baseTemplate.id,a.root,'critic',false),/confirmation/);
+ assert.equal((await f.catalog.linkProject(baseTemplate.id,a.root,'critic',true)).status,'linked');
+ assert.equal((await f.catalog.linkProject(baseTemplate.id,a.root,'critic',true)).status,'already-linked');
+ const first=await a.award(18);await b.award(20);
+ assert.equal((await f.catalog.syncLinkedProject(a.root,'critic')).results[0].credits,90);
+ assert.equal((await f.catalog.syncLinkedProject(a.root)).results[0].status,'unchanged');
+ assert.equal((await f.catalog.syncLinkedProject(b.root,'critic')).status,'skipped');
+ assert.equal(f.catalog.search().results[0].credits,90);
+ const link=path.join(a.root,'.ai-bus','runtime','talent-links','critic.json'),original=fs.readFileSync(link);
+ fs.writeFileSync(link,Buffer.concat([original,Buffer.from(' ')]));
+ await assert.rejects(f.catalog.syncLinkedProject(a.root,'critic'),/changed_or_revoked/);
+ fs.writeFileSync(link,original);
+ await a.rewards.correct({awardSha256:first.award.sha256,reviewer:'lead',reason:'independent correction',confirm:true});
+ assert.equal((await f.catalog.syncLinkedProject(a.root)).results[0].credits,0);
+ assert.throws(()=>f.catalog.revokeProjectLink(a.root,'critic',false),/confirmation/);
+ assert.equal(f.catalog.revokeProjectLink(a.root,'critic',true).status,'revoked');
+ await a.award(20);
+ assert.equal((await f.catalog.syncLinkedProject(a.root)).status,'skipped');
+ assert.equal(f.catalog.search().results[0].credits,0);
+ const raw=fs.readFileSync(path.join(f.dir,'registry.json'),'utf8');
+ assert.equal(raw.includes(a.root),false);assert.equal(raw.includes(a.memory),false);
+ assert.equal((await f.catalog.linkProject(baseTemplate.id,a.root,'critic',true)).status,'reactivated');
+ assert.equal(f.catalog.search().results[0].credits,92);
+});

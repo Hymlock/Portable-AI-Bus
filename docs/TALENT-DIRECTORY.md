@@ -41,3 +41,17 @@ Filter by matching role, required skills and/or short case-insensitive query. De
     node dist/talent-directory.js select --id cinema-critic --root <absolute-new-project-root> --profile-id new-critic
 
 The selection returns a fresh ProjectSpecialists-compatible profile JSON in the profile field, scoped to the exact target workspace identity. It contains only a generic description generated from the sanitized role/skills, name and new local ID; authority is always advisory and there is no memory, restart prompt, provider, tool grant or copied credential. Existing target profile IDs are refused. No target file or profile is written. The operator reviews/stages the profile and uses the existing explicit project-specialists enrollment with its exact approved digest, and separately approves any project-local source memory and request permissions appropriate to the new role. The original project memory and permissions never travel with the talent.
+
+## Standing project link and automatic reputation refresh
+
+An owner can explicitly approve one existing project specialist account once, after the reusable template is enrolled and the project-local specialist profile is enrolled:
+
+```text
+node dist/talent-directory.js link --id cinema-critic --root "D:\Project" --profile-id critic --confirm
+node dist/talent-directory.js sync-linked --root "D:\Project"
+node dist/talent-directory.js revoke-link --root "D:\Project" --profile-id critic --confirm
+```
+
+The link authorizes only verified aggregate reputation from that exact profile and workspace, not private content or project privileges. The local policy is in ignored runtime `.ai-bus/runtime/talent-links/<profile>.json`; the owner-local directory pins its digest against an opaque account key. Changing the file does not grant new scope. Missing or revoked links are skipped; changed policy or an invalid ledger refuses synchronization. Revocation retains previously earned aggregate history; explicitly linking the same unchanged policy again reactivates it. To repair an unpinned/interrupted activation, reconcile with the owner rather than automatically importing it.
+
+The host can call the exported async `syncLinkedProject(root, profileId?)` after a verified independent reward/correction, and during a normal local project check. It requires no repeated owner confirmation; this is standing approval for a bounded source. Supply the profile ID for payout/correction hooks, or omit it to check only existing link files in this root. It never scans unrelated project directories. Verify the reward ledger first and preserve its committed award independently of refresh failures; report a refresh failure and retry the exact same linked project later. Ranking reflects these refreshed, evidence-backed snapshots, not self-reported numbers. Manual explicitly confirmed sync remains available.

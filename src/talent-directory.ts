@@ -11,7 +11,9 @@ type Template={schemaVersion:1;id:string;name:string;role:string;skills:string[]
 type Reputation={specialistId:string;credits:number;assessed:number;accepted:number;qualityRate:number|null;acceptedRate:number|null;validRejections:number;validHolds:number;corrections:number;ledgerSha256:string;ledgerSequence:number;ledgerGenerationSha256:string|null};
 type Source=Omit<Reputation,'specialistId'>&{key:string;talentId:string};
 type Talent={template:Template;templateSha256:string;enrolledAt:string};
-type Registry={version:1;talents:Talent[];sources:Source[]};
+type LinkPin={key:string;talentId:string;policySha256:string;active:boolean};
+type ProjectLink={version:1;workspace:string;profileId:string;talentId:string;activationId:string};
+type Registry={version:1;talents:Talent[];sources:Source[];links?:LinkPin[]};
 type Row=Record<string,unknown>;
 const MAX_TALENTS=2000,MAX_SOURCES=10000,MAX_DB=16*1024*1024;
 const slug=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
@@ -100,7 +102,7 @@ export class TalentDirectory{
   this.directory=path.resolve(directory);
  }
  private verify(db:Registry){
-  const x=obj(db);need(exact(x,['version','talents','sources'])&&x.version===1&&Array.isArray(x.talents)&&x.talents.length<=MAX_TALENTS&&Array.isArray(x.sources)&&x.sources.length<=MAX_SOURCES,'talent_registry_invalid');
+  const x=obj(db);need((exact(x,['version','talents','sources'])||exact(x,['version','talents','sources','links']))&&x.version===1&&Array.isArray(x.talents)&&x.talents.length<=MAX_TALENTS&&Array.isArray(x.sources)&&x.sources.length<=MAX_SOURCES,'talent_registry_invalid');
   const ids=new Set<string>(),keys=new Set<string>();
   for(const raw of db.talents){const r=obj(raw);need(exact(r,['template','templateSha256','enrolledAt'])&&digest(r.templateSha256)&&date(r.enrolledAt),'talent_registry_invalid');const t=template(r.template);need(same(t,r.template)&&!ids.has(t.id),'talent_registry_duplicate_or_noncanonical');ids.add(t.id);}
   for(const raw of db.sources){
@@ -110,6 +112,9 @@ export class TalentDirectory{
    const {key:_key,talentId:_talent,...reputation}=x;
    verifiedSummary({specialistId:'valid-id',...reputation},'valid-id');
   }
+  const linked=new Set<string>();
+  need(db.links===undefined||(Array.isArray(db.links)&&db.links.length<=MAX_SOURCES),'talent_link_registry_invalid');
+  for(const raw of db.links??[]){const r=obj(raw);need(exact(r,['key','talentId','policySha256','active'])&&digest(r.key)&&slug(r.talentId)&&ids.has(r.talentId)&&digest(r.policySha256)&&typeof r.active==='boolean'&&!linked.has(r.key),'talent_link_registry_invalid');linked.add(r.key);need(!db.sources.some(s=>s.key===r.key&&s.talentId!==r.talentId),'talent_link_account_conflict');}
  }
  private transact<T>(f:(db:Registry)=>T,write=false):T{
   // One owner-local state file. Reads don't create directories or markers.
@@ -159,7 +164,11 @@ export class TalentDirectory{
  }
  exportTemplate(id:string){return this.transact(db=>this.find(db,id).template);}
  async sync(talentId:string,projectRoot:string,profileId:string,confirmed:boolean){
-  need(confirmed===true&&slug(profileId)&&path.isAbsolute(projectRoot),'talent_reputation_sync_confirmation_required');
+  need(confirmed===true,'talent_reputation_sync_confirmation_required');
+  return this.syncAccount(talentId,projectRoot,profileId);
+ }
+ private async syncAccount(talentId:string,projectRoot:string,profileId:string,pinned?:string){
+  need(slug(profileId)&&path.isAbsolute(projectRoot),'talent_reputation_sync_confirmation_required');
   this.transact(db=>this.find(db,talentId));
   const root=realDir(projectRoot),key=hash('talent-project-account-v1\0'+credentialWorkspaceKey(root)+'\0'+profileId);
   // Do not copy ProjectSpecialists profile roles, memory, source IDs or paths.
@@ -167,6 +176,7 @@ export class TalentDirectory{
   const {specialistId:_id,...reputation}=summary;
   return this.transact(db=>{
    this.find(db,talentId);
+   if(pinned){const link=db.links?.find(x=>x.key===key);need(link?.active&&link.talentId===talentId&&link.policySha256===pinned&&this.readLink(root,profileId)?.sha===pinned,'talent_link_changed_or_revoked');}
    const prior=db.sources.find(s=>s.key===key);
    const record:Source={key,talentId,...reputation};
    if(prior){
@@ -181,6 +191,72 @@ export class TalentDirectory{
    }else{need(db.sources.length<MAX_SOURCES,'talent_sources_limit');db.sources.push(record);}
    return{status:'synced',...aggregate(this.find(db,talentId),db.sources)};
   },true);
+ }
+ private linkDirectory(root:string,create=false){
+  let current=realDir(root);
+  for(const segment of ['.ai-bus','runtime','talent-links']){
+   const next=path.join(current,segment);
+   if(!exists(next)){
+    if(!create)return;
+    // A verified enrolled profile already ensures the first two parents exist.
+    need(segment==='talent-links','talent_project_runtime_missing');
+    try{fs.mkdirSync(next,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
+   }
+   const real=realDir(next);need(path.relative(real,next)==='','talent_link_directory_alias');current=real;
+  }
+  return current;
+ }
+ private accountKey(root:string,profileId:string){return hash('talent-project-account-v1\0'+credentialWorkspaceKey(root)+'\0'+profileId);}
+ private readLink(root:string,profileId:string){
+  need(slug(profileId),'talent_link_invalid_profile');
+  const dir=this.linkDirectory(root);
+  if(!dir)return;
+  const file=path.join(dir,profileId+'.json');
+  if(!exists(file))return;
+  const bytes=read(file,4096),value=obj(JSON.parse(bytes.toString('utf8')));
+  need(exact(value,['version','workspace','profileId','talentId','activationId'])&&value.version===1&&value.workspace===credentialWorkspaceKey(root)&&value.profileId===profileId&&slug(value.talentId)&&typeof value.activationId==='string'&&/^[a-f0-9-]{36}$/.test(value.activationId),'talent_link_invalid_policy');
+  return{value:value as ProjectLink,sha:hash(bytes)};
+ }
+ /** Owner approves a single exact project/account link; later verified payouts reuse it. */
+ async linkProject(talentId:string,projectRoot:string,profileId:string,confirmed:boolean){
+  need(confirmed===true&&path.isAbsolute(projectRoot)&&slug(profileId),'talent_link_confirmation_required');
+  const root=realDir(projectRoot),key=this.accountKey(root,profileId);
+  this.transact(db=>this.find(db,talentId));
+  await localReputation(root,profileId); // exact enrolled and verified account, not arbitrary scores
+  const result=this.transact(db=>{
+   this.find(db,talentId);const prior=db.links?.find(x=>x.key===key),local=this.readLink(root,profileId);
+   need(!db.sources.some(s=>s.key===key&&s.talentId!==talentId),'talent_link_account_conflict');
+   if(prior){need(prior.talentId===talentId&&local?.sha===prior.policySha256,'talent_link_policy_conflict');if(prior.active)return{status:'already-linked',policySha256:prior.policySha256};prior.active=true;return{status:'reactivated',policySha256:prior.policySha256};}
+   need(!local,'talent_link_unpinned_local_policy');
+   const dir=this.linkDirectory(root,true);need(dir,'talent_project_runtime_missing');
+   const policy:ProjectLink={version:1,workspace:credentialWorkspaceKey(root),profileId,talentId,activationId:randomUUID()};
+   const data=JSON.stringify(policy)+'\n',sha=hash(data);
+   db.links??=[];need(db.links.length<MAX_SOURCES,'talent_link_limit');
+   // A crash before catalog commit leaves an unpinned policy, never active by itself.
+   writeNew(path.join(dir,profileId+'.json'),data);fsyncDir(dir);
+   db.links.push({key,talentId,policySha256:sha,active:true});
+   return{status:'linked',policySha256:sha};
+  },true);
+  return {...result,sync:await this.syncLinkedProject(root,profileId)};
+ }
+ revokeProjectLink(projectRoot:string,profileId:string,confirmed:boolean){
+  need(confirmed===true&&path.isAbsolute(projectRoot)&&slug(profileId),'talent_link_confirmation_required');
+  const root=realDir(projectRoot),key=this.accountKey(root,profileId);
+  return this.transact(db=>{const prior=db.links?.find(x=>x.key===key);if(!prior||!prior.active)return{status:'already-inactive'};prior.active=false;return{status:'revoked',policySha256:prior.policySha256};},true);
+ }
+ async syncLinkedProject(projectRoot:string,profileId?:string){
+  need(path.isAbsolute(projectRoot)&&(profileId===undefined||slug(profileId)),'talent_link_invalid_project');
+  const root=realDir(projectRoot),dir=this.linkDirectory(root);
+  const profiles=profileId?[profileId]:dir?fs.readdirSync(dir).filter(n=>n.endsWith('.json')&&slug(n.slice(0,-5))).map(n=>n.slice(0,-5)).sort():[];
+  const results=[];
+  for(const id of profiles){
+   const key=this.accountKey(root,id),pin=this.transact(db=>db.links?.find(x=>x.key===key));
+   if(!pin?.active){results.push({profileId:id,status:'skipped',reason:'no-active-link'});continue;}
+   const local=this.readLink(root,id);need(local&&local.sha===pin.policySha256&&local.value.talentId===pin.talentId,'talent_link_changed_or_revoked');
+   const outcome=await this.syncAccount(pin.talentId,root,id,pin.policySha256);
+   results.push({profileId:id,...outcome});
+  }
+  return{status:results.some(x=>x.status!=='skipped')?'checked':'skipped',results};
  }
  search(filter:{role?:string;skills?:string[];query?:string;rank?:'credits'|'quality'}={}){
   const rank=filter.rank??'credits';
@@ -211,6 +287,7 @@ export class TalentDirectory{
   });
  }
 }
+export async function syncLinkedProject(root:string,profileId?:string){return new TalentDirectory().syncLinkedProject(root,profileId);}
 function args(argv:string[],allowed:string[],flags:string[]=[]){
  const out:Record<string,string|boolean>={};
  for(let i=0;i<argv.length;i++){const k=argv[i];need(allowed.includes(k)&&!Object.hasOwn(out,k),'talent_cli_invalid_option');if(flags.includes(k)){out[k]=true;continue;}const v=argv[++i];need(v&&!v.startsWith('--'),'talent_cli_missing_value');out[k]=v;}
@@ -228,6 +305,11 @@ async function cli(){
   const x=args(rest,['--id','--root','--profile-id','--confirm'],['--confirm']);
   need(typeof x['--id']==='string'&&typeof x['--root']==='string'&&typeof x['--profile-id']==='string','talent_cli_sync_required');
   result=await directory.sync(x['--id'],x['--root'],x['--profile-id'],x['--confirm']===true);
+ }else if(cmd==='link'||cmd==='revoke-link'||cmd==='sync-linked'){
+  const x=args(rest,cmd==='link'?['--id','--root','--profile-id','--confirm']:cmd==='revoke-link'?['--root','--profile-id','--confirm']:['--root','--profile-id'],['--confirm']);
+  need(typeof x['--root']==='string','talent_cli_target_required');
+  if(cmd==='sync-linked')result=await directory.syncLinkedProject(x['--root'],x['--profile-id'] as string|undefined);
+  else{need(typeof x['--profile-id']==='string','talent_cli_target_required');if(cmd==='link'){need(typeof x['--id']==='string','talent_cli_id_required');result=await directory.linkProject(x['--id'],x['--root'],x['--profile-id'],x['--confirm']===true);}else result=directory.revokeProjectLink(x['--root'],x['--profile-id'],x['--confirm']===true);}
  }else if(cmd==='search'){
   const x=args(rest,['--role','--skills','--query','--rank']);
   result=directory.search({role:x['--role'] as string|undefined,skills:typeof x['--skills']==='string'?x['--skills'].split(','):undefined,query:x['--query'] as string|undefined,rank:x['--rank'] as 'credits'|'quality'|undefined});
@@ -235,7 +317,7 @@ async function cli(){
   const x=args(rest,['--id','--root','--profile-id']);
   need(typeof x['--id']==='string'&&typeof x['--root']==='string'&&typeof x['--profile-id']==='string','talent_cli_target_required');
   result=directory.select(x['--id'],x['--root'],x['--profile-id']);
- }else throw new Error('talent-directory.js enroll|import-template|export-template|sync|search|select (see docs/TALENT-DIRECTORY.md)');
+ }else throw new Error('talent-directory.js enroll|import-template|export-template|sync|link|revoke-link|sync-linked|search|select (see docs/TALENT-DIRECTORY.md)');
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if(require.main===module)cli().catch(e=>{process.stderr.write((e instanceof Error&&/^talent_[a-z_]+$/.test(e.message)?e.message:'talent_directory_refused')+'\n');process.exitCode=1;});
