@@ -1,0 +1,186 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { watchMailbox, WorkerClientOptions } from './worker-client';
+
+export type Membership = {
+  schemaVersion: 1; approvalDigest: string; state: 'active'|'paused'|'revoked';
+  root: string; seat: string; repoId: number; issueId: number;
+  acceptedAt: number; windowMs: number; maxPolls: number; pollMs: number;
+  includeExisting: boolean;
+};
+export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
+export type CommentSignal = { repoId: number; issueId: number; commentId: number };
+type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'; commentIds: number[]; matchedCommentIds: number[] };
+export type HostAdapters = {
+  /** Local trusted operator configuration. Never supplied by remote messages. */
+  membership: () => Membership | Promise<Membership>;
+  /** Must re-read the authenticated mailbox and enforce membership scope, registered sender and kind. */
+  select: (seq: number) => Promise<Assignment | undefined>;
+  /** Must revalidate exact receipt/digest and current authority immediately before external effect. */
+  export: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<'outstanding'|'held'>;
+  /** Remote event signals are hints only; fetch and validate actual response through existing relay. */
+  import: (receipt: Readonly<Receipt>, commentId: number, signal: AbortSignal) => Promise<'outstanding'|'completed'|'held'|'ignored'>;
+  /** This observer must be read-only, bounded, and return metadata, not message content. */
+  discover?: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<CommentSignal[]>;
+  /** True only when verified provider event delivery is currently available. */
+  eventHealthy: () => boolean;
+  now?: () => number;
+};
+const positive=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0;
+const hex=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_.:-]{1,100}$/.test(s);
+function requireValue(ok:unknown, message:string):asserts ok { if(!ok) throw new Error(message); }
+function digestMembership(m:Membership):string {
+  return createHash('sha256').update(JSON.stringify([m.schemaVersion,m.approvalDigest,m.root,m.seat,m.repoId,m.issueId,m.acceptedAt,m.windowMs,m.maxPolls,m.pollMs,m.includeExisting])).digest('hex');
+}
+function validateMembership(m:Membership, now:number) {
+  requireValue(m?.schemaVersion===1&&hex(m.approvalDigest)&&id(m.seat)&&positive(m.repoId)&&positive(m.issueId)&&positive(m.acceptedAt)&&m.acceptedAt<=now&&positive(m.windowMs)&&m.windowMs<=7*86400000&&positive(m.maxPolls)&&m.maxPolls<=1000&&positive(m.pollMs)&&m.pollMs>=60000&&typeof m.includeExisting==='boolean'&&['active','paused','revoked'].includes(m.state),'invalid_membership');
+}
+function validateAssignment(a:Assignment) {
+  requireValue(id(a.id)&&positive(a.seq)&&hex(a.digest)&&id(a.sender)&&positive(a.createdAt),'invalid_assignment');
+}
+function readFile(p:string):unknown {
+  const st=fs.lstatSync(p); requireValue(st.isFile()&&!st.isSymbolicLink()&&st.size<=1024*1024,'invalid_host_record');
+  return JSON.parse(fs.readFileSync(p,'utf8'));
+}
+function write(p:string,x:unknown,replace=false) {
+  const target=replace?p+'.'+randomUUID()+'.tmp':p;
+  const fd=fs.openSync(target,'wx',0o600);
+  try { fs.writeFileSync(fd,JSON.stringify(x)+'\n');fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  if(replace)fs.renameSync(target,p);
+}
+function directory(parent:string,name:string):string {
+  const p=path.join(parent,name);
+  try { fs.mkdirSync(p); } catch(e) { if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e; }
+  requireValue(fs.lstatSync(p).isDirectory()&&!fs.lstatSync(p).isSymbolicLink()&&path.dirname(fs.realpathSync(p))===parent,'unsafe_host_path');
+  return fs.realpathSync(p);
+}
+/** One operator-owned controller per root. Lock deliberately cannot be stolen after a crash:
+ * reconcile the relay receipts before an operator clears a stale lock. */
+export class RemoteHostController {
+  private readonly now:()=>number;
+  private readonly dir:string;
+  private readonly lock:string;
+  private readonly pin:string;
+  private readonly stop=new AbortController();
+  private closed=false;
+  private tail:Promise<unknown>=Promise.resolve();
+  constructor(private readonly approved:Membership, private readonly adapters:HostAdapters) {
+    this.now=adapters.now??Date.now;
+    this.approved=Object.freeze({...approved});
+    validateMembership(approved,this.now());
+    requireValue(approved.state==='active'&&fs.realpathSync(approved.root)===approved.root,'membership_not_active_or_canonical');
+    this.pin=digestMembership(approved);
+    const runtime=directory(directory(approved.root,'.ai-bus'),'runtime');
+    const host=path.join(runtime,'remote-host');
+    const marker=path.join(runtime,'remote-host.initialized.json');
+    if(!fs.existsSync(host)&&!fs.existsSync(marker)) {
+      const generation=randomUUID(); write(marker,{generation}); const actual=directory(runtime,'remote-host'); write(path.join(actual,'initialized.json'),{generation});
+    }
+    this.dir=directory(runtime,'remote-host');
+    requireValue(JSON.stringify(readFile(marker))===JSON.stringify(readFile(path.join(this.dir,'initialized.json'))),'host_generation_missing_or_changed');
+    this.lock=path.join(this.dir,'controller.lock');
+    write(this.lock,{pid:process.pid,pin:this.pin});
+  }
+  private async active() {
+    if(this.closed||this.stop.signal.aborted)return false;
+    const current=await this.adapters.membership();
+    validateMembership(current,this.now());
+    if(current.state!=='active'||digestMembership(current)!==this.pin){this.stop.abort();return false;}
+    return true;
+  }
+  private file(a:string){return path.join(this.dir,this.pin+'-'+createHash('sha256').update(a).digest('hex')+'.json');}
+  private read(p:string):Receipt {
+    const r=readFile(p) as Receipt;
+    validateAssignment(r);
+    requireValue(positive(r.acceptedAt)&&r.acceptedAt<=this.now()&&Number.isSafeInteger(r.polls)&&r.polls>=0&&Number.isSafeInteger(r.lastPollAt)&&r.lastPollAt>=0&&['reserved','outstanding','held','completed'].includes(r.state)&&Array.isArray(r.commentIds)&&r.commentIds.length<=1000&&r.commentIds.every(positive)&&Array.isArray(r.matchedCommentIds)&&r.matchedCommentIds.every(x=>positive(x)&&r.commentIds.includes(x)),'invalid_assignment_receipt');
+    requireValue(this.file(r.id)===p,'receipt_identity_mismatch');
+    return r;
+  }
+  private receipts() {
+    return fs.readdirSync(this.dir).filter(f=>f.startsWith(this.pin+'-')&&f.endsWith('.json')).map(f=>this.read(path.join(this.dir,f)));
+  }
+  private serial<T>(fn:()=>Promise<T>):Promise<T>{
+    const result=this.tail.then(fn); this.tail=result.catch(()=>{}); return result;
+  }
+  /** A local watch event is only a sequence hint. No mailbox body is written or exported here. */
+  onMailbox(seq:number){return this.serial(async()=>{
+    if(!positive(seq)||!await this.active())return 'stopped';
+    const a=await this.adapters.select(seq);
+    if(!a)return 'ineligible';
+    validateAssignment(a);
+    if(a.seq!==seq||a.createdAt>this.now()||a.sender===this.approved.seat||(!this.approved.includeExisting&&a.createdAt<this.approved.acceptedAt))return 'ineligible';
+    const p=this.file(a.id);
+    if(fs.existsSync(p)){const old=this.read(p);requireValue(old.digest===a.digest&&old.seq===a.seq&&old.sender===a.sender,'assignment_changed_hold');return old.state;}
+    if(!await this.active())return 'stopped';
+    // Persist the immutable accepted time and reservation before any effect. A crash or
+    // ambiguous result leaves a reserved receipt; never blindly repeat an export.
+    const r:Receipt={id:a.id,seq:a.seq,digest:a.digest,sender:a.sender,createdAt:a.createdAt,acceptedAt:this.now(),polls:0,lastPollAt:0,state:'reserved',commentIds:[],matchedCommentIds:[]};
+    write(p,r);
+    if(!await this.active())return 'stopped';
+    r.state=await this.adapters.export(Object.freeze({...r}),this.stop.signal);
+    requireValue(r.state==='outstanding'||r.state==='held','invalid_export_outcome');write(p,r,true);return r.state;
+  });}
+  private async acceptComment(c:CommentSignal) {
+    if(!await this.active()||c.repoId!==this.approved.repoId||c.issueId!==this.approved.issueId||!positive(c.commentId))return;
+    const receipts=this.receipts();
+    if(receipts.some(r=>r.matchedCommentIds.includes(c.commentId)))return;
+    for(const r of receipts){
+      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId))continue;
+      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      // Persist attempt before import; ambiguous delivery cannot be repeated automatically.
+      requireValue(r.commentIds.length<1000,'comment_budget_exhausted');
+      r.commentIds.push(c.commentId);write(this.file(r.id),r,true);
+      if(!await this.active())return;
+      let result:Awaited<ReturnType<HostAdapters['import']>>; try { result=await this.adapters.import(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),c.commentId,this.stop.signal); } catch(error) { r.state='held';write(this.file(r.id),r,true);throw error; }
+      requireValue(['outstanding','completed','held','ignored'].includes(result),'invalid_import_outcome');
+      if(result!=='ignored'){r.state=result;r.matchedCommentIds.push(c.commentId);write(this.file(r.id),r,true);return;}
+    }
+  }
+  onComment(c:CommentSignal){return this.serial(()=>this.acceptComment(c));}
+  /** Call from host timer. Never poll the provider when idle or when events are healthy. */
+  tick(){return this.serial(async()=>{
+    if(!await this.active())return;
+    for(const r of this.receipts()) {
+      if(r.state!=='outstanding')continue;
+      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      if(this.adapters.eventHealthy()||!this.adapters.discover||r.polls>=this.approved.maxPolls||this.now()-r.lastPollAt<this.approved.pollMs)continue;
+      r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
+      if(!await this.active()||this.adapters.eventHealthy())return;
+      const comments=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
+      requireValue(Array.isArray(comments)&&comments.length<=50,'discovery_page_exceeds_bound');
+      for(const comment of comments)await this.acceptComment(comment);
+    }
+  });}
+  /** Real authenticated local bus watch, with UNREAD reconciliation on restart. */
+  async watch(options:WorkerClientOptions) {
+    requireValue(options.root===this.approved.root&&options.seat===this.approved.seat,'watch_identity_mismatch');
+    const signal=options.signal?AbortSignal.any([options.signal,this.stop.signal]):this.stop.signal;
+    await watchMailbox({...options,signal,reconcileUnread:true},async(result)=>{
+      if(!await this.active())return;
+      for(const row of result.messages){const seq=(row as {seq?:unknown}|null)?.seq;if(positive(seq))await this.onMailbox(seq);}
+    });
+  }
+  /** Run until the operator pauses/revokes, caller aborts, or a real host error occurs.
+   * subscribe is an already verified provider event adapter, not an implicit wake API.
+   * The periodic local tick does not call providers unless an assignment needs fallback. */
+  async run(options:WorkerClientOptions,subscribe?:(receive:(c:CommentSignal)=>Promise<void>,signal:AbortSignal)=>Promise<()=>void>){
+    let unsubscribe:(()=>void)|undefined;
+    let failure:unknown;
+    let pending=false;
+    const safeTick=()=>{if(pending||this.stop.signal.aborted)return;pending=true;void this.tick().catch(e=>{failure=e;this.stop.abort();}).finally(()=>{pending=false;});};
+    const timer=setInterval(safeTick,Math.min(this.approved.pollMs,60000));
+    try {
+      if(!await this.active())return;
+      if(subscribe)unsubscribe=await subscribe(async c=>{try{await this.onComment(c);}catch(e){failure=e;this.stop.abort();throw e;}},this.stop.signal);
+      safeTick();
+      await this.watch(options);
+    } catch(e) { if(!this.stop.signal.aborted&&!options.signal?.aborted)throw e; }
+    finally { clearInterval(timer);try{unsubscribe?.();}finally{await this.close();} }
+    if(failure)throw failure;
+  }
+  async close(){if(this.closed)return;this.closed=true;this.stop.abort();await this.tail;fs.unlinkSync(this.lock);}
+}
+
+

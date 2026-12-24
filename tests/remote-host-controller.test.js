@@ -1,0 +1,56 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {RemoteHostController}=require('../dist/remote-host-controller');
+function fixture(t){
+ let now=1700000000000;
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pab-host-')));
+ const membership={schemaVersion:1,approvalDigest:'a'.repeat(64),state:'active',root,seat:'remote',repoId:1,issueId:2,acceptedAt:now,windowMs:300000,maxPolls:2,pollMs:60000,includeExisting:false};
+ let healthy=true, current={...membership};
+ const calls=[];
+ const assignments=new Map();
+ const add=(seq,sender='local',createdAt=now)=>assignments.set(seq,{id:'assignment-'+seq,seq,digest:'b'.repeat(64),sender,createdAt});
+ const adapter={membership:()=>current,now:()=>now,eventHealthy:()=>healthy,select:async seq=>assignments.get(seq),export:async r=>{calls.push(['export',r.seq,r.sender]);return 'outstanding';},import:async(r,id)=>{calls.push(['import',r.seq,id]);return id===r.seq+10?'completed':'ignored';},discover:async r=>{calls.push(['poll',r.seq]);return [];}};
+ let controller;
+ const open=()=>controller=new RemoteHostController(membership,adapter);
+ t.after(async()=>{if(controller)await controller.close();fs.rmSync(root,{recursive:true,force:true});});
+ return {membership,adapter,calls,add,open,close:async()=>{await controller.close();controller=undefined;},advance:ms=>now+=ms,health:x=>healthy=x,setState:x=>current={...current,state:x},scopeChange:()=>current={...current,approvalDigest:'c'.repeat(64)}};
+}
+test('single standing membership handles multiple authenticated senders; idle/event healthy never polls',async t=>{
+ const f=fixture(t),c=f.open();await c.tick();assert.deepEqual(f.calls,[]);
+ f.add(1,'alice');f.add(2,'bob');
+ await c.onMailbox(1);await c.onMailbox(2);await c.onMailbox(1);await c.tick();
+ await c.onComment({repoId:99,issueId:2,commentId:11});
+ await c.onComment({repoId:1,issueId:2,commentId:11});
+ await c.onComment({repoId:1,issueId:2,commentId:11});
+ assert.deepEqual(f.calls,[['export',1,'alice'],['export',2,'bob'],['import',1,11]]);
+});
+test('provider polling fallback only outstanding, bounded and persists restart',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);let c=f.open();
+ await c.tick();await c.onMailbox(1);await c.tick();await c.tick();
+ await f.close();c=f.open();await c.tick();f.advance(60000);await c.tick();f.advance(60000);await c.tick();
+ assert.deepEqual(f.calls,[['export',1,'local'],['poll',1],['poll',1]]);
+ f.advance(200000);await c.tick();f.add(2);await c.onMailbox(2);await c.tick();
+ assert.deepEqual(f.calls.slice(-2),[['export',2,'local'],['poll',2]]);
+});
+test('expiry is per assignment rather than standing membership',async t=>{
+ const f=fixture(t),c=f.open();f.add(1);await c.onMailbox(1);f.advance(300001);
+ await c.onComment({repoId:1,issueId:2,commentId:11});f.add(2);await c.onMailbox(2);await c.onComment({repoId:1,issueId:2,commentId:12});
+ assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',2,12]]);
+});
+test('pause, changed approval digest, old mail and duplicate controller refuse',async t=>{
+ const f=fixture(t),c=f.open();f.add(1,'local',f.membership.acceptedAt-1);f.add(2);
+ assert.equal(await c.onMailbox(1),'ineligible');
+ assert.throws(()=>new RemoteHostController(f.membership,f.adapter),/EEXIST/);
+ f.setState('paused');assert.equal(await c.onMailbox(2),'stopped');assert.deepEqual(f.calls,[]);
+ await f.close();f.setState('active');const d=f.open();f.scopeChange();assert.equal(await d.onMailbox(2),'stopped');
+});
+test('ambiguous export remains reserved on disk; no repeat after restart',async t=>{
+ const f=fixture(t);f.add(1);let calls=0;
+ f.adapter.export=async()=>{calls++;throw new Error('ambiguous');};
+ let c=f.open();await assert.rejects(c.onMailbox(1),/ambiguous/);
+ await f.close();c=f.open();assert.equal(await c.onMailbox(1),'reserved');assert.equal(calls,1);
+});
+
