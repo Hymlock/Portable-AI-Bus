@@ -1,0 +1,208 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const test=require('node:test');
+const crypto=require('node:crypto');
+require('./helpers/require-fresh-dist')();
+const {RemoteRelay,parseRelayConfig}=require('../dist/remote-relay');
+const {HarnessServer}=require('../dist/harness');
+const {callSeatTool}=require('../dist/worker-client');
+const api='https://api.github.com',repo='owner/private-task',base=api+'/repos/'+repo;
+const issueUrl=base+'/issues/7';
+const stamp='2026-12-24T20:00:00Z';
+const config={schemaVersion:1,bridge:'private-bridge-0001',repo,repoId:123,issue:7,issueId:456,
+  workerId:11,workerLogin:'remote-worker',operatorId:22,operatorLogin:'local-operator',tokenKind:'user',seat:'duet',recipient:'dot'};
+const token='fictional-test-token-nonsecret';
+const tag='PAB-RELAY/1\n';
+const digest=x=>crypto.createHash('sha256').update(x).digest('hex');
+function fixture(t,override={}) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'pab-relay-fixture-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const task={schema:1,seq:123,createdAt:stamp,from:'dot',to:'duet',kind:'task',subject:'Only this synthetic assignment',body:'Review sample output.',read:false};
+  const state={repo:{id:123,full_name:repo,private:true,visibility:'private'},
+    issue:{id:456,number:7,url:issueUrl,state:'open',locked:false},
+    operator:{id:22,login:'local-operator'},permission:{permission:'write',user:{id:11,login:'remote-worker'}},
+    comments:new Map(),requests:[],sends:[],mutations:0,failPost:false,failSend:false,task,...override};
+  function comment(id,user,body,extra={}){
+    return {id,user:{id:user,login:user===11?'remote-worker':'local-operator'},body,issue_url:issueUrl,created_at:stamp,updated_at:stamp,...extra};
+  }
+  const fetch=async(url,init)=>{
+    assert.equal(init.redirect,'error');
+    assert.equal(init.headers.Authorization,'Bearer '+token);
+    assert.ok(url.startsWith(api+'/'));
+    state.requests.push([url,init.method]);
+    const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+    if(url===base)return json(state.repo);
+    if(url===issueUrl)return json(state.issue);
+    if(url===api+'/user'||url===api+'/users/local-operator')return json(state.operator);
+    if(url===base+'/collaborators/remote-worker/permission')return json(state.permission);
+    if(url===issueUrl+'/comments'&&init.method==='POST'){
+      state.mutations++;
+      const data=JSON.parse(init.body);
+      const c=comment(51,22,data.body);state.comments.set(51,c);
+      if(state.failPost)throw new Error('simulated ambiguous post');
+      return json(c,201);
+    }
+    if(url.startsWith(base+'/issues/comments/')){
+      const id=Number(url.split('/').at(-1));
+      return json(state.comments.get(id)??{},state.comments.has(id)?200:404);
+    }
+    throw new Error('unexpected route');
+  };
+  const call=async(opts,name,input,requestId)=>{
+    assert.equal(opts.root,root);assert.equal(opts.seat,'duet');
+    if(name==='mailbox_inbox'){
+      assert.equal(input.agent,'duet');assert.equal(input.afterSeq,state.task.seq-1);
+      return {result:{messages:[state.task],hasMore:false}};
+    }
+    assert.equal(name,'mailbox_send');
+    assert.equal(input.from,'duet');assert.equal(input.to,'dot');assert.equal(input.keepBaton,true);assert.equal(input.kind,'note');
+    assert.match(input.subject,/unverified/);
+    state.sends.push({input,requestId});
+    const result={seq:854,...input};
+    if(state.failSend){
+      const principal='seat:duet';
+      const folder=path.join(root,'.ai-bus','runtime','harness','requests');fs.mkdirSync(folder,{recursive:true});
+      fs.writeFileSync(path.join(folder,digest(principal+'\0'+requestId)+'.json'),JSON.stringify({schemaVersion:1,principal,requestId,tool:'mailbox_send',state:'completed',result}));
+      throw new Error('simulated lost local receipt');
+    }
+    return {result};
+  };
+  const relay=new RemoteRelay(root,config,token,{fetch,call});
+  const reply=(assignment,id=61,options={})=>{
+    state.comments.set(id,comment(id,options.user??11,tag+JSON.stringify({
+      schemaVersion:1,type:'response',assignment,kind:'result',body:'Synthetic review: unverified, inspect evidence.',...options.envelope
+    }),options.comment));return id;
+  };
+  return {root,state,task,fetch,call,relay,reply};
+}
+
+test('one exact approved assignment, one externally labeled note; replay idempotent',async t=>{
+ const f=fixture(t);
+ await assert.rejects(f.relay.export(123,false),/confirmation_required/);
+ assert.equal(f.state.requests.length,0);
+ const a=await f.relay.export(123,true);
+ assert.equal(a.status,'exported');assert.equal(f.state.mutations,1);
+ const outgoing=JSON.parse(f.state.comments.get(51).body.slice(tag.length));
+ assert.equal(outgoing.body,f.task.body);assert.equal(outgoing.seq,123);
+ assert.equal((await f.relay.export(123,true)).status,'already-exported');
+ assert.equal(f.state.mutations,1);
+ const id=f.reply(a.assignment);
+ await assert.rejects(f.relay.importResponse(123,id,false),/confirmation_required/);
+ assert.equal(f.state.sends.length,0);
+ const result=await f.relay.importResponse(123,id,true);
+ assert.equal(result.mailSeq,854);assert.equal(f.state.sends.length,1);
+ assert.match(f.state.sends[0].input.body,/not approval or verified evidence/);
+ assert.equal((await f.relay.importResponse(123,id,true)).status,'already-imported');
+ assert.equal(f.state.sends.length,1);
+ const dir=path.join(f.root,'.ai-bus','runtime','remote-relay');
+ const persisted=fs.readdirSync(dir).map(x=>fs.readFileSync(path.join(dir,x),'utf8')).join('');
+ assert.ok(!persisted.includes(token)&&!persisted.includes(f.task.body)&&!persisted.includes('Synthetic review'));
+});
+
+test('public, wrong identity, closed/locked issue and insufficient worker permission cannot post',async t=>{
+ const f=fixture(t);
+ f.state.repo.visibility='public';
+ await assert.rejects(f.relay.export(123,true),/visibility_mismatch/);
+ f.state.repo.visibility='private';f.state.repo.id=999;
+ await assert.rejects(f.relay.export(123,true),/identity_or_private/);
+ f.state.repo.id=123;f.state.issue.id=999;
+ await assert.rejects(f.relay.export(123,true),/issue_identity/);
+ f.state.issue.id=456;f.state.issue.locked=true;
+ await assert.rejects(f.relay.export(123,true),/issue_identity/);
+ f.state.issue.locked=false;f.state.operator.id=999;
+ await assert.rejects(f.relay.export(123,true),/operator_identity/);
+ f.state.operator.id=22;f.state.permission.permission='read';
+ await assert.rejects(f.relay.export(123,true),/worker_permission/);
+ f.state.permission.permission='write';f.state.permission.user.id=99;
+ await assert.rejects(f.relay.export(123,true),/worker_permission/);
+ assert.equal(f.state.mutations,0);
+});
+
+test('wrong sender, assignment type, superseded or credential-bearing content rejected before post',async t=>{
+ const f=fixture(t);
+ f.task.kind='note';
+ await assert.rejects(f.relay.export(123,true),/assignment_not_current/);
+ f.task.kind='task';f.task.from='someone-else';
+ await assert.rejects(f.relay.export(123,true),/assignment_not_current/);
+ f.task.from='dot';f.task.supersededBy=555;
+ await assert.rejects(f.relay.export(123,true),/assignment_not_current/);
+ delete f.task.supersededBy;f.task.body='Bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+ await assert.rejects(f.relay.export(123,true),/unsafe_or_oversized/);
+ f.task.body='a'.repeat(17*1024);
+ await assert.rejects(f.relay.export(123,true),/unsafe_or_oversized/);
+ assert.equal(f.state.mutations,0);
+});
+
+test('spoof, edited comment, wrong issue, command type, cross-assignment and revoked permission cannot import',async t=>{
+ const f=fixture(t);const a=await f.relay.export(123,true);let n=61;
+ let id=f.reply(a.assignment,n++,{user:99});
+ await assert.rejects(f.relay.importResponse(123,id,true),/comment_identity/);
+ id=f.reply(a.assignment,n++,{comment:{updated_at:'2026-12-24T20:01:00Z'}});
+ await assert.rejects(f.relay.importResponse(123,id,true),/comment_identity/);
+ id=f.reply(a.assignment,n++,{comment:{issue_url:base+'/issues/8'}});
+ await assert.rejects(f.relay.importResponse(123,id,true),/comment_identity/);
+ id=f.reply(a.assignment,n++,{envelope:{kind:'execute',body:'no external commands'}});
+ await assert.rejects(f.relay.importResponse(123,id,true),/invalid_response_type/);
+ id=f.reply('wrong-assignment',n++);
+ await assert.rejects(f.relay.importResponse(123,id,true),/invalid_response_type/);
+ id=f.reply(a.assignment,n++,{envelope:{command:'shell command'}});
+ await assert.rejects(f.relay.importResponse(123,id,true),/invalid_response_type/);
+ id=f.reply(a.assignment,n++);f.state.permission.permission='read';
+ await assert.rejects(f.relay.importResponse(123,id,true),/worker_permission/);
+ assert.equal(f.state.sends.length,0);
+});
+
+test('POST ambiguous failure must adopt exact comment; no duplicate POST',async t=>{
+ const f=fixture(t);f.state.failPost=true;
+ await assert.rejects(f.relay.export(123,true),/github_request_indeterminate/);
+ assert.equal(f.state.mutations,1);
+ f.state.failPost=false;
+ await assert.rejects(f.relay.export(123,true),/export_indeterminate_use_adopt_export/);
+ const a=await f.relay.adoptExport(123,51,true);
+ assert.equal(a.status,'adopted-export');
+ assert.equal(f.state.mutations,1);
+ assert.equal((await f.relay.export(123,true)).status,'already-exported');
+});
+
+test('ambiguous local send must adopt exact durable harness receipt, never send twice',async t=>{
+ const f=fixture(t);const a=await f.relay.export(123,true);const id=f.reply(a.assignment);
+ f.state.failSend=true;
+ await assert.rejects(f.relay.importResponse(123,id,true),/simulated lost local receipt/);
+ f.state.failSend=false;
+ await assert.rejects(f.relay.importResponse(123,id,true),/import_indeterminate_use_adopt_import/);
+ const r=await f.relay.adoptImport(123,id,true);
+ assert.equal(r.mailSeq,854);
+ assert.equal((await f.relay.importResponse(123,id,true)).status,'already-imported');
+ assert.equal(f.state.sends.length,1);
+});
+
+test('a new bridge configuration cannot repost same pending assignment; strict config rejects secret fields',async t=>{
+ const f=fixture(t);await f.relay.export(123,true);
+ const other=new RemoteRelay(f.root,{...config,bridge:'different-bridge-0002'},token,{fetch:f.fetch,call:f.call});
+ await assert.rejects(other.export(123,true),/reservation_mismatch/);
+ assert.equal(f.state.mutations,1);
+ assert.throws(()=>parseRelayConfig({...config,token:'not allowed'}),/invalid_config_fields/);
+});
+
+test('actual authenticated local harness, fake GitHub, exact mail retained and external note posted',async t=>{
+ const f=fixture(t);
+ const credentials=path.join(f.root,'.fixture-credentials');
+ const server=new HarnessServer(f.root,{credentialsDir:credentials});
+ await server.mailbox.ensureInitialized(['dot','duet']);
+ await server.start(0);
+ t.after(async()=>{await server.stop();});
+ const m=await server.mailbox.send({from:'dot',to:'duet',kind:'task',subject:'fixture work',body:'Review fixture evidence only'});
+ const calls=(opts,name,input,requestId)=>callSeatTool({...opts,credentialsDir:credentials},name,input,requestId);
+ const relay=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:calls});
+ const a=await relay.export(m.seq,true);
+ const id=f.reply(a.assignment);
+ const result=await relay.importResponse(m.seq,id,true);
+ const local=(await server.mailbox.inbox('dot')).find(x=>x.seq===result.mailSeq);
+ assert.equal(local.from,'duet');assert.match(local.body,/externally supplied report/);
+ assert.equal((await server.mailbox.inbox('duet')).some(x=>x.seq===m.seq),true);
+ assert.equal((await relay.importResponse(m.seq,id,true)).status,'already-imported');
+ assert.equal((await server.mailbox.inbox('dot')).filter(x=>x.subject===local.subject).length,1);
+ await server.stop();
+});

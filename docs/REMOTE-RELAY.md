@@ -1,0 +1,82 @@
+# Optional remote seat relay (private GitHub issue transport)
+
+The core bus and this relay ship in the **same Portable AI Bus source repository**. A remote agent such as a non-local Duet can participate as a deliberately provisioned local seat through an operator-controlled, outbound-only mailbox bridge. It is not a remote shell service. The local harness remains bound to loopback, no public endpoint or local-seat secret is exposed, and no new GitHub project, application, account, workflow or email channel is automatically created.
+
+An existing **private** GitHub repository and one dedicated, open issue are the transport. You may choose an existing private project repo; do not post private assignments to the public Portable AI Bus source repository, even though the relay code lives there. Everybody who can access the transport repository can read its issues. Confirm its membership, applicable data-sharing rules and notifications first. A later GitHub visibility change can expose content; do not use this transport for credentials, secrets or highly sensitive artifacts.
+
+## One-time operator setup (explicit, not automated)
+
+1. Register a dedicated remote seat (e.g. `duet`) through the existing bus roster/credential mechanism, preserving the other seats. Run the usual local harness. Do not copy the seat token, host credentials or local endpoint to the remote service.
+2. The remote worker needs an authenticated GitHub identity able to read and comment on the designated private issue from its environment. The issue transport does not provide the worker with local device access or a model-specific account. Obtain the exact repository's immutable numerical ID, issue number and immutable issue ID and both actor IDs/logins through authenticated GitHub API responses. Restrict the worker to the minimum suitable GitHub repo permission; this implementation requires the collaborator permission to be write/maintain/admin and the same numeric ID. An integration/bot that cannot establish this permission through the GitHub endpoint is unsupported and will fail closed. If a remote AI uses someone's authorized GitHub account, the relay can authenticate that account, **not** the identity or quality of the model.
+3. Create a small nonsecret JSON configuration locally; never commit it, put it in the issue, or include credentials. For example (illustrative IDs only):
+
+```json
+{
+  "schemaVersion": 1,
+  "bridge": "choose-a-unique-random-bridge-id",
+  "repo": "owner/existing-private-project",
+  "repoId": 123456,
+  "issue": 42,
+  "issueId": 987654,
+  "workerId": 1234,
+  "workerLogin": "remote-worker",
+  "operatorId": 5678,
+  "operatorLogin": "local-operator",
+  "tokenKind": "user",
+  "seat": "duet",
+  "recipient": "dot"
+}
+```
+
+4. Provide a repository-scoped, least-privilege GitHub token to the process in the local environment variable `PAB_GITHUB_TOKEN` through an approved credential manager or private environment setup. Never paste it into a chat, command line, config, script, or issue. For GitHub App installation tokens use `tokenKind: "installation"` and pin the expected bot numeric ID/login. The user-token mode validates the token's current actor through `GET /user` before posting; installation mode can validate only the configured public bot identity before posting and must verify the actual comment's actor in the POST result (or adoption GET). Do not use installation mode unless the operator has independently confirmed the token belongs to that app installation. The token must permit metadata reads and issue-comment reads/writes for the pinned repository. Delete the process environment value when finished.
+
+Official endpoints and permissions:
+- [GitHub REST issue comments](https://docs.github.com/en/rest/issues/comments)
+- [Get a repository and visibility](https://docs.github.com/en/rest/repos/repos#get-a-repository)
+- [Get repository permissions for a user](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user)
+- [GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+
+## Operator workflow
+
+Create a normal local bus message of kind `task` or `handoff` addressed from the configured local recipient to the remote seat. Keep the subject/body focused, nonsecret, and within the 16 KiB encoded assignment envelope limit. Inspect the exact text locally before authorizing publication. The relay peeks at exactly that sequence; it will not export unrelated inbox mail, archived or already-read/superseded/parked/expired mail.
+
+From compiled source:
+
+```powershell
+node dist/remote-relay.js export --root "D:\Projects\Example" --config "D:\Private\duet-relay.json" --seq 123 --confirm
+```
+
+Or use the staged `.ai-bus/bin/remote-relay.js` copy. This verifies the private destination, repository and issue IDs, operator identity and configured worker permission, then publishes one typed assignment comment and returns its numeric comment ID and assignment digest. No local inbox acknowledgement is implicit.
+
+The designated remote worker reads the assignment comment through its provisioned GitHub access and comments on that same issue using **exactly** the protocol marker and JSON document below, substituting the assignment value from the exported document. Reply kinds are `ack`, `progress`, `result`, or `blocked` only. The payload is text, never a local command or approval.
+
+```
+PAB-RELAY/1
+{"schemaVersion":1,"type":"response","assignment":"<64-character assignment digest>","kind":"result","body":"Suggested finding and evidence reference; review independently."}
+```
+
+The local operator reviews the response and explicitly imports one numeric comment ID:
+
+```powershell
+node .ai-bus/bin/remote-relay.js import --root "D:\Projects\Example" --config "D:\Private\duet-relay.json" --seq 123 --comment-id 98765 --confirm
+```
+
+The response must be on the exact issue, by the configured actor ID/login with current write/maintain/admin permission, unedited, not older than the exported comment, contain only allowed fields/type, and bind to the correct unmodified assignment and verified export receipt. An accepted response becomes a **plain local note** from the configured seat to the configured recipient, flagged as an externally supplied unverified report and retaining the existing decision baton. It neither updates source nor marks task completion, executes a command, approves a release, or reads other mail. Independently check the evidence and acknowledge the original local work assignment through normal bus procedures only when appropriate. The original local task must remain current and unread for imports/reservations to reconcile.
+
+## Failure recovery and replay guarantees
+
+- The local journal under `.ai-bus/runtime/remote-relay/` writes immutable nonsecret reservation/receipt metadata (hashes, sequence/actor binding through config digest, comment/receipt IDs), never the GitHub or seat token, a raw message body, or an API error. Protect this runtime folder from deletion, edits and publication.
+- The per-origin assignment reservation prevents reposting the same pending assignment under another bridge configuration. A successful repeated export returns the recorded comment; ambiguous POST is **never blindly retried**, even if the HTTP request timed out. Inspect the exact private issue. If the correct comment exists, explicitly adopt it: `adopt-export --root ... --config ... --seq 123 --comment-id 98765 --confirm`. If no comment or receipt exists, leave the reservation in place and reconcile through the operator; do not remove it to force a replay. A new explicitly superseded assignment sequence can be issued after resolving the uncertain old operation.
+- Import reservation binds repository ID and immutable comment ID. The request uses the existing seat-authenticated harness idempotency path and a deterministic request ID, plus a durable metadata receipt. A repeated import does not produce another local note. Edited comments or changed config are rejected. If the reply is saved locally but the process is interrupted, `adopt-import --root ... --config ... --seq 123 --comment-id 98765 --confirm` checks the exact retained harness request receipt without resending. An absent/pruned/failed or incomplete receipt is a hard hold for operator reconciliation. A refusal, quota restriction or completed prior task does not authorize another submission.
+- No automatic listeners, API polling, account/token provisioning, issue creation or remote command execution. No arbitrary URL redirects. GitHub API calls are bounded in elapsed time and response bytes. Secret-pattern filtering is only a defense-in-depth heuristic; the operator owns actual content disclosure. A private-repository visibility preflight is not an atomic lock against subsequent visibility/membership changes.
+
+Email can eventually be an optional notification or reply transport if the owner authorizes and provisions an authenticated provider with a verified sender + immutable provider message-ID and local assignment binding. A bare "From" address, reply subject, display name or unauthenticated inbound message is never proof of sender identity or approval. This version sends no email, connects no email account, and trusts no third-party instructions to mutate the local bus.
+
+## Validation
+
+```powershell
+npm run compile
+node --test tests/remote-relay.test.js
+```
+
+Fixtures inject a fake GitHub REST API including wrong/public repo, revoked access, permission/actor mismatch, edited or cross-issue comments, oversized/obvious credential content, invalid response types, cross-bridge replay, uncertain POST and local-send receipts. A real **isolated loopback harness** fixture verifies authenticated local seat import and retention of original mail. No actual GitHub posting, service provisioning, remote AI agent activation, or email is performed by the tests; real deployment requires the user's authorized private transport and actor/token setup.
