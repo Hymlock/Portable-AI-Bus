@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.6.1** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.6.2** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -32,7 +32,7 @@ discovery).
 >
 > The package includes CLI entry points as well as the optional VS Code extension.
 
-## Current release: 0.6.1
+## Current release: 0.6.2
 
 The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
 a stopping limit. Update installed binaries as a consistent set using
@@ -89,7 +89,7 @@ See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable 
 Install with **Extensions: Install from VSIX...** or:
 
 ```bash
-code --install-extension portable-ai-bus-0.6.1.vsix
+code --install-extension portable-ai-bus-0.6.2.vsix
 ```
 
 Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize
