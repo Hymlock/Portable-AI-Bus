@@ -11,11 +11,13 @@ import {credentialWorkspaceKey} from './workspace-key';
 
 type Row=Record<string,unknown>;
 type Policy={contentCategories:string[];workKinds:string[];capabilities:string[]};
-type Spec={schemaVersion:1;projectId:string;root:string;rosterSeat:string;templatePath:string;templateSha256:string;outputDirectory:string;appId:number;installationId:number;pemPath:string;maxTaskBytes:number;policy:Policy;expiresAt?:string};
+type ReadinessRow={capability:string;status:'standing-confirmed'|'limited';reason?:string};
+type Spec={schemaVersion:1;projectId:string;root:string;rosterSeat:string;templatePath:string;templateSha256:string;outputDirectory:string;appId:number;installationId:number;pemPath:string;maxTaskBytes:number;policy:Policy;expiresAt?:string;providerId?:string;branchCodeRequest?:{repo:string;repoId:number;branch:string};providerReadiness?:unknown};
 type Runtime={call?:typeof callSeatTool;now?:()=>number;assertPrivate?:(directory:string)=>void};
 const MAX_SPEC=128*1024, MAX_SENDERS=64;
 const categories=new Set(['public-documentation','public-source-code','approved-nonsensitive-project']);
 const kinds=new Set(['task','handoff']);
+const limitationReasons=new Set(['mandatory-action-approval','standing-control-unavailable','provider-unsupported']);
 const capabilities=new Set(['research','analysis','code-review','code-suggestions','planning','documentation','design','test-planning','audit','project-coordination']);
 const object=(x:unknown):Row|undefined=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Row:undefined;
 const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
@@ -47,10 +49,12 @@ function instant(x:unknown){
 function setOf(x:unknown,allowed:Set<string>):x is string[]{return Array.isArray(x)&&x.length>0&&x.length<=allowed.size&&new Set(x).size===x.length&&x.every(v=>typeof v==='string'&&allowed.has(v));}
 function parseSpec(value:unknown,now:number):Spec{
   const x=object(value);
-  need(x&&exact(x,['schemaVersion','projectId','root','rosterSeat','templatePath','templateSha256','outputDirectory','appId','installationId','pemPath','maxTaskBytes','policy',...(x.expiresAt===undefined?[]:['expiresAt'])])&&x.schemaVersion===1&&projectId(x.projectId)&&abs(x.root)&&seat(x.rosterSeat)&&abs(x.templatePath)&&digest(x.templateSha256)&&abs(x.outputDirectory)&&positive(x.appId)&&positive(x.installationId)&&abs(x.pemPath)&&positive(x.maxTaskBytes)&&x.maxTaskBytes<=16*1024,'activation_invalid_spec');
+  need(x&&exact(x,['schemaVersion','projectId','root','rosterSeat','templatePath','templateSha256','outputDirectory','appId','installationId','pemPath','maxTaskBytes','policy',...(x.expiresAt===undefined?[]:['expiresAt']),...(x.providerId===undefined?[]:['providerId']),...(x.branchCodeRequest===undefined?[]:['branchCodeRequest']),...(x.providerReadiness===undefined?[]:['providerReadiness'])])&&x.schemaVersion===1&&projectId(x.projectId)&&abs(x.root)&&seat(x.rosterSeat)&&abs(x.templatePath)&&digest(x.templateSha256)&&abs(x.outputDirectory)&&positive(x.appId)&&positive(x.installationId)&&abs(x.pemPath)&&positive(x.maxTaskBytes)&&x.maxTaskBytes<=16*1024,'activation_invalid_spec');
   const p=object(x.policy);
   need(p&&exact(p,['contentCategories','workKinds','capabilities'])&&setOf(p.contentCategories,categories)&&setOf(p.workKinds,kinds)&&setOf(p.capabilities,capabilities),'activation_invalid_policy');
   need(x.expiresAt===undefined||instant(x.expiresAt)>now,'activation_expired');
+  need(x.providerId===undefined||typeof x.providerId==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x.providerId),'activation_invalid_provider_id');
+  if(x.branchCodeRequest!==undefined){const b=object(x.branchCodeRequest);need(b&&exact(b,['repo','repoId','branch'])&&typeof b.repo==='string'&&/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(b.repo)&&!b.repo.endsWith('/.')&&!b.repo.endsWith('/..')&&positive(b.repoId)&&typeof b.branch==='string'&&/^[A-Za-z0-9][A-Za-z0-9._/-]{0,95}$/.test(b.branch)&&!b.branch.includes('..')&&!b.branch.includes('//')&&!b.branch.endsWith('/')&&!b.branch.endsWith('.lock')&&!/^(?:refs\/|main$|master$|trunk$|release(?:\/|$)|production$|stable$)/i.test(b.branch),'activation_invalid_branch_code_scope');}
   return x as unknown as Spec;
 }
 /** Check only directory ownership/ACL metadata, never credential contents. */
@@ -76,6 +80,41 @@ export function assertPrivateActivationDirectory(directory:string){
     need(typeof process.getuid==='function'&&s.uid===process.getuid()&&(s.mode&0o077)===0,'activation_output_parent_not_private');
   }
 }
+/** The local operator attests to actual observed provider settings; this is not
+ * a provider permission API or proof of provider behavior. Every requested
+ * capability is individually classified, not a blanket standing approval. */
+function providerPreflight(s:Spec,scopeSha256:string,now:number,template:RelayConfig){
+  const requirements={ordinaryCapabilities:[...s.policy.capabilities].sort(),supportedOrdinaryCapabilities:[...capabilities].sort(),notRequested:[...capabilities].filter(c=>!s.policy.capabilities.includes(c)).sort(),contentCategories:s.policy.contentCategories,workKinds:s.policy.workKinds,transport:{repo:template.repo,repoId:template.repoId,issueId:template.issueId,mailboxKind:template.mailboxKind??'issue'},branchCode:s.branchCodeRequest===undefined?null:{repo:s.branchCodeRequest.repo,repoId:s.branchCodeRequest.repoId,branch:s.branchCodeRequest.branch,permission:'separate-provider-authorization-only',operatorMustObserveNonProtected:true},mandatoryProviderApprovalsRemain:true};
+  const errors:string[]=[],confirmed:ReadinessRow[]=[],limited:ReadinessRow[]=[];
+  let observedAt:string|null=null,branchCode:Row|null=null;
+  if(!s.providerId)errors.push('provider_id_required');
+  const v=object(s.providerReadiness);
+  if(!v){errors.push('operator_observed_provider_readiness_required');}
+  else{
+    if(!exact(v,['schemaVersion','operatorObserved','observedAt','standingScopeSha256','capabilities','branchCode'])||v.schemaVersion!==1||v.operatorObserved!==true)errors.push('provider_readiness_exact_operator_attestation_required');
+    if(v.standingScopeSha256!==scopeSha256)errors.push('provider_readiness_scope_mismatch');
+    try{if(instant(v.observedAt)>now)throw Error();observedAt=v.observedAt as string;}catch{errors.push('provider_readiness_observation_time_invalid');}
+    const rows=Array.isArray(v.capabilities)?v.capabilities:[];const seen=new Set<string>();
+    if(!Array.isArray(v.capabilities)||rows.length!==s.policy.capabilities.length)errors.push('provider_readiness_capability_coverage_incomplete');
+    for(const item of rows){const r=object(item);if(!r||typeof r.capability!=='string'||!s.policy.capabilities.includes(r.capability)||seen.has(r.capability)){errors.push('provider_readiness_capability_mismatch');continue;}seen.add(r.capability);
+      if(r.status==='standing-confirmed'&&exact(r,['capability','status']))confirmed.push({capability:r.capability,status:'standing-confirmed'});
+      else if(r.status==='limited'&&exact(r,['capability','status','reason'])&&typeof r.reason==='string'&&limitationReasons.has(r.reason))limited.push({capability:r.capability,status:'limited',reason:r.reason});
+      else errors.push('provider_readiness_capability_status_invalid');
+    }
+    if(seen.size!==s.policy.capabilities.length)errors.push('provider_readiness_capability_coverage_incomplete');
+    const b=object(v.branchCode);
+    if(s.branchCodeRequest===undefined){if(v.branchCode!==null)errors.push('provider_branch_code_not_requested');}
+    else if(b&&b.status==='standing-confirmed'&&b.operatorObservedNonProtected===true&&exact(b,['status','operatorObservedNonProtected']))branchCode={status:'standing-confirmed',operatorObservedNonProtected:true};
+    else if(b&&b.status==='limited'&&b.operatorObservedNonProtected===true&&exact(b,['status','reason','operatorObservedNonProtected'])&&typeof b.reason==='string'&&limitationReasons.has(b.reason))branchCode={status:'limited',reason:b.reason,operatorObservedNonProtected:true};
+    else errors.push('provider_branch_code_readiness_required');
+  }
+  const complete=errors.length===0;
+  return{status:complete?(limited.length>0||branchCode?.status==='limited'?'ready-with-provider-limitations':'ready-standing-observed'):'incomplete',complete,standingScopeSha256:scopeSha256,providerId:s.providerId??null,observedAt,requirements,confirmed,limited,branchCode,errors:[...new Set(errors)],
+    unattendedOrdinary:{standingObserved:confirmed.map(x=>x.capability),notAssured:limited.map(x=>x.capability),guaranteed:false},
+    operatorAction:'Review this exact scope. Configure only supported standing provider rules and observe their actual saved status. Record every requested capability or its provider limitation, then re-plan and confirm the final preview digest. Do not grant new access automatically or suppress mandatory action-specific approvals.',
+    sampleProviderRule:'Allow ordinary '+requirements.ordinaryCapabilities.join(', ')+' for authorized tasks in the dedicated private '+requirements.transport.mailboxKind+' '+template.repo+' #'+template.issue+' only, for work kinds '+requirements.workKinds.join(', ')+'. Use only categories '+requirements.contentCategories.join(', ')+' and return findings there. No secret access, unrelated private repositories, external correspondence, payments, publishing, main-branch changes or permission expansion. Ask only when mandatory provider approval, access outside scope or consequential actions require it.',
+    sampleBranchRule:s.branchCodeRequest===undefined?null:'If separately supported and approved by the provider, authorize code edits only on '+s.branchCodeRequest.repo+' branch '+s.branchCodeRequest.branch+'. No merge, release, protected/default branch edits, access expansion or use of credentials. This is not a bus write capability; mandatory action-specific approvals still apply.'};
+}
 async function inspect(specPath:string,runtime:Runtime){
   const now=(runtime.now??Date.now)(),read=readJson(specPath),s=parseSpec(read.value,now);
   const root=realDir(s.root),rootKey=credentialWorkspaceKey(root);
@@ -85,6 +124,7 @@ async function inspect(specPath:string,runtime:Runtime){
   const template=parseRelayConfig(readJson(templatePath,8192).value);
   need(relayConfigDigest(template)===s.templateSha256&&template.tokenKind==='installation','activation_template_digest_or_token_kind');
   need(template.mailboxKind!=='pull_request'||template.pullRequestWrite===true,'activation_pr_write_not_approved');
+  if(s.branchCodeRequest)need(s.branchCodeRequest.repo.toLowerCase()!==template.repo.toLowerCase()&&s.branchCodeRequest.repoId!==template.repoId,'activation_code_repo_must_differ_from_relay');
   const parent=realDir(path.dirname(path.resolve(s.outputDirectory))),leaf=path.basename(path.resolve(s.outputDirectory));
   need(leaf!==''&&leaf!=='.'&&leaf!=='..'&&!/[<>:"|?*]/.test(leaf),'activation_invalid_output_path');
   const output=path.join(parent,leaf);
@@ -95,7 +135,10 @@ async function inspect(specPath:string,runtime:Runtime){
   const roster=status.agents as string[];
   need(new Set(roster).size===roster.length&&new Set(roster.map(v=>v.toLowerCase())).size===roster.length&&roster.includes(template.seat)&&roster.includes(s.rosterSeat)&&roster.includes(template.recipient)&&s.rosterSeat!==template.seat,'activation_roster_routes_mismatch');
   const senders=roster.filter(v=>v!==template.seat).sort();
-  const preview={schemaVersion:1,project:s.projectId,root,rootKey,transport:{repo:template.repo,repoId:template.repoId,issue:template.issue,issueId:template.issueId,mailboxKind:template.mailboxKind??'issue',workerLogin:template.workerLogin,workerId:template.workerId},remoteSeat:template.seat,rosterSeat:s.rosterSeat,senders,audience:'current-registered',policy:s.policy,maxTaskBytes:s.maxTaskBytes,expiresAt:s.expiresAt??null,outputDirectory:output,specSha256:read.hash};
+  const transport={repo:template.repo,repoId:template.repoId,issue:template.issue,issueId:template.issueId,mailboxKind:template.mailboxKind??'issue',workerLogin:template.workerLogin,workerId:template.workerId};
+  const standingScopeSha256=hash(JSON.stringify({schemaVersion:1,project:s.projectId,rootKey,transport,remoteSeat:template.seat,rosterSeat:s.rosterSeat,senders,audience:'current-registered',policy:s.policy,maxTaskBytes:s.maxTaskBytes,expiresAt:s.expiresAt??null,templateSha256:s.templateSha256,appId:s.appId,installationId:s.installationId,providerId:s.providerId??null,branchCodeRequest:s.branchCodeRequest??null}));
+  const readiness=providerPreflight(s,standingScopeSha256,now,template);
+  const preview={schemaVersion:1,project:s.projectId,root,rootKey,transport,remoteSeat:template.seat,rosterSeat:s.rosterSeat,senders,audience:'current-registered',policy:s.policy,maxTaskBytes:s.maxTaskBytes,expiresAt:s.expiresAt??null,outputDirectory:output,specSha256:read.hash,providerPreflight:readiness};
   // Includes exact spec digest + current authenticated roster, no credential path/content.
   const previewSha256=hash(JSON.stringify(preview));
   return{s,root,rootKey,output,parent,template,pemPath,senders,preview,previewSha256,now};
@@ -145,7 +188,8 @@ export function deactivateRelayActivation(manifestPath:string,expected:string,ac
 export async function activateRelayProject(specPath:string,confirmed:boolean,previewSha256?:string,runtime:Runtime={}){
   need(confirmed===true,'activation_confirmation_required');
   const x=await inspect(specPath,runtime);
-  if(previewSha256!==undefined)need(digest(previewSha256)&&previewSha256===x.previewSha256,'activation_preview_changed');
+  need(digest(previewSha256)&&previewSha256===x.previewSha256,'activation_preview_changed_or_missing');
+  need(x.preview.providerPreflight.complete,'activation_provider_preflight_incomplete');
   // Refuse to create a competing activation, including one with an existing board.
   need(!exists(boardPolicyPath(x.root)),'activation_existing_project_policy');
   fs.mkdirSync(x.output,{mode:0o700});
@@ -165,11 +209,13 @@ export async function activateRelayProject(specPath:string,confirmed:boolean,pre
   const manifest={schemaVersion:1,activationId,active:true,approvedAt:new Date(x.now).toISOString(),...(x.s.expiresAt===undefined?{}:{expiresAt:x.s.expiresAt}),project:{id:x.s.projectId,root:x.root,repo:x.template.repo,repoId:x.template.repoId,issue:x.template.issue,issueId:x.template.issueId,appId:x.s.appId,installationId:x.s.installationId,pemPath:x.pemPath,maxTaskBytes:x.s.maxTaskBytes,senders}};
   const manifestPath=path.join(created,'activation.json'),activationSha256=writeNew(manifestPath,manifest);
   try{
+    // Preserve the readiness attestation separately without changing the compatible manifest schema.
+    writeNew(path.join(created,'provider-readiness.json'),{schemaVersion:1,activationId,activationSha256,previewSha256:x.previewSha256,providerPreflight:x.preview.providerPreflight});
     const routing=readActivationRouting(manifestPath,activationSha256,x.now);
     need(routing.activationId===activationId&&routing.remoteSeat===x.template.seat&&routing.senders.join('|')===x.senders.join('|')&&credentialWorkspaceKey(routing.root)===x.rootKey,'activation_generated_routing_mismatch');
     const board=await activateSharedResults(x.root,manifestPath,activationSha256,x.template.seat,true);
     need(board.status==='activated'||board.status==='already-activated','activation_board_incomplete');
-    return{status:'activated',activationId,project:x.s.projectId,manifestPath,activationSha256,senders:x.senders,remoteSeat:x.template.seat,audience:'current-registered',expiresAt:x.s.expiresAt??null};
+    return{status:'activated',activationId,project:x.s.projectId,manifestPath,activationSha256,senders:x.senders,remoteSeat:x.template.seat,audience:'current-registered',expiresAt:x.s.expiresAt??null,providerPreflightStatus:x.preview.providerPreflight.status};
   }catch(err){
     // A partial activation is not advertised as active; disable exact generated
     // manifest while preserving route files and any board receipts for operator review.
