@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
+require('./helpers/require-fresh-dist')();
 const { inspectSeatHealth } = require('../scripts/bus-supervise');
 const { createProgressRecorder } = require('../dist/brain/progress');
 const { runBrain } = require('../dist/brain/runner');
