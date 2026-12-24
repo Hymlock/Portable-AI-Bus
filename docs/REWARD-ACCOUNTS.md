@@ -68,3 +68,35 @@ For a specialist account use account specialist:critic, specialistRevision APPRO
 ## Automatic private talent reputation refresh
 
 After a specialist award or correction is committed and its reward-ledger lock is released, the bus checks for that exact project's standing local talent link. If present, the existing owner-private TalentDirectory synchronization validates the link and current reward summary and updates the linked profile's aggregate ranking. No local link, no catalog read/write; ordinary seats are never synchronized. The result reports talentSync: synced, skipped, or pending-sync. A catalog problem cannot roll back the committed award or permit a second payout; repair the link or use the existing sync-linked command to retry the aggregate only. Revoked or mismatched links do not share data. Source project work, personal context, private memory, and raw evidence do not transfer.
+
+## Constructive specialist demerits and feedback
+
+Named specialists can receive explicit negative feedback only for an independently assessed **avoidable poor performance outcome**, not for candidly reporting a problem, warning of risk, honestly rejecting an artifact, withholding approval, justified HOLD, failed external provider or mere lack of activity. A well-supported rejection or HOLD may earn positive credit. Do not convert a low-quality artifact into a specialist demerit when the specialist correctly identified the problem. There is no automatic punishment based on the underlying artifact hash, lifecycle event, or subjective recommendation alone.
+
+Enable negative assessment once under explicit owner approval in the existing local standing policy. Prior rewards-only policies do not silently enable demerits:
+
+    node bin/reward-accounts.js configure --root PROJECT_ROOT --active true --reviewers all-registered --demerits true --previous CURRENT_POLICY_SHA --confirm
+
+Use none for a first policy, the exact policy SHA for an update. Set --demerits false to suspend negative assessment without removing positive reward settlement. A global pause still stops both. This is named-specialist-only; even an explicitly enabled legacy seat account cannot receive demerits. No real penalty, payment or tool privilege change is involved.
+
+The independent authenticated reviewer uses the same verified artifact proof and current subjective specialist review required by positive settlement. For a demerit, the subjective recommendation must be revise or reject; hold is not sufficient. In addition, the reviewer explicitly records an untrusted negative-assessment evidence statement for the exact same work ID, revision and artifact, with subject:
+
+    specialist:critic:negative:artifact:sha256:ARTIFACT_SHA:revision:APPROVED_REVISION_SHA
+
+Choose an integer 1–25 demerit points after considering the observed avoidable specialist performance failure, write a specific reason and concrete corrective lesson, and bind both verbatim in this existing evidence statement:
+
+    demerit:avoidable:10:HASH_OF_JSON_ARRAY_REASON_AND_LESSON
+
+The final value is the lowercase SHA-256 of the UTF-8 bytes produced by JSON.stringify([reason, lesson]) using the exact two strings submitted for settlement. The negative assessment remains subjective reviewer judgment and must be current, independent, unsuperseded, and unverified (the artifact digest alone verifies factual bytes, not avoidability or artistic competence). The existing subjective specialist review and artifact proof are separate records. Under active standing policy, submit through the authenticated reviewer seat:
+
+    node bin/worker-client.js tool --root PROJECT_ROOT --seat reviewer --name reward_demerit --request-id NEGATIVE_ASSESSMENT_ID --input-json '{"account":"specialist:critic","workId":12,"evidenceId":"SUBJECTIVE_REVIEW_UUID","specialistRevision":"APPROVED_REVISION_SHA","artifactProofId":"VERIFIED_ARTIFACT_UUID","negativeEvidenceId":"AVOIDABLE_FAILURE_EVIDENCE_UUID","demeritPoints":10,"reason":"Specific avoidable performance problem","lesson":"Specific corrective next action"}'
+
+The reward ledger creates one negative event, never a duplicate reward/debit for the same assessment evidence or work/account. Replayed request IDs and separate attempts using the same evidence cannot debit twice. Only the operator's explicit existing correct command may reverse a prior demerit, using its record SHA with --award-sha256 (historical CLI argument name). This is a positive reversal of the exact negative entry, retains history, and cannot be repeated.
+
+Local list/show now expose gross active awarded credits, active demerit points/count, raw balance, netScore floored at zero, and assessedCount. Quality and accepted rates include avoidable performance demerits as zero-quality, nonaccepted assessments. This makes poor performance visible without hiding successful prior work; a reversed assessment does not count toward current metrics. Linked talent rankings use aggregate net score and demerit metrics only, never the review's private content, reason, or lesson.
+
+After either positive or negative settlement, the actual named specialist host or authorized liaison should read the bounded local feedback and relay it to that **specific specialist instance**. A specialist is not a bus seat; never infer its host from the assigned implementation worker. No automatic mailbox message is sent to an unrelated worker. The positive reward_assess tool supports an optional concrete lesson field to capture what went well and should be repeated; negative feedback requires a corrective lesson. The existing local history remains available after correction and labels reversed assessments.
+
+    node bin/reward-accounts.js feedback --root PROJECT_ROOT --account specialist:critic --limit 20
+
+Or use authenticated reward_feedback with account and optional limit 1–50. The current project operator or authorized registered reviewer may read this local scoped history. Return the pertinent feedback to the named specialist host after settlement and at rehydration; do not copy sensitive content into a global directory or cross-project playbook. Any sanitized reusable lesson requires its own approved separate playbook workflow.

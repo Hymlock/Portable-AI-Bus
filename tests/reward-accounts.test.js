@@ -168,3 +168,63 @@ test('normal reward policy only exposes named specialists; general seats require
  await f.reward.correct({awardSha256:actual.sha256,reviewer:'lead',reason:'historical correction',confirm:true});
  assert.equal((await f.reward.show('seat:worker')).balance,0);
 });
+test('named specialist avoidable performance demerit under standing policy; independent proof, justified rejection/hold protected, feedback readable and correction/sync',async t=>{
+ const f=await fixture(t),specialists=new ProjectSpecialists(f.root);
+ const profile={id:'critic',name:'Critic',role:'Review quality',authority:'review-recommendation'};
+ fs.writeFileSync(path.join(f.root,'profile.json'),JSON.stringify(profile));
+ const rev=specialists.enroll('profile.json',hash(JSON.stringify(profile)),null,true);
+ const reason='Missed a clearly specified continuity requirement despite available evidence.';
+ const lesson='Compare the end frame against the approved next-shot start before accepting.';
+ async function assignment(recommendation,points=10){
+  const name='artifact-'+crypto.randomUUID()+'.txt',content='actual independently checked result';
+  fs.writeFileSync(path.join(f.root,name),content);const artifactSha256=hash(content);
+  const task=await f.bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Assess specialist work',body:'Inspect exact specialist result'});
+  const proof=await f.bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:'+name,statement:'sha256:'+artifactSha256});
+  await delay();await f.bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
+  const e=await f.bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'review:relayed-ai:'+recommendation});
+  const negative=await f.bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:negative:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'demerit:avoidable:'+points+':'+hash(JSON.stringify([reason,lesson]))});
+  return {account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:rev.sha256,artifactProofId:proof.id,negativeEvidenceId:negative.id,demeritPoints:points,reason,lesson};
+ }
+ let policy=await f.reward.configure({active:true,reviewers:['reviewer'],confirm:true});
+ const negative=await assignment('revise');
+ await assert.rejects(f.reward.demerit(negative),/automatic_demerits_disabled/);
+ policy=await f.reward.configure({active:true,demeritsEnabled:true,expectedPolicySha256:policy.sha256,confirm:true});
+ const {negativeEvidenceId,demeritPoints,lesson:_,...positive}=await assignment('reject');
+ await f.reward.assess({...positive,disposition:'valid-rejection',rubric:{outcome:30,evidence:25,quality:18,efficiency:12},lesson:'Keep stating scene continuity objections clearly.'});
+ const hold=await assignment('hold');
+ await assert.rejects(f.reward.demerit(hold),/specialist_review_evidence_not_bound/);
+ const {negativeEvidenceId:__,demeritPoints:___,lesson:____,...positiveHold}=hold;
+ await f.reward.assess({...positiveHold,disposition:'valid-hold',rubric:{outcome:30,evidence:25,quality:18,efficiency:12}});
+ await assert.rejects(f.reward.demerit({...negative,reviewer:'worker'}),/reviewer|independent/);
+ await assert.rejects(f.reward.demerit({...negative,artifactProofId:negative.evidenceId}),/separate_artifact/);
+ await assert.rejects(f.reward.demerit({...negative,lesson:'Different unbound lesson'}),/avoidable_failure/);
+ await assert.rejects(f.reward.demerit({...negative,demeritPoints:26}),/invalid_demerit/);
+ // Use actual harness seat authentication to settle negative feedback.
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const {HarnessServer}=require('../dist/harness');const server=new HarnessServer(f.root,{token:'owner-demerit',seatTokens:{lead:'lead-demerit',worker:'worker-demerit',reviewer:'reviewer-demerit',remote:'remote-demerit'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);
+ const {reviewer,...payload}=negative;
+ async function tool(token,name,input,requestId){const r=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({requestId,name,input})});return {status:r.status,body:await r.json()};}
+ let record;
+ try{
+  assert.equal((await tool('worker-demerit','reward_demerit',{...payload,agent:'reviewer'},'spoof-negative')).status,403);
+  const actual=await tool('reviewer-demerit','reward_demerit',payload,'negative-valid');
+  assert.equal(actual.status,200);record=actual.body.result;assert.equal(record.entry.event.points,-10);
+  const replay=await tool('reviewer-demerit','reward_demerit',payload,'negative-valid');assert.equal(replay.body.result.sha256,record.sha256);
+  assert.notEqual((await tool('reviewer-demerit','reward_demerit',payload,'negative-duplicate')).status,200);
+  const feedback=await tool('reviewer-demerit','reward_feedback',{account:'specialist:critic'},'negative-feedback');
+  assert.equal(feedback.status,200);assert.equal(feedback.body.result.history[0].lesson,lesson);assert.equal(feedback.body.result.history[0].reason,reason);
+  assert.ok(feedback.body.result.history.some(x=>x.type==='award'&&x.disposition==='valid-hold'));assert.ok(feedback.body.result.history.some(x=>x.lesson==='Keep stating scene continuity objections clearly.'));
+  assert.notEqual((await tool('worker-demerit','reward_feedback',{account:'specialist:critic'},'forbidden-feedback')).status,200);
+ }finally{await server.stop();}
+ const current=await f.reward.show('specialist:critic');
+ assert.equal(current.grossCredits,170);assert.equal(current.demerits,10);assert.equal(current.netScore,160);assert.equal(current.demeritCount,1);assert.equal(current.assessedCount,3);assert.equal(current.qualityRate,60);
+ const linked=path.join(f.root,'.ai-bus','runtime','talent-links');fs.mkdirSync(linked);fs.writeFileSync(path.join(linked,'critic.json'),'fixture only');
+ let synced;
+ const injected=new RewardAccounts(f.root,{syncTalent:async(root,id)=>{assert.equal(fs.existsSync(path.join(root,'.ai-bus','runtime','reward-accounts','ledger.lock')),false);synced=await require('../dist/reward-accounts').verifiedReputation(root,id);return {status:'checked'};}});
+ const correction=await injected.correct({awardSha256:record.sha256,reviewer:'lead',reason:'Independent correction after root cause clarified',confirm:true});
+ assert.equal(correction.entry.event.points,10);assert.equal(correction.talentSync,'synced');assert.equal(synced.demerits,0);assert.equal(synced.credits,170);assert.equal(synced.grossCredits,170);assert.equal(synced.demeritCount,0);assert.equal(synced.assessed,2);assert.equal(JSON.stringify(synced).includes(lesson),false);
+ assert.notEqual((await injected.feedback('specialist:critic')).history.find(x=>x.type==='demerit').reversed,false);
+ await assert.rejects(f.reward.demerit(negative),/duplicate_reward/);
+ const additional=await assignment('reject',5),debit=await injected.demerit(additional);assert.equal(debit.talentSync,'synced');assert.equal(synced.demerits,5);assert.equal(synced.credits,165);
+});
