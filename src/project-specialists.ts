@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {createHash} from 'node:crypto';
-import {EvidenceStore} from './evidence';
+import {EvidenceStore, hashProjectArtifact} from './evidence';
 import {credentialWorkspaceKey} from './workspace-key';
 
 type Row=Record<string,unknown>;
@@ -121,7 +121,7 @@ export class ProjectSpecialists{
  async recordReview(input:{id:string;revisionSha256:string;artifactPath:string;artifactSha256:string;workId:number;evidenceId:string;recordedBy:string;source:Decision['source'];recommendation:Decision['recommendation'];confirm:boolean}){
   requireValue(input.confirm===true&&digest(input.revisionSha256)&&digest(input.artifactSha256)&&integer(input.workId)&&uuid(input.evidenceId)&&key(input.recordedBy)&&['relayed-ai','operator-recorded'].includes(input.source)&&['accept','revise','reject','hold'].includes(input.recommendation),'invalid_review_or_missing_operator_approval');
   const selected=this.revisions(input.id).find(r=>r.sha256===input.revisionSha256);requireValue(selected&&selected.record.profile.authority==='review-recommendation','review_authority_not_approved');
-  requireValue(hash(safeProjectFile(this.root,input.artifactPath,128*1024*1024))===input.artifactSha256,'artifact_digest_mismatch');
+  requireValue((await hashProjectArtifact(this.root,input.artifactPath)).sha256===input.artifactSha256,'artifact_digest_mismatch');
   // Avoid following a mailbox/evidence symlink to a different project. Existing
   // EvidenceStore supplies the actual local evidence record, not a caller receipt.
   const bus=directory(this.root,'.ai-bus',false),runtime=bus&&directory(bus,'runtime',false),mailbox=runtime&&directory(runtime,'mailbox',false);

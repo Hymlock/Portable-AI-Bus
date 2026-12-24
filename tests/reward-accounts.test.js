@@ -35,10 +35,10 @@ test('valid rejection and hold are not mere volume; verified independent scoped 
  const f=await fixture(t),input=await f.work('valid-rejection','remote');await f.reward.award(input);
  const a=await f.reward.show('seat:remote');assert.equal(a.validRejectionCount,1);assert.equal(a.acceptedRate,0);
  const next=await f.work('valid-hold','remote');await f.reward.award(next);assert.equal((await f.reward.show('seat:remote')).validHoldCount,1);
- const unverified=await f.bus.recordEvidence({agent:'reviewer',workId:next.workId,subject:'unverified',statement:'reward:accepted: claim'});
- await assert.rejects(f.reward.award({...next,evidenceId:unverified.id,disposition:'accepted'}),/current_verified/);
+ const pending=await f.work('accepted','remote');const unverified=await f.bus.recordEvidence({agent:'reviewer',workId:pending.workId,subject:'unverified',statement:'reward:accepted: claim'});
+ await assert.rejects(f.reward.award({...pending,evidenceId:unverified.id,disposition:'accepted'}),/current_verified/);
  await assert.rejects(f.reward.award({...next,reviewer:'remote'}),/invalid_award|independent/);
- await assert.rejects(f.reward.award({...next,account:'seat:worker'}),/seat_work/);
+ await assert.rejects(f.reward.award({...pending,account:'seat:worker'}),/seat_work/);
  await assert.rejects(f.reward.award({...next,rubric:{...next.rubric,quality:21}}),/rubric_out/);
  const other=await fixture(t);await assert.rejects(other.reward.award(input),/work|evidence/);
 });
@@ -58,30 +58,55 @@ test('generic lifecycle transition unrelated to exact assignment cannot be award
  await delay();const c=await f.bus.complete({scope:'step',actor:'lead',summary:'other',evidence:['#'+task.seq]});await f.bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
  await assert.rejects(f.reward.award({account:'seat:worker',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,disposition:'accepted',rubric:{outcome:20,evidence:20,quality:10,efficiency:10},reason:'claim',confirm:true}),/lifecycle_evidence_not_bound/);
 });
-test('named specialist award requires current identity revision and exact independently verified specialist review; export aggregate only',async t=>{
+test('specialist settlement separates actual verified artifact proof from subjective review and creates identical review idempotently',async t=>{
  const f=await fixture(t),specialists=new ProjectSpecialists(f.root);
  const profile={id:'critic',name:'Critic',role:'Review quality',authority:'review-recommendation'};
  fs.writeFileSync(path.join(f.root,'profile.json'),JSON.stringify(profile));
  const rev=specialists.enroll('profile.json',hash(JSON.stringify(profile)),null,true);
  fs.writeFileSync(path.join(f.root,'artifact.txt'),'artifact');const artifactSha256=hash('artifact');
- const task=await f.bus.send({from:'lead',to:'worker',kind:'task',subject:'Review',body:'Review actual artifact'});
+ const task=await f.bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Review',body:'Review actual artifact'});
+ const proof=await f.bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:artifact.txt',statement:'sha256:'+artifactSha256});
+ await delay();await f.bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
  const e=await f.bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'review:relayed-ai:accept'});
- await delay();const c=await f.bus.complete({scope:'step',actor:'worker',summary:'review complete',evidence:['#'+task.seq]});
- await f.bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
- const input={account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:rev.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'independent review',confirm:true};
- await assert.rejects(f.reward.award(input),/specialist_review_evidence_not_bound/);
- await specialists.recordReview({id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256,workId:task.seq,evidenceId:e.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
- await f.reward.award(input);
+ const input={account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:rev.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'independent review'};
+ await f.reward.configure({active:true,reviewers:['reviewer'],confirm:true});
+ await assert.rejects(f.reward.assess({...input,artifactProofId:undefined}),/separate_artifact_proof/);
+ await assert.rejects(f.reward.assess({...input,artifactProofId:e.id}),/separate_artifact_proof/);
+ fs.writeFileSync(path.join(f.root,'artifact.txt'),'tampered');
+ await assert.rejects(f.reward.assess(input),/artifact|digest/);
+ fs.writeFileSync(path.join(f.root,'artifact.txt'),'artifact');
+ assert.deepEqual(specialists.reviews('critic'),[]);
+ const actual=await f.reward.assess(input);
+ assert.equal(actual.entry.event.artifactProofId,proof.id);assert.equal(actual.entry.event.artifactSha256,artifactSha256);
+ assert.equal(specialists.reviews('critic').length,1);
+ assert.equal((await f.bus.listEvidence(task.seq)).find(x=>x.id===e.id).trust,'untrusted');
+ await assert.rejects(f.reward.assess(input),/duplicate_reward/);
  const value=await require('../dist/reward-accounts').verifiedReputation(f.root,'critic');
  assert.equal(value.credits,90);assert.equal(value.assessed,1);assert.equal(value.accepted,1);assert.equal(value.qualityRate,90);assert.match(value.ledgerSha256,/^[a-f0-9]{64}$/);
  assert.equal(JSON.stringify(value).includes(e.id),false);assert.equal(JSON.stringify(value).includes(f.root),false);
+ // A prior identical review can survive a blocked payout. The next authenticated
+ // assessment must revalidate it and settle once without appending a duplicate.
+ const task2=await f.bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Review follow-up',body:'Review updated artifact'});
+ const proof2=await f.bus.recordEvidence({agent:'worker',workId:task2.seq,subject:'artifact:artifact.txt',statement:'sha256:'+artifactSha256});
+ await delay();await f.bus.promoteEvidence({agent:'reviewer',id:proof2.id,kind:'artifact-digest'});
+ const e2=await f.bus.recordEvidence({agent:'reviewer',workId:task2.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'review:relayed-ai:accept'});
+ await specialists.recordReview({id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256,workId:task2.seq,evidenceId:e2.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const {HarnessServer}=require('../dist/harness');const server=new HarnessServer(f.root,{token:'owner-specialist',seatTokens:{lead:'lead-specialist',worker:'worker-specialist',reviewer:'reviewer-specialist',remote:'remote-specialist'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);
+ try{
+  const {reviewer,...payload}=input;
+  const response=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer reviewer-specialist','content-type':'application/json'},body:JSON.stringify({requestId:'specialist-proof-second',name:'reward_assess',input:{...payload,workId:task2.seq,evidenceId:e2.id,artifactProofId:proof2.id}})});
+  assert.equal(response.status,200);assert.equal((await response.json()).result.entry.event.artifactProofId,proof2.id);
+ }finally{await server.stop();}
+ assert.equal(specialists.reviews('critic').length,2);assert.equal((await f.reward.show('specialist:critic')).balance,180);
 });
 test('superseded evidence and non-current review disposition cannot earn points',async t=>{
  const f=await fixture(t),input=await f.work('accepted','worker','same-subject');
  const e=await f.bus.recordEvidence({agent:'reviewer',workId:input.workId,subject:'same-subject',statement:'reward:accepted: replacement'});
  await delay();const c=await f.bus.complete({scope:'step',actor:'worker',summary:'updated finding',evidence:['#'+input.workId]});
  await f.bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
- await assert.rejects(f.reward.award(input),/current_verified/);
+ await assert.rejects(f.reward.award(input),/current_independent|current_verified/);
  await assert.rejects(f.reward.award({...input,evidenceId:e.id,disposition:'valid-hold'}),/seat_work_or_disposition/);
 });
 test('authenticated normal harness assessment auto-settles only under standing operator activation; replay, spoof, pause and default-off',async t=>{

@@ -32,7 +32,7 @@ The evidence statement must be exactly review:relayed-ai:revise (or the correspo
 
     node bin/project-specialists.js review --root PROJECT_ROOT --id critic --revision-sha256 APPROVED_REVISION_SHA --artifact relative/artifact --artifact-sha256 ARTIFACT_SHA --work-id 12 --evidence-id EXISTING_UUID --recorded-by operator --source relayed-ai --recommendation revise --confirm
 
-The artifact itself is hashed locally, the approved role revision must authorize review recommendations, and the existing current evidence record must match work ID, recorder, artifact and role revision, source and recommendation. No evidence receipt can be supplied as an arbitrary JSON object. A duplicate evidence reference is refused; a later revision/recommendation uses its own new evidence record, preserving previous metadata.
+The artifact itself is hashed locally with the bus artifact-digest helper (streamed, maximum 2 GiB, regular project file; larger files require a reviewed artifact manifest), the approved role revision must authorize review recommendations, and the existing current evidence record must match work ID, recorder, artifact and role revision, source and recommendation. No evidence receipt can be supplied as an arbitrary JSON object. A duplicate evidence reference is refused; a later revision/recommendation uses its own new evidence record, preserving previous metadata.
 
     node bin/project-specialists.js reviews --root PROJECT_ROOT --id critic
 
