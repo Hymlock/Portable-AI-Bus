@@ -35,7 +35,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 function option(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -49,33 +48,11 @@ const intervalMs = Math.max(30, Number(option('--interval-s', '240'))) * 1000;
 const once = process.argv.includes('--once');
 
 const runtime = path.join(root, '.ai-bus', 'runtime');
-const { readStaleCodeNotices, readDeadSeatNotices, readSpentSeatNotices } = require('./bus-supervise');
+const { readStaleCodeNotices, readDeadSeatNotices, readSpentSeatNotices, inspectSeatHealth, observeLocalProcesses } = require('./bus-supervise');
 const { recordBeat, heartbeatNotice } = require('./operator-heartbeat');
 
 /** Courtesy kinds, matching the runner's `ackKinds` and the brain's `RECEIPT_KINDS`. */
 const RECEIPT_KINDS = new Set(['ack', 'receipt', 'ping']);
-
-/**
- * When did anything last happen on this bus?
- *
- * Taken from the newest durable message rather than from a counter this process has been
- * watching. The first version remembered the round across ticks and compared — which meant a
- * freshly started watcher measured "quiet since I started looking" and was blind to a park that
- * began hours before it. Evidence on disk has no such blind spot: a bus where nobody has sent
- * anything for an hour is quiet whether or not anyone was watching.
- */
-function lastActivityMinutes() {
-  try {
-    const inbox = path.join(runtime, 'mailbox', 'inbox');
-    const files = fs.readdirSync(inbox).filter((name) => name.endsWith('.json')).sort();
-    const newest = files[files.length - 1];
-    if (!newest) return null;
-    const at = fs.statSync(path.join(inbox, newest)).mtimeMs;
-    return Math.round((Date.now() - at) / 60000);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Seats with a live brain process **for THIS root**, by name.
@@ -163,7 +140,7 @@ function noticeLines(coordinationRoot, live = liveBrains()) {
   return lines;
 }
 
-function liveBrains() {
+function liveBrains(processes = observeLocalProcesses(root)) {
   /**
    * grok r34: the `win32` early return here was CARVING, and worse than untidy.
    *
@@ -177,17 +154,8 @@ function liveBrains() {
    * which `identifyNodeProcess` handles - a second way for the tick and the supervisor to
    * describe the same machine differently.
    */
-  try {
-    const { listNodeProcesses, processesForRoot } = require('./bus-processes');
-    return [...new Set(
-      processesForRoot(listNodeProcesses(), root)
-        .map((item) => item.seat)
-        .filter(Boolean)
-    )].sort();
-  } catch {
-    // Cannot see the process list - including the item-28 timeout. Degrade, never hang.
-    return [];
-  }
+  return [...new Set(processes.rows.filter((item) => item.type === 'brain')
+    .map((item) => item.seat).filter(Boolean))].sort();
 }
 
 /**
@@ -241,7 +209,10 @@ function busState() {
 let beatCount = 0;
 
 function tick() {
-  const brains = liveBrains();
+  const processes = observeLocalProcesses(root);
+  const brains = liveBrains(processes);
+  const managedSeats = [...new Set(processes.rows.filter((item) => item.type === 'supervisor').flatMap((item) => item.seats ?? []))];
+  const health = inspectSeatHealth(root, { processes, managedSeats });
   const bus = busState();
   const stamp = new Date().toISOString().slice(11, 19);
 
@@ -284,27 +255,15 @@ function tick() {
   // STALE-NOTICE disagree inside a single tick, which is the contradiction item 27 exists to
   // report rather than to create.
   if (heartbeat) parts.push(heartbeat);
+
+  // Unlike the old global quiet/baton heuristic, one seat's courtesy traffic cannot
+  // hide another seat's unresolved work, and an external chat is never called dead
+  // simply because this Node process cannot see its execution status.
+  const workStates = health.seats.filter((item) => item.status !== 'idle'
+    && (item.status !== 'external-opaque' || item.pending || item.openCheckpoints));
+  if (workStates.length) parts.push(`work:${workStates.map((item) =>
+    `${item.seat}=${item.status}(${item.pending} unread/${item.openCheckpoints} open)`).join(',')}`);
   parts.push(...noticeLines(root, brains));
-
-
-  const quietMinutes = lastActivityMinutes();
-
-  // Two different stalls, and the first version only caught one of them.
-  //
-  //   dead    the baton sits with a seat that has no live brain
-  //   parked  the baton sits with a LIVE seat that is idle-skipping every wake
-  //
-  // The second is what actually happened: codex finished an iteration, reported it, and simply
-  // never released the baton. Its brain was alive and healthy and logging `wake-idle-skipped`
-  // every five minutes, so a liveness-only check called that fine for nearly three hours. The
-  // round counter is the tell - nothing is happening if nothing is being sequenced.
-  if (bus.heldSeconds !== null && bus.heldSeconds > 900) {
-    if (!brains.includes(bus.baton)) {
-      parts.push(`STALL? ${bus.baton} holds the baton with no live brain`);
-    } else if (quietMinutes !== null && quietMinutes >= 15) {
-      parts.push(`PARKED? ${bus.baton} holds the baton; no bus traffic for ${quietMinutes}m`);
-    }
-  }
   console.log(parts.join('  '));
 }
 
@@ -318,9 +277,13 @@ function tick() {
  * rather than measured from the machine running the suite.
  */
 if (require.main === module) {
-  tick();
-  if (!once) {
-    setInterval(tick, intervalMs);
+  if (process.argv.includes('--health-json')) {
+    const processes = observeLocalProcesses(root);
+    const managedSeats = [...new Set(processes.rows.filter((item) => item.type === 'supervisor').flatMap((item) => item.seats ?? []))];
+    console.log(JSON.stringify(inspectSeatHealth(root, { processes, managedSeats })));
+  } else {
+    tick();
+    if (!once) setInterval(tick, intervalMs);
   }
 }
 

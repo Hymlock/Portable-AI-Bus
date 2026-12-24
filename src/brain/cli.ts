@@ -15,6 +15,7 @@ import { cliBusClient } from './bus-client';
 import { MailboxStore } from '../mailbox';
 import { runBrain } from './runner';
 import { createStallLedger, stallLedgerPath } from './stall-ledger';
+import { createProgressRecorder } from './progress';
 
 export type ExhaustionHandlerOptions = {
   seat: string;
@@ -298,6 +299,7 @@ export async function main(argv: string[]): Promise<number> {
     stallLedger = createStallLedger({ seat });
   }
 
+  const recordProgress = createProgressRecorder(resolvedRoot, seat);
   const summary = await runBrain({
     seat,
     brain,
@@ -307,6 +309,14 @@ export async function main(argv: string[]): Promise<number> {
     // diagnosing. Hand off to any other registered seat and say why.
     onExhausted,
     stallLedger,
+    onProgress: (event) => {
+      // Clearing quota takes a real provider outcome, never a heartbeat or idle model start.
+      if (event.providerResponded && readSpentSeatNotices(resolvedRoot).seats.some((item) => item.seat === seat)) {
+        recordSpentSeat(resolvedRoot, seat, null);
+        log('spent-seat-recovered', { seat });
+      }
+      recordProgress(event);
+    },
     budgetPerWake: integerOption(argv, '--budget', 30),
     listenSeconds: integerOption(argv, '--listen-s', 300),
     log,

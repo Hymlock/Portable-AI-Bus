@@ -10,6 +10,7 @@
 import { Brain, BrainMessage, BrainTools, WakeReason, WakeResult } from './contract';
 import { RecoveryCheckpoint } from '../mailbox';
 import { StallLedger, StallOutcome } from './stall-ledger';
+import { ProgressEvent } from './progress';
 
 export type BusClient = {
   /** Blocks until mail arrives or the deadline passes. Resolves 'mail' or 'timeout'. */
@@ -77,6 +78,8 @@ export type RunnerOptions = {
    * forgets every unresolved stall — the exact ambiguity item 5 is removing.
    */
   stallLedger?: StallLedger;
+  /** Advisory runtime receipt, emitted by runner control flow rather than model logs. */
+  onProgress?: (event: ProgressEvent) => void;
   /**
    * Message kinds that are pure courtesy: they inform, and they never need an answer.
    *
@@ -139,6 +142,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     blockedBackoffMs = 30_000,
     providerStallMs = DEFAULT_PROVIDER_STALL_MS,
     stallLedger,
+    onProgress,
     sleep = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
     ackKinds = DEFAULT_ACK_KINDS,
     thinkWhenIdle = false,
@@ -170,6 +174,10 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     log('stop-requested', { seat });
   });
 
+  const progress = (event: ProgressEvent) => {
+    try { onProgress?.(event); } catch (error) { log('progress-receipt-failed', { seat, error: (error as Error)?.message }); }
+  };
+  progress({ phase: 'started' });
   await brain.start?.();
 
   // Process death is not a still-open stall. Item 5 persists the pair so a
@@ -359,6 +367,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // working: no mail meant no wake, no wake meant no thinking, and open work could never
       // resume. Silence again looked exactly like progress.
       if (reason === 'timeout' && messages.length === 0 && !thinkWhenIdle && !hasOpenWork) {
+        progress({ phase: 'idle', pending: Boolean(recovery), workId: recovery?.workId, actionReceiptCount: recovery?.actionReceipts.length });
         log('wake-idle-skipped', { seat });
         continue;
       }
@@ -441,6 +450,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       let providerOutcome: StallOutcome = 'returned';
       let stallId: string | undefined;
       let stallStarted = false;
+      progress({ phase: 'thinking', pending: Boolean(workId || messages.length), workId, actionReceiptCount: recovery?.actionReceipts.length });
       log('provider-thinking', { seat, reason, messages: messages.length });
       const reportStall = () => {
         if (stallStarted) return;
@@ -483,7 +493,13 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
           evidence,
           recoveryActionIds: recovery?.actionReceipts,
           recordRecoveryAction: workId && bus.recordRecoveryAction
-            ? async (actionId: string) => { recovery = await bus.recordRecoveryAction!(seat, workId, actionId); }
+            ? async (actionId: string) => {
+              const before = recovery?.actionReceipts.includes(actionId) ?? false;
+              recovery = await bus.recordRecoveryAction!(seat, workId, actionId);
+              if (!before && recovery.actionReceipts.includes(actionId)) {
+                progress({ phase: 'thinking', pending: true, workId, actionReceiptCount: recovery.actionReceipts.length, newActionReceipt: true });
+              }
+            }
             : undefined,
           tools: observed,
           budget: budgetPerWake,
@@ -603,9 +619,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // the brain says it obtained a usable plan. Legacy BusClient implementations without the
       // peek/acknowledge pair retain their historical destructive-read behaviour.
       let blockedEscalated = false;
+      let settledCount = 0;
       if (messages.length > 0 && result.retainMessages !== true) {
         await commit(seat, messages.map((message) => message.seq));
         await brain.settleMessages?.(messages.map((message) => message.seq), 'committed');
+        settledCount = messages.length;
         for (const message of messages) {
           blockedAttempts.delete(message.seq);
           const attempts = failedAttempts.get(message.seq);
@@ -714,6 +732,14 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         }
       }
 
+      progress({
+        phase: result.broken ? 'broken' : result.exhausted ? 'spent' : result.blocked ? 'blocked'
+          : (result.retainMessages || hasOpenWork || keepUnfinished) ? 'retained' : 'settled',
+        pending: Boolean(recovery || hasOpenWork || (messages.length && result.retainMessages && !blockedEscalated)),
+        workId, actionReceiptCount: recovery?.actionReceipts.length, settledCount,
+        providerResponded: providerOutcome === 'returned' && !result.broken && !result.exhausted
+          && !result.retainMessages && !result.capped && !result.blocked
+      });
       log('wake-complete', {
         seat,
         reason,
@@ -738,6 +764,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       reason = 'timeout';
     }
   } finally {
+    progress({ phase: 'stopped', pending: Boolean(recovery || hasOpenWork), workId: recovery?.workId, actionReceiptCount: recovery?.actionReceipts.length });
     await brain.stop?.().catch(() => {});
   }
 
