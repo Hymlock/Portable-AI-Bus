@@ -67,7 +67,7 @@ test('real authenticated roster; plan reads only; activation derives all three l
   const parsed=routes.map(r=>{const x=parseRelayConfig(JSON.parse(fs.readFileSync(r.configPath,'utf8')));assert.equal(x.recipient,r.sender);assert.equal(relayConfigDigest(x),r.configSha256);assert.equal(x.seat,'duet');assert.equal(x.repoId,f.template.repoId);return x;});
   assert.equal(new Set(parsed.map(x=>x.bridge)).size,3);assert.ok(parsed.every(x=>x.bridge!==f.template.bridge));
   assert.deepEqual(readActivationRouting(result.manifestPath,result.activationSha256).senders,['astra','claud','dot']);
-  assert.deepEqual(await listSharedResults(f.root,{kind:'seat',id:'astra'}),{records:[],hasMore:false});
+  assert.deepEqual(await listSharedResults(f.root,{kind:'seat',id:'astra'}),{records:[],unavailable:[],unclassifiedUnavailable:0,hasMore:false,nextAfterCommentId:0});
   assert.deepEqual(await f.server.mailbox.snapshot(),before);
   const originalPath=f.spec.outputDirectory;
   await assert.rejects(f.activate(),/new_outside_project/);
