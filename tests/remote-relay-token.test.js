@@ -200,3 +200,15 @@ test('discover wrapper accepts only bounded metadata and revokes token',async t=
  await assert.rejects(f.execute(),/token_revoked/);
  assert.equal(f.state.revocations,2);
 });
+test('only exact read-only transient child diagnostic with confirmed revocation is retry eligible',async t=>{
+ const f=makeFixture(t);f.input.operation='discover';f.state.childStatus=1;
+ const end='; inspect local receipts. Never retry an indeterminate side effect blindly.\n';
+ f.state.childStderr='remote-relay: github_request_indeterminate'+end;
+ await assert.rejects(f.execute(),e=>e.message==='relay_discovery_transient_token_revoked');
+ f.state.revocationFail=true;
+ await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_check_token_expiry');
+ f.state.revocationFail=false;f.input.operation='export';
+ await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
+ f.input.operation='discover';f.state.childStderr+='unexpected extra text';
+ await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
+});

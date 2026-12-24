@@ -118,7 +118,12 @@ function safeChildHttpDiagnostic(stderr:unknown):ChildHttpDiagnostic|undefined{
   const m=/^remote-relay: github_request_refused_(?:(repository|mailbox|export_comment|discover_comments|read_comment|operator_identity|worker_permission|request)_)?([1-5][0-9]{2}); inspect local receipts\. Never retry an indeterminate side effect blindly\.\r?\n?$/.exec(stderr);
   return m?new ChildHttpDiagnostic(m[1]??'request',m[2]):undefined;
 }
-function validChildOutput(raw:string,operation:Input['operation']):Row{
+/** Read-only discovery can recover from a fixed network/deadline diagnostic,
+ * but only when the short-lived installation token is confirmed revoked. */
+class ChildDiscoveryTransient extends Error {}
+function safeChildDiscoveryTransient(stderr:unknown):boolean{
+  return typeof stderr==='string'&&/^remote-relay: (?:github_request_indeterminate|discovery_deadline_exceeded); inspect local receipts\. Never retry an indeterminate side effect blindly\.\r?\n?$/.test(stderr);
+}function validChildOutput(raw:string,operation:Input['operation']):Row{
   const r=object(JSON.parse(raw));
   invariant(r&&typeof r.status==='string','invalid_child_receipt');
   const keys=Object.keys(r).sort().join('|');
@@ -197,6 +202,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     let child:ChildResult;
     try{child=runChild(args,env);}finally{delete env.PAB_GITHUB_TOKEN;}
     if(child.status!==0||child.error){
+      if(input.operation==='discover'&&!child.error&&safeChildDiscoveryTransient(child.stderr))throw new ChildDiscoveryTransient();
       throw (!child.error?safeChildHttpDiagnostic(child.stderr):undefined)??new Error('relay_child_refused_or_indeterminate');
     }
     result=validChildOutput(child.stdout,input.operation);
@@ -210,6 +216,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
     jwt='';
   }
   if(failure instanceof ChildHttpDiagnostic)throw new ChildHttpDiagnostic(failure.stage,failure.code,revoked);
+  if(failure instanceof ChildDiscoveryTransient&&revoked)throw new Error('relay_discovery_transient_token_revoked');
   if(failure)throw new Error('app_token_or_relay_failed'+(revoked?'_token_revoked':'_check_token_expiry'));
   invariant(result,'missing_relay_result');
   return {...result,tokenRevocation:revoked?'revoked':'unconfirmed_expires_automatically'};

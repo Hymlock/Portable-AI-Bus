@@ -11,7 +11,7 @@ export type Membership = {
 };
 export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
 export type CommentSignal = { repoId: number; issueId: number; commentId: number; assignmentId?: string };
-type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; pendingCommentId?: number };
+type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; pendingCommentId?: number; discoveryFailures?: number; nextDiscoveryAt?: number; discoveryHoldReason?: 'transient_exhausted'|'refused_or_unverified' };
 export type HostAdapters = {
   /** Local trusted operator configuration. Never supplied by remote messages. */
   membership: () => Membership | Promise<Membership>;
@@ -36,6 +36,11 @@ function digestMembership(m:Membership):string {
 }
 function validateMembership(m:Membership, now:number) {
   requireValue(m?.schemaVersion===1&&hex(m.approvalDigest)&&id(m.seat)&&positive(m.repoId)&&positive(m.issueId)&&positive(m.acceptedAt)&&m.acceptedAt<=now&&positive(m.windowMs)&&m.windowMs<=7*86400000&&positive(m.maxPolls)&&m.maxPolls<=1000&&positive(m.pollMs)&&m.pollMs>=60000&&typeof m.includeExisting==='boolean'&&['active','paused','revoked'].includes(m.state),'invalid_membership');
+}
+/** Only fixed local wrapper diagnostics qualify; no raw remote error prose. */
+export function transientDiscoveryFailure(error:unknown):boolean{
+  const m=error instanceof Error?error.message:'';
+  return /^(?:github_auth_request_indeterminate|github_http_(?:429|5\d\d)|relay_discovery_transient_token_revoked|relay_child_github_(?:repository|mailbox|discover_comments|read_comment|operator_identity|worker_permission|request)_http_(?:429|5\d\d)_token_revoked)$/.test(m);
 }
 function validateAssignment(a:Assignment) {
   requireValue(id(a.id)&&positive(a.seq)&&hex(a.digest)&&id(a.sender)&&positive(a.createdAt),'invalid_assignment');
@@ -145,6 +150,9 @@ export class RemoteHostController {
     validateAssignment(r);
     requireValue(positive(r.acceptedAt)&&r.acceptedAt<=this.now()&&Number.isSafeInteger(r.polls)&&r.polls>=0&&Number.isSafeInteger(r.lastPollAt)&&r.lastPollAt>=0&&['reserved','outstanding','held','completed','result-received'].includes(r.state)&&Array.isArray(r.commentIds)&&r.commentIds.length<=1000&&r.commentIds.every(positive)&&Array.isArray(r.matchedCommentIds)&&r.matchedCommentIds.every(x=>positive(x)&&r.commentIds.includes(x)),'invalid_assignment_receipt');
     requireValue(r.pendingCommentId===undefined||(positive(r.pendingCommentId)&&r.commentIds.includes(r.pendingCommentId)&&!r.matchedCommentIds.includes(r.pendingCommentId)),'invalid_pending_comment_receipt');
+    requireValue(r.discoveryFailures===undefined||(Number.isSafeInteger(r.discoveryFailures)&&r.discoveryFailures>=0&&r.discoveryFailures<=r.polls),'invalid_discovery_failure_count');
+    requireValue(r.nextDiscoveryAt===undefined||positive(r.nextDiscoveryAt),'invalid_discovery_backoff');
+    requireValue(r.discoveryHoldReason===undefined||['transient_exhausted','refused_or_unverified'].includes(r.discoveryHoldReason)&&r.state==='held','invalid_discovery_hold');
     requireValue(this.file(r.id)===p,'receipt_identity_mismatch');
     return r;
   }
@@ -191,6 +199,29 @@ export class RemoteHostController {
     }
   }
   onComment(c:CommentSignal){return this.serial(()=>this.acceptComment(c));}
+  /** A read-only discovery failure is scoped to this assignment. Persist the
+   * attempt first; never swallow a local journal failure, or any import/export
+   * error. Unknown, policy and authentication failures hold without retry. */
+  private async discoverReceipt(r:Receipt):Promise<CommentSignal[]|undefined>{
+    let candidates:CommentSignal[];
+    try{
+      candidates=await this.adapters.discover!(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
+      requireValue(Array.isArray(candidates)&&candidates.length<=50,'discovery_page_exceeds_bound');
+    }catch(error){
+      if(!await this.active())return;
+      const transient=transientDiscoveryFailure(error);
+      r.discoveryFailures=(r.discoveryFailures??0)+1;
+      if(transient&&r.polls<this.approved.maxPolls&&this.now()<r.acceptedAt+this.approved.windowMs){
+        r.nextDiscoveryAt=Math.min(r.acceptedAt+this.approved.windowMs,this.now()+Math.min(30*60000,this.approved.pollMs*2**Math.min(r.discoveryFailures-1,5)));
+      }else{
+        r.state='held';r.discoveryHoldReason=transient?'transient_exhausted':'refused_or_unverified';delete r.nextDiscoveryAt;
+      }
+      write(this.file(r.id),r,true);
+      return;
+    }
+    if(r.discoveryFailures||r.nextDiscoveryAt){delete r.discoveryFailures;delete r.nextDiscoveryAt;write(this.file(r.id),r,true);}
+    return candidates;
+  }
   /** Untrusted local event metadata is not direct import authority. Discover exact
    * candidates read-only, under the same durable poll budget. A hint can hurry
    * discovery, but cannot expand scope or make the event channel healthy. */
@@ -203,7 +234,7 @@ export class RemoteHostController {
       if(r.state!=='outstanding'||r.commentIds.includes(c.commentId))continue;
       if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
       if(r.polls>=this.approved.maxPolls)continue;
-      if(this.now()-r.lastPollAt<10000){deferred=true;continue;}
+      if(this.now()-r.lastPollAt<10000||this.now()<(r.nextDiscoveryAt??0)){deferred=true;continue;}
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
       if(!await this.active())return true;
       const candidates=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
@@ -221,11 +252,10 @@ export class RemoteHostController {
     for(const r of this.receipts()) {
       if(r.state!=='outstanding')continue;
       if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
-      if(this.adapters.eventHealthy()||!this.adapters.discover||r.polls>=this.approved.maxPolls||this.now()-r.lastPollAt<this.approved.pollMs)continue;
+      if(this.adapters.eventHealthy()||!this.adapters.discover||r.polls>=this.approved.maxPolls||this.now()-r.lastPollAt<this.approved.pollMs||this.now()<(r.nextDiscoveryAt??0))continue;
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
       if(!await this.active()||this.adapters.eventHealthy())return;
-      const comments=await this.adapters.discover(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
-      requireValue(Array.isArray(comments)&&comments.length<=50,'discovery_page_exceeds_bound');
+      const comments=await this.discoverReceipt(r);if(!comments)continue;
       for(const comment of comments)await this.acceptComment({...comment,assignmentId:r.id});
     }
   });}

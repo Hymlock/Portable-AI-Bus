@@ -112,3 +112,31 @@ test('metadata spool is pinned and bounded; local watcher consumes only valid ID
  const unavailable={...m,root:path.join(m.root,'absent')};
  const closed=await subscribeRemoteHints(unavailable,async()=>{throw Error('must not call');},new AbortController().signal);closed();
 });
+
+test('transient discovery failure does not kill host; persisted backoff lets another task and eventual response progress',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);f.add(3);
+ let tries=0;
+ f.adapter.discover=async r=>{f.calls.push(['poll',r.seq]);if(r.seq===1&&++tries===1)throw Error('relay_discovery_transient_token_revoked');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ let c=f.open();await c.onMailbox(1);await c.onMailbox(2);await c.tick();
+ assert.equal(await c.onMailbox(2),'completed');assert.equal(await c.onMailbox(1),'outstanding');
+ await f.close();c=f.open();await c.onMailbox(3);await c.tick();
+ assert.equal(await c.onMailbox(3),'completed');assert.equal(tries,1);
+ f.advance(10000);assert.equal(await c.onHint({repoId:1,issueId:2,commentId:11}),false);assert.equal(tries,1);
+ f.advance(50000);await c.tick();assert.equal(await c.onMailbox(1),'completed');assert.equal(tries,2);
+});
+
+test('definitive discovery refusal and exhausted transient budget hold only affected assignments, not future mailbox work',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);f.add(3);f.add(4);
+ f.adapter.discover=async r=>{f.calls.push(['poll',r.seq]);if(r.seq===1)throw Error('relay_child_github_discover_comments_http_403_token_revoked');if(r.seq===2)throw Error('relay_child_github_discover_comments_http_503_token_revoked');if(r.seq===3)throw Error('app_token_or_relay_failed_check_token_expiry');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ const c=f.open();for(let i=1;i<=3;i++)await c.onMailbox(i);await c.tick();
+ assert.equal(await c.onMailbox(1),'held');assert.equal(await c.onMailbox(2),'outstanding');assert.equal(await c.onMailbox(3),'held');
+ f.advance(60000);await c.tick();assert.equal(await c.onMailbox(2),'held');await c.onMailbox(4);await c.tick();assert.equal(await c.onMailbox(4),'completed');
+ f.advance(60000);await c.tick();assert.equal(f.calls.filter(x=>x[0]==='poll'&&x[1]===1).length,1);assert.equal(f.calls.filter(x=>x[0]==='poll'&&x[1]===2).length,2);
+});
+
+test('run initial timer discovery failure is contained and watch can continue',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);const c=f.open();await c.onMailbox(1);
+ f.adapter.discover=async r=>{if(r.seq===1)throw Error('github_http_503');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ c.watch=async()=>{await new Promise(r=>setTimeout(r,20));assert.equal(await c.onMailbox(2),'outstanding');await c.tick();assert.equal(await c.onMailbox(2),'completed');};
+ await c.run({root:f.membership.root,seat:f.membership.seat});
+});
