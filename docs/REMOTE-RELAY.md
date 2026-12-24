@@ -80,3 +80,9 @@ node --test tests/remote-relay.test.js
 ```
 
 Fixtures inject a fake GitHub REST API including wrong/public repo, revoked access, permission/actor mismatch, edited or cross-issue comments, oversized/obvious credential content, invalid response types, cross-bridge replay, uncertain POST and local-send receipts. A real **isolated loopback harness** fixture verifies authenticated local seat import and retention of original mail. No actual GitHub posting, service provisioning, remote AI agent activation, or email is performed by the tests; real deployment requires the user's authorized private transport and actor/token setup.
+
+### Journal recovery guard
+
+The relay records a durable sibling generation marker `.ai-bus/runtime/remote-relay.initialized.json` and a matching marker inside the journal directory. Missing/recreated/mismatched directories and orphan posted/done receipts without their reservations hold before any side effect. Do not initialize over a previous unguarded journal, modify markers, or delete journal content to unblock a task: preserve and reconcile existing state with the operator. This protects against common interrupted or accidental journal loss, **not arbitrary selective destruction of both an individual reservation and its corresponding receipt or tampering with all guard records**. Keep the guard and journal together, back them up and audit them; after destructive loss never replay a prior task until external effects are reconciled.
+
+For a distinct local GitHub App bot and short-lived repository-scoped token, use [REMOTE-RELAY-TOKEN.md](REMOTE-RELAY-TOKEN.md).

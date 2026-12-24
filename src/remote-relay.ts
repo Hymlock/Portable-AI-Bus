@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { callSeatTool } from './worker-client';
 
 type Row = Record<string, unknown>;
@@ -59,13 +59,33 @@ class Journal {
     // Verify each ancestor before creating a descendant: never follow a
     // reparse-point escape out of the user's selected workspace.
     let parent=real;
-    for(const name of ['.ai-bus','runtime','remote-relay']){
+    for(const name of ['.ai-bus','runtime']){
       const child=path.join(parent,name);
       if(!fs.existsSync(child))fs.mkdirSync(child);
       const stat=fs.lstatSync(child);const actual=fs.realpathSync(child);
       invariant(stat.isDirectory()&&!stat.isSymbolicLink()&&inside(real,actual),'unsafe_journal_path');
       parent=actual;
-    } this.dir=parent;
+    }
+    const directory=path.join(parent,'remote-relay');
+    const guard=path.join(parent,'remote-relay.initialized.json');
+    const marker=path.join(directory,'initialized.json');
+    const exists=(p:string)=>{try{fs.lstatSync(p);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw new Error('journal_guard_unreadable');}};
+    const writeMarker=(p:string,record:Row)=>{const fd=fs.openSync(p,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(record)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}};
+    // Reserve the sibling marker first. If initialization is interrupted at
+    // any point or the existing journal is lost, this durable marker refuses
+    // recreation and requires operator reconciliation.
+    if(!exists(guard)&&!exists(directory)){
+      const record={schemaVersion:1,generation:randomUUID()};
+      writeMarker(guard,record);
+      fs.mkdirSync(directory);
+      writeMarker(marker,record);
+    }
+    invariant(exists(guard)&&exists(directory)&&exists(marker),'journal_generation_missing_hold');
+    const stat=fs.lstatSync(directory),actual=fs.realpathSync(directory);
+    invariant(stat.isDirectory()&&!stat.isSymbolicLink()&&inside(real,actual),'unsafe_journal_path');
+    const outer=obj(safeRead(guard)),inner=obj(safeRead(marker));
+    invariant(outer?.schemaVersion===1&&typeof outer.generation==='string'&&/^[0-9a-f-]{36}$/.test(outer.generation)&&equalRecord(inner,outer),'journal_generation_mismatch_hold');
+    this.dir=actual;
   }
   read(name:string):Row|undefined {
     const p=path.join(this.dir,name);
@@ -186,6 +206,7 @@ export class RemoteRelay {
     const d=await this.pending(seq), names=this.exportNames(d), record=this.exportRecord(d);
     const j=new Journal(this.root);
     const prior=j.read(names.reserve);
+    invariant(prior||!j.read(names.posted),'orphan_export_receipt_hold');
     if(prior) {
       invariant(equalRecord(prior,record),'export_reservation_mismatch');
       const posted=j.read(names.posted);
@@ -243,6 +264,7 @@ export class RemoteRelay {
     invariant(approved,'explicit_import_confirmation_required');
     const x=await this.response(seq,commentId);
     const prior=x.j.read(x.name+'.json');
+    invariant(prior||!x.j.read(x.name+'-done.json'),'orphan_import_receipt_hold');
     if(prior){
       invariant(equalRecord(prior,x.receipt),'import_replay_or_content_conflict');
       const done=x.j.read(x.name+'-done.json');
@@ -282,12 +304,13 @@ async function cli(args:string[]):Promise<void>{
   const vals:Record<string,string>={};let confirm=false;
   for(let i=1;i<args.length;i++){
     const a=args[i];if(a==='--confirm'&&!confirm){confirm=true;continue;}
-    invariant(['--root','--config','--seq','--comment-id'].includes(a)&&!(a in vals)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_option');
+    invariant(['--root','--config','--config-sha256','--seq','--comment-id'].includes(a)&&!(a in vals)&&args[i+1]&&!args[i+1].startsWith('--'),'invalid_option');
     vals[a]=args[++i];
   }
   invariant(confirm&&vals['--root']&&vals['--config']&&positive(Number(vals['--seq'])),'explicit_confirmation_root_config_seq_required');
   invariant(command==='export'?vals['--comment-id']===undefined:positive(Number(vals['--comment-id'])),'invalid_comment_id');
   const config=parseRelayConfig(safeRead(path.resolve(vals['--config'])));
+  if(vals['--config-sha256']!==undefined)invariant(vals['--config-sha256']===hash(JSON.stringify(config)),'relay_config_changed');
   const relay=new RemoteRelay(path.resolve(vals['--root']),config,process.env.PAB_GITHUB_TOKEN??'');
   const seq=Number(vals['--seq']),comment=Number(vals['--comment-id']);
   const report=command==='export'?await relay.export(seq,true):command==='adopt-export'?await relay.adoptExport(seq,comment,true):command==='import'?await relay.importResponse(seq,comment,true):await relay.adoptImport(seq,comment,true);

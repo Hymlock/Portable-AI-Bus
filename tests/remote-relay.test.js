@@ -206,3 +206,28 @@ test('actual authenticated local harness, fake GitHub, exact mail retained and e
  assert.equal((await server.mailbox.inbox('dot')).filter(x=>x.subject===local.subject).length,1);
  await server.stop();
 });
+test('missing or replaced relay journal generation never re-posts',async t=>{
+ const f=fixture(t);await f.relay.export(123,true);
+ const runtime=path.join(f.root,'.ai-bus','runtime');
+ const live=path.join(runtime,'remote-relay'),moved=path.join(runtime,'relay-moved');
+ fs.renameSync(live,moved);
+ await assert.rejects(f.relay.export(123,true),/journal_generation_missing_hold/);
+ fs.mkdirSync(live);
+ await assert.rejects(f.relay.export(123,true),/journal_generation_missing_hold/);
+ assert.equal(f.state.mutations,1);
+});
+test('orphan export receipt and orphan import receipt hold before side effect',async t=>{
+ const f=fixture(t);const a=await f.relay.export(123,true);
+ const journal=path.join(f.root,'.ai-bus','runtime','remote-relay');
+ const reserve=fs.readdirSync(journal).find(x=>x.startsWith('export-')&&!x.endsWith('-posted.json'));
+ const moved=path.join(f.root,'reserved-export-moved.json');
+ fs.renameSync(path.join(journal,reserve),moved);
+ await assert.rejects(f.relay.export(123,true),/orphan_export_receipt_hold/);
+ assert.equal(f.state.mutations,1);
+ fs.renameSync(moved,path.join(journal,reserve));
+ const id=f.reply(a.assignment);await f.relay.importResponse(123,id,true);
+ const importReserve='import-123-'+id+'.json';
+ fs.renameSync(path.join(journal,importReserve),path.join(f.root,'reserved-import-moved.json'));
+ await assert.rejects(f.relay.importResponse(123,id,true),/orphan_import_receipt_hold/);
+ assert.equal(f.state.sends.length,1);
+});
