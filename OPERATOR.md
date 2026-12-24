@@ -355,9 +355,10 @@ imply repository context.
 
 `bus-up` never replaces a live process. After a build or any root/worktree/brain-module change,
 use `node .ai-bus/scripts/bus-restart.js --root <bus-root> --workdir <repository> --console codex
---brains claude,codex,grok`. Discovery fails closed rather than killing by seat name: only
-harness/brain command lines whose `--root` exactly matches are stopped. The new harness records
-both roots in `runtime/harness/endpoint.json`; capabilities execute in the worktree while their
+--brains claude,grok`. Never list the console seat in `--brains`: `bus-up` refuses it, and
+`bus-restart` has already stopped the old processes by then. Discovery fails closed rather than
+killing by seat name: only harness/brain command lines whose `--root` exactly matches are stopped.
+The new harness records both roots in `runtime/harness/endpoint.json`; capabilities execute in the worktree while their
 configuration and receipts remain under the coordination root.
 
 The process waits, drains, acts, reports, and **waits again**. `done` means this wake finished,
@@ -368,14 +369,16 @@ runner is the listener.
 
 When a result says `done: false`, the runner carries its `note` as `openWork` into immediate
 continuation wakes. It does not wait for new mail, and the assigning message may already have
-been acknowledged. `openWork` is process memory: a deliberate `bus-restart` drops it, so finish
-or report important partial work before restarting.
+been acknowledged. The note is also saved as a recovery checkpoint on the source message, so a
+restarted brain gets the last saved note back. It does not get the previous model session back, so
+report important partial work before restarting.
 
 Each retained message also has a process-local committed-action journal. A successful send,
 claim, release, capability call, or done action is recorded by stable action identity before a
 later action can fail. If the wake is retried, already committed actions are skipped instead of
-being sent or applied twice. The journal entry is discarded when the message commits or parks;
-like `openWork`, it is not promised across a process restart.
+being sent or applied twice. The journal entry is discarded when the message commits or parks. The
+journal itself does not survive a process restart, but the open checkpoint keeps receipts for the
+actions it recorded, and a restarted brain skips those.
 
 The listener treats a failed poll as loss of hearing, not as a clean timeout. Retriable failures
 back off through one complete harness lease-stale window so a replacement process can outlive
@@ -402,18 +405,21 @@ for every commit, for example `BUS_SEAT=claude git commit ...` (PowerShell:
 for a busy three-seat engagement and could halt mutating tools mid-task; existing state keeps
 the larger of its current cap and the requested value.
 
-The packaged default is `.ai-bus/brains/agent-seat.js`. It builds a provider-neutral brain with
-a cross-vendor chain; use `PORTABLE_AI_BUS_PROVIDER_CHAIN` to change order. `--console` may be
-claude, codex, grok, or another registered seat. `bus-console.js` starts the same brains under one
+The packaged default is `.ai-bus/brains/agent-seat.js`. It binds each named seat to its own vendor;
+`PORTABLE_AI_BUS_PROVIDER_CHAIN` can reorder or narrow that vendor's routes, and an entry for
+another vendor is refused. `--console` may be claude, codex, grok, or another registered seat, with
+at most two seats in `--brains`. `bus-console.js` starts the same brains under one
 visible Windows console. Omit `--brain` only when invoking `bin/brain/cli.js` directly to get the
 receipt-only echo brain.
 
 `done` means one wake ended, not that the goal completed. A clarification question is an open
-dependency and must not trigger goal completion. Provider failure advances through the chain;
-whole-chain exhaustion reassigns the baton. Process death is different: v0.2 has no service
-supervisor, so run `bus-up` again and inspect `runtime/brain-<seat>.log`.
+dependency and must not trigger goal completion. Provider failure advances only through the same
+vendor's routes. Exhaustion can hand off the baton under the conditions in
+`docs/DISTRIBUTION.md`. Process death is different: the supervisor that `bus-up` starts
+restarts its own brains, within the limits above. Nothing restarts the supervisor, so after a
+reboot run `bus-up` again and inspect `runtime/bus-supervise.log` and `runtime/brain-<seat>.log`.
 
-See `docs/LOOP_ARCHITECTURE.md` for why this exists and what it is still missing (a supervisor).
+See `docs/LOOP_ARCHITECTURE.md` for why this exists.
 
 Provider authentication and full install/update/uninstall steps are in `docs/AUTH.md` and
 `docs/DISTRIBUTION.md`.
@@ -477,8 +483,9 @@ What must survive every rotation is one invariant:
 - **Ack-only wakes.** A seat acknowledges each message and ends the turn, producing nothing, while
   `done: true` is logged. Aggravated by sending a seat several briefs in quick succession — it
   acknowledges them all and works none. Send **one** brief, then stay off the bus until it reports.
-- **`malformed-output` consuming the message.** A wake that cannot produce a usable plan still
-  drains its mail, so the work is paid for and lost, and it looks like participation.
+- **`malformed-output` using up deliveries.** A wake that cannot produce a usable plan keeps its
+  mail unread and tries again. After three failed deliveries the message is parked, so the work
+  waits for an operator to `requeue` it.
 - **A dead brain.** Nothing notices unless the supervisor is running.
 
 All three share a shape: **the bus reporting success for an empty turn.** The signals to tell them

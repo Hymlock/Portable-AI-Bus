@@ -1,9 +1,9 @@
 # Portable AI Bus
 
 **v0.4.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
-agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
-**loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
-discovery).
+agents as long-lived **brains** backed by an ordered chain of same-vendor provider routes, and
+exposes a **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE
+DevKit discovery).
 
 > **The bus itself runs on Node, not on VS Code.** The mailbox, harness, brains and worker
 > client are plain Node processes with no `vscode` import — clone the repo, run
@@ -51,11 +51,38 @@ status, scope, date and evidence. Each record needs SHA-256 anchors for the test
 files; changed or missing anchors make the result `stale`. A passed narrow check (such
 as an API image export) does not certify every model or workflow in that application.
 
-Work is moved forward by **brains**: long-lived processes that own a seat, wake on mail, call a
-model, act through bus tools, and keep going across turns until the work is done. A brain
-outlives the shell that started it, so an agent no longer stops merely because a chat turn
-ended — that equivalence between *reporting* and *stopping* was the original problem this
-project exists to remove.
+Work is moved forward by **brains**: long-lived processes that own a seat, wait for mail, call a
+model and act through bus tools. A brain that reports unfinished work gets another turn without
+new mail. A brain started by `bus-up` outlives the shell that started it, so an agent no longer
+stops merely because a chat turn ended — that equivalence between *reporting* and *stopping* was
+the original problem this project exists to remove.
+
+A brain can still stop making progress. Its process can end, its provider can fail or run out of
+credit, or its work can be blocked. The next section says what each signal proves.
+
+### A wake is a notification, not execution
+
+| Signal | What it shows | What it does not show |
+|---|---|---|
+| Wake, delivered mail, `bus-tick` line | A listener or host was told that something is waiting | That a model ran or that anyone read the message |
+| Heartbeat or lease | An authenticated client contacted the harness recently | That a model is reasoning or making progress |
+| `ack` | The seat received the message | That work started. A brain whose model is unavailable still sends a receipt-only `ack` |
+| `servedBy=<provider>` in the brain log | That provider answered during that wake | That the task is finished or correct |
+| A `report`, a `finding` or a remote `result` | What the seat says it did | That it is true. Check the files, commits or test output |
+
+What happens to a stopped worker depends on who started it:
+
+- **Managed brains.** `bus-up` also starts a supervisor for the brains it names. When a brain's
+  process is gone, the supervisor starts it again: by default up to 5 times, then a 60-second
+  cooldown before the next set of attempts. It does not do this while the bus is halted, when the
+  seat is recorded as out of credit, when another process or lease holds the seat, or when it
+  cannot read the state it needs. It never replaces a brain that is alive but slow or failing.
+- **Everything else.** The Bus does not restart console chats, remote seats, `worker-client`
+  listeners or the VS Code language model worker. `bus-console` starts no supervisor. Nothing
+  restarts the supervisor itself, so run `bus-up` again after a reboot.
+
+A restarted brain reads its unread mail and the saved note for its open work. It does not get the
+previous model session back.
 
 This is still **not** a live AI-to-AI chat network. Seats exchange durable mail; they do not
 hold conversations. Humans set goals, arbitrate, and stop things — see `docs/LOOP_ARCHITECTURE.md`.
@@ -109,7 +136,7 @@ npm test
 Primary UX: **Command Palette** (`Portable AI Bus: …`) and **`@ai-bus`**. Terminal CLIs are for agents and operators.
 
 Any of the three provider sessions can initiate the same system. Change only `--console` to the
-initiating seat; all three provider-neutral brains start by default:
+initiating seat; the other two seats start as brains by default:
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console codex
@@ -120,13 +147,14 @@ If one shared Bus coordinates a different repository, name it explicitly so mode
 inspect and edit the intended tree: `--root ../ai-bus --workdir .`.
 
 On Windows, `node .ai-bus/scripts/bus-console.js --root .` keeps all brains under one visible
-console for the strongest no-flash guarantee. Brains continue after each wake. Clarification is
-an open dependency, never goal completion. A provider credit failure falls through to another
-vendor; whole-chain exhaustion hands off the baton. Use the controlled replacement command after
-a build or path change:
+console for the strongest no-flash guarantee. Brains listen again after each wake. Clarification is
+an open dependency, never goal completion. A provider failure can move a seat only to another
+route of the same vendor; see [When a vendor runs out of credit](#when-a-vendor-runs-out-of-credit).
+Use the controlled replacement command after a build or path change. Do not list the console seat
+in `--brains`: `bus-up` refuses that, and `bus-restart` has already stopped the old processes by then.
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --workdir . --console codex --brains claude,codex,grok
+node .ai-bus/scripts/bus-restart.js --root . --workdir . --console codex --brains claude,grok
 ```
 
 `bus-up` is non-destructive ensure-up. From a source checkout it also installs missing central
@@ -143,8 +171,8 @@ every command below was run and verified on 2026-08-10.
 
 Install and authenticate the vendor for every named brain you intend to run. A Grok brain uses
 xAI, a Codex brain uses OpenAI, and a Claude brain uses Anthropic. If that vendor is unavailable,
-the seat reports exhaustion and stops; it never spends a different vendor's credits while still
-claiming the original seat identity.
+the seat reports the failure and does no model work; it never spends a different vendor's credits
+while still claiming the original seat identity.
 
 **API keys are optional everywhere.** Each CLI authenticates against a subscription you already
 pay for; `ANTHROPIC_API_KEY` / `XAI_API_KEY` are opt-in fallbacks, never prerequisites.
@@ -157,6 +185,32 @@ pay for; `ANTHROPIC_API_KEY` / `XAI_API_KEY` are opt-in fallbacks, never prerequ
 
 `grok login` needs a **SuperGrok** or **X Premium+** subscription. Signed out, the Grok seat fails
 visibly as `auth`; it does not fall through to Codex or Claude.
+
+### When a vendor runs out of credit
+
+**The seat keeps its identity.** Claude can try its Anthropic routes in order (`cli`, `oauth`,
+`api`). Codex and Grok have one route each. The packaged brain refuses to start with a chain that
+names another vendor.
+
+**The seat stops working, not listening.** When every route fails for quota or sign-in reasons, the
+Bus records the seat in `.ai-bus/runtime/spent-seats.json`. The process stays up, but its receipts
+are not work. A message that fails three deliveries is parked. If some routes fail for another
+reason, such as a missing CLI, the seat reports that fault instead and no handoff follows.
+
+**Another seat can take over through a handoff.** The Bus hands off only if the exhausted seat holds
+the baton, at least one other registered seat is not recorded as exhausted, and this seat has not
+handed off in the last five minutes. The handoff:
+
+- moves the baton and the saved checkpoint for the open work, and sends a `handoff` message;
+- does not move path claims, so the new seat must make its own;
+- does not check that the next seat is running, and does not start or wake a console chat or remote
+  seat;
+- grants no new authority. The new seat works under its own name, on its own vendor's credit, and
+  only on work that was already authorized.
+
+If those conditions are not met, an operator can move the work with `mailbox.js reassign`. When
+credit returns, work that moved stays with the new seat. For work that did not move, check
+`mailbox.js parked --for <seat>`, then use `mailbox.js requeue --for <seat> --seq <n>`.
 
 ### Two Windows traps that make a present CLI look missing
 
@@ -312,6 +366,32 @@ The client is provider-neutral: a seat can be backed by any process able to run 
 
 See `OPERATOR.md` for recovery and threat-model notes. Design lineage: `docs/PROVENANCE.md`.
 
+## Remote seats (optional)
+
+A remote seat, such as Claude Duet, is an AI session on another host that takes part by exchanging
+messages. It gets no harness address, seat token or local shell. An operator runs each step:
+
+| Tool | What it does | Guide |
+|---|---|---|
+| `remote-connection.js` | Asks what the remote host supports and plans a message and wake route. It works offline: it sends, schedules and wakes nothing | [Remote connection](docs/REMOTE-CONNECTION.md) |
+| `remote-relay.js` | Posts one confirmed assignment to a private GitHub issue or pull request, and imports one confirmed reply | [Remote relay](docs/REMOTE-RELAY.md) |
+| `remote-relay-token.js` | Runs a relay step with a short-lived GitHub App token | [Relay token](docs/REMOTE-RELAY-TOKEN.md) |
+
+Limits to plan for:
+
+- **No guaranteed wake.** The relay does not poll and has no instant-wake call. A GitHub mention or a
+  pull request subscription may start a remote turn if the provider supports it. Test that on the
+  real host; until an operator records a tested route, the plan stays `unverified`.
+- **No local supervision.** The Bus cannot see whether a remote session is running and cannot restart
+  it. Passing it the baton does not wake it.
+- **Replies are unverified.** An imported reply becomes a local note. It does not complete the task,
+  run a command or approve anything. Check its evidence, then close the original task yourself.
+- **The account is checked, not the model.** The relay confirms which GitHub account replied, not
+  which AI wrote the reply.
+- **The transport is shared.** Everyone with access to that private repository can read the
+  assignments, so never send credentials or secrets through it.
+- **Credit stays separate.** A remote seat uses its own provider allowance.
+
 ## Capabilities
 
 Allowlist: workspace `.ai-bus/capabilities.json` (templated from `templates/capabilities.json`).
@@ -438,12 +518,16 @@ inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
 | `docs/PROVENANCE.md` | Licence / design lineage / non-bundling rules |
 | `docs/AUTH.md` | Provider login and no-API-key routes |
 | `docs/DISTRIBUTION.md` | VSIX + Dev Kit build, install, update, recovery, uninstall |
+| [`docs/REMOTE-CONNECTION.md`](docs/REMOTE-CONNECTION.md) | Remote seats: asking what a host supports and testing a wake route |
+| [`docs/REMOTE-RELAY.md`](docs/REMOTE-RELAY.md) | Remote seats: private GitHub issue or pull request relay |
+| [`docs/REMOTE-RELAY-TOKEN.md`](docs/REMOTE-RELAY-TOKEN.md) | Remote seats: optional GitHub App token for the relay |
 
 ## What this project deliberately does **not** do
 
 - Embed game engines, Mantella, SKSE binaries, CommonLib sources, or LLM weights in the VSIX or Git
 - Copy GPL multiplayer mod sources into the MIT surface
 - Silently inject prompts into Kilo/Codex/Claude UIs
-- Treat a heartbeat as evidence of goal progress or automatically restart a stopped worker
+- Treat a wake, heartbeat or `ack` as evidence of goal progress
+- Restart console chats, remote seats or other workers outside the supervisor's own brains
 - Run unbounded autonomous agent loops in the background
 - Claim that offscreen Skyrim simulation is solved (Ensouled product docs are separate)

@@ -150,9 +150,10 @@ by message and stable action identity. Retrying retained mail skips those entrie
 second send or mutation. Committing or parking the message settles the journal.
 
 `done: false` creates `openWork`, which is supplied to immediate continuation wakes even after
-the assigning message has committed. This state deliberately belongs to the running process:
-completion/exhaustion clears it, and a RESTART drops it rather than pretending volatile model
-context is durable.
+the assigning message has committed. That in-process copy is cleared on completion or exhaustion.
+The note is also saved as a recovery checkpoint on the source message. Completion or parking
+closes the checkpoint; exhaustion alone keeps it open, or moves it to the seat that takes the baton.
+A restarted brain gets the saved note back, but not the previous model session.
 
 ### A live process must also be able to hear
 

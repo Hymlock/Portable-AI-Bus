@@ -2,8 +2,9 @@
 
 Provider login belongs to the provider represented by the Bus seat. Identity and billing are
 enforced together: `grok` may use only xAI, `codex` only OpenAI, and `claude` only Anthropic.
-A missing, signed-out, or exhausted vendor stops that seat visibly. It is illegal for a named
-brain to fall through to another vendor and spend that vendor's credits under the wrong name.
+A missing, signed-out, or exhausted vendor visibly stops that seat's model work; the brain process
+stays up and keeps listening. It is illegal for a named brain to fall through to another vendor and
+spend that vendor's credits under the wrong name.
 
 ## No-key routes
 

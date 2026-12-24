@@ -10,8 +10,10 @@ It stages a small control kit into the repo (`.ai-bus/`) and gives you:
 3. **Optional advanced tools** — a local harness server and build adapters (for example SKSE)
 
 Once started, **brains do act on the next message by themselves.** A brain is a long-lived
-process that wakes when mail arrives, calls a model, does the work, and keeps going across
-several turns until the job is done. You do not have to poke it.
+process that wakes when mail arrives, calls a model, and takes more turns while it reports
+unfinished work. It can still stop: if its vendor is signed out or out of credit, the seat may
+acknowledge your message without doing the work. An acknowledgement means "received", not
+"started" or "done".
 
 What it is **not** is a multiplayer AI chat: seats exchange durable mail, they do not hold
 conversations, and nothing wakes another vendor's *chat window* for you. And the chat window
@@ -34,8 +36,8 @@ After initialization, Claude, Codex, or Grok can start the complete Bus with the
 node .ai-bus/scripts/bus-up.js --root . --console claude
 ```
 
-Change `--console` to the initiating provider. All three brains start by default, and each seat
-leads with its own vendor. Authenticate at least two provider CLIs first; `docs/AUTH.md`
+Change `--console` to the initiating provider. The other two seats start as brains by default, and
+each seat uses only its own vendor. Authenticate at least two provider CLIs first; `docs/AUTH.md`
 explains the no-API-key routes.
 
 Normally the Bus and repository share a root. For a central mailbox that coordinates another
@@ -45,10 +47,11 @@ Harness capabilities use the same worktree, while configuration, mailbox state, 
 receipts remain under the coordination root. After rebuilding or changing either path, run:
 
 ```bash
-node scripts/bus-restart.js --root "<bus root>" --workdir "<repository>" --console codex --brains claude,codex,grok
+node scripts/bus-restart.js --root "<bus root>" --workdir "<repository>" --console codex --brains claude,grok
 ```
 
-It stops exact-root Bus processes only; a same-seat brain belonging to another Bus is untouched.
+Do not list the console seat in `--brains`; the start is refused. The restart stops exact-root Bus
+processes only; a same-seat brain belonging to another Bus is untouched.
 
 ## Running from a clone, without the extension
 
@@ -59,7 +62,7 @@ the repo copies instead:
 
 ```bash
 npm install && npm run compile
-node scripts/bus-up.js   --root "<bus root>" --workdir "<repository>" --console claude --brains claude,codex,grok
+node scripts/bus-up.js   --root "<bus root>" --workdir "<repository>" --console claude --brains codex,grok
 node dist/worker-client.js status --seat claude --root "<bus root>"
 node dist/mailbox.js status --root "<bus root>"
 ```
