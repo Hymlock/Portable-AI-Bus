@@ -379,3 +379,13 @@ test('known HTTP refusal reports only endpoint stage/status and retains no-retry
  assert.equal(f.state.requests.filter(x=>x[0]===issueUrl+'/comments'&&x[1]==='POST').length,1);
  assert.equal(f.state.mutations,0);
 });
+test('PR write is explicit schema opt-in; legacy config retains exact representation',t=>{
+ assert.deepEqual(parseRelayConfig(config),config);
+ const legacyPR={...config,mailboxKind:'pull_request'};
+ assert.deepEqual(parseRelayConfig(legacyPR),legacyPR);
+ assert.deepEqual(parseRelayConfig({...legacyPR,pullRequestWrite:true}),{...legacyPR,pullRequestWrite:true});
+ for(const invalid of [{...config,pullRequestWrite:true},{...config,mailboxKind:'issue',pullRequestWrite:true},
+    {...legacyPR,pullRequestWrite:false},{...legacyPR,pullRequestWrite:'true'},{...legacyPR,pullRequestWrite:null}]){
+   assert.throws(()=>parseRelayConfig(invalid),/pull_request_write_requires_explicit_pr_mailbox/);
+ }
+});

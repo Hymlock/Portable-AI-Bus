@@ -27,7 +27,7 @@ function makeFixture(t,relayConfig=config){
   const cfgPath=path.join(tmp,'relay.json');fs.writeFileSync(cfgPath,JSON.stringify(relayConfig));
   const input={root,relayConfigPath:cfgPath,appId:101,installationId:202,pemPath:keyPath,operation:'export',seq:123,confirm:true};
   const state={app:{id:101,slug:'example-relay'},installation:{id:202,app_id:101,suspended_at:null},operator:{id:22,login:'example-relay[bot]'},
-    minted:{token:fakeToken,expires_at:new Date(NOW+3600000).toISOString(),permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:'read'}:{})},repositories:[repo]},
+    minted:{token:fakeToken,expires_at:new Date(NOW+3600000).toISOString(),permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:relayConfig.pullRequestWrite===true?'write':'read'}:{})},repositories:[repo]},
     accessible:{total_count:1,repositories:[repo]},calls:[],child:0,revocations:0,childStatus:0,revocationFail:false,mutateConfig:false};
   const fetch=async(url,init)=>{
     assert.equal(init.redirect,'error');
@@ -43,7 +43,7 @@ function makeFixture(t,relayConfig=config){
       if(route==='/app')return json(state.app);
       if(route==='/repos/owner/private-task/installation')return json(state.installation);
       assert.equal(init.method,'POST');
-      assert.deepEqual(JSON.parse(init.body),{repository_ids:[123],permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:'read'}:{})}});
+      assert.deepEqual(JSON.parse(init.body),{repository_ids:[123],permissions:{metadata:'read',issues:'write',...(relayConfig.mailboxKind==='pull_request'?{pull_requests:relayConfig.pullRequestWrite===true?'write':'read'}:{})}});
       return json(state.minted,201);
     }
     assert.equal(token,state.minted.token);
@@ -170,4 +170,18 @@ test('only exact whitelisted child HTTP stage/code is exposed, with unchanged to
    await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
  }
  assert.equal(f.state.revocations,7);
+});
+test('explicit PR write scope is exact opt-in and only available for a dedicated PR mailbox config',async t=>{
+ const f=makeFixture(t,{...config,mailboxKind:'pull_request',pullRequestWrite:true});
+ assert.equal((await f.execute()).status,'exported');
+ assert.equal(f.state.child,1);
+ f.state.minted.permissions.pull_requests='read';
+ await assert.rejects(f.execute(),/failed_token_revoked/);
+ f.state.minted.permissions.pull_requests='write';
+ f.state.minted.permissions.contents='read';
+ await assert.rejects(f.execute(),/failed_token_revoked/);
+ assert.equal(f.state.child,1);assert.equal(f.state.revocations,3);
+ const issue=makeFixture(t,{...config,mailboxKind:'issue',pullRequestWrite:true});
+ await assert.rejects(issue.execute(),/pull_request_write_requires_explicit_pr_mailbox/);
+ assert.equal(issue.state.calls.length,0);
 });

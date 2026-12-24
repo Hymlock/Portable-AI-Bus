@@ -12,7 +12,7 @@ type Row = Record<string, unknown>;
 export type RelayConfig = {
   schemaVersion: 1; bridge: string; repo: string; repoId: number; issue: number;
   issueId: number; workerId: number; workerLogin: string; operatorId: number; operatorLogin: string;
-  tokenKind: 'user' | 'installation'; seat: string; recipient: string; mailboxKind?: 'issue' | 'pull_request';
+  tokenKind: 'user' | 'installation'; seat: string; recipient: string; mailboxKind?: 'issue' | 'pull_request'; pullRequestWrite?: true;
 };
 type Runtime = {fetch?: typeof fetch; call?: typeof callSeatTool; assertFeature?: typeof assertPreserveBatonSupport};
 const API='https://api.github.com';
@@ -38,11 +38,12 @@ function safePlain(s:unknown,max=MAX_TEXT):asserts s is string {
 }
 export function parseRelayConfig(x:unknown):RelayConfig {
   const c=obj(x);
-  invariant(c&&exact(c,['schemaVersion','bridge','repo','repoId','issue','issueId','workerId','workerLogin','operatorId','operatorLogin','tokenKind','seat','recipient',...(c.mailboxKind===undefined?[]:['mailboxKind'])]),'invalid_config_fields');
+  invariant(c&&exact(c,['schemaVersion','bridge','repo','repoId','issue','issueId','workerId','workerLogin','operatorId','operatorLogin','tokenKind','seat','recipient',...(c.mailboxKind===undefined?[]:['mailboxKind']),...(c.pullRequestWrite===undefined?[]:['pullRequestWrite'])]),'invalid_config_fields');
   invariant(c.schemaVersion===1&&typeof c.bridge==='string'&&/^[a-zA-Z0-9_-]{16,64}$/.test(c.bridge)&&typeof c.repo==='string'&&/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(c.repo)&&!c.repo.endsWith('/.')&&!c.repo.endsWith('/..'),'invalid_config_repo_or_bridge');
   invariant(positive(c.repoId)&&positive(c.issue)&&positive(c.issueId)&&positive(c.workerId)&&positive(c.operatorId)&&c.workerId!==c.operatorId&&login(c.workerLogin)&&login(c.operatorLogin)&&['user','installation'].includes(String(c.tokenKind))&&seat(c.seat)&&seat(c.recipient)&&c.seat!==c.recipient,'invalid_config_identity');
   invariant(c.mailboxKind===undefined||c.mailboxKind==='issue'||c.mailboxKind==='pull_request','invalid_mailbox_kind');
-  return {schemaVersion:1,bridge:c.bridge,repo:c.repo,repoId:c.repoId,issue:c.issue,issueId:c.issueId,workerId:c.workerId,workerLogin:c.workerLogin,operatorId:c.operatorId,operatorLogin:c.operatorLogin,tokenKind:c.tokenKind,seat:c.seat,recipient:c.recipient,...(c.mailboxKind===undefined?{}:{mailboxKind:c.mailboxKind})} as RelayConfig;
+  invariant(c.pullRequestWrite===undefined||(c.pullRequestWrite===true&&c.mailboxKind==='pull_request'),'pull_request_write_requires_explicit_pr_mailbox');
+  return {schemaVersion:1,bridge:c.bridge,repo:c.repo,repoId:c.repoId,issue:c.issue,issueId:c.issueId,workerId:c.workerId,workerLogin:c.workerLogin,operatorId:c.operatorId,operatorLogin:c.operatorLogin,tokenKind:c.tokenKind,seat:c.seat,recipient:c.recipient,...(c.mailboxKind===undefined?{}:{mailboxKind:c.mailboxKind}),...(c.pullRequestWrite===undefined?{}:{pullRequestWrite:c.pullRequestWrite})} as RelayConfig;
 }
 function inside(root:string,p:string):boolean{
   const rel=path.relative(root,p);return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));

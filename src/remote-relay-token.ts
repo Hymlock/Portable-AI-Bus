@@ -90,8 +90,9 @@ function tokenValue(x:unknown,appId:number):x is string{
 }
 function requestedScope(c:RelayConfig):Record<string,string>{
   // A dedicated PR mailbox needs PR read to resolve its resource on GitHub;
+  // writing a PR-conversation comment can also require explicit PR write.
   // issue-only configs must not acquire this permission.
-  return {metadata:'read',issues:'write',...(c.mailboxKind==='pull_request'?{pull_requests:'read'}:{})};
+  return {metadata:'read',issues:'write',...(c.mailboxKind==='pull_request'?{pull_requests:c.pullRequestWrite===true?'write':'read'}:{})};
 }
 function scopeIsNarrow(x:unknown,expected:Record<string,string>):boolean{
   const p=object(x);return !!p&&Object.keys(p).length===Object.keys(expected).length&&
