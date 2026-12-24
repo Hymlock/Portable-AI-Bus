@@ -55,7 +55,7 @@ export class TalentPlaybooks{
   const t=this.catalog.search().results.find(x=>x.id===talentId);need(t,'playbook_talent_not_enrolled');
   if(t.credits<=0||t.assessed<=0||t.accepted<=0||t.qualityRate===null||t.qualityRate<=0)return null;
   // Opaque aggregate fingerprint is historical context, not proof a procedure worked.
-  return hash(JSON.stringify({id:t.id,credits:t.credits,assessed:t.assessed,accepted:t.accepted,qualityRate:t.qualityRate,acceptedRate:t.acceptedRate,validRejections:t.validRejections,validHolds:t.validHolds,corrections:t.corrections,sourceCount:t.sourceCount}));
+  return hash(JSON.stringify({id:t.id,credits:t.credits,assessed:t.assessed,accepted:t.accepted,qualityRate:t.qualityRate,acceptedRate:t.acceptedRate,validRejections:t.validRejections,validHolds:t.validHolds,corrections:t.corrections,sourceCount:t.sourceCount,...(t.demeritCount>0?{grossCredits:t.grossCredits,demerits:t.demerits,demeritCount:t.demeritCount,netScore:t.netScore,demeritRate:t.demeritRate}:{})}));
  }
  approve(file:string,expectedSha256:string,previousSha256:string|null,backed:boolean,confirmed:boolean){
   need(confirmed===true&&digest(expectedSha256)&&(previousSha256===null||digest(previousSha256))&&path.isAbsolute(file)&&typeof backed==='boolean','playbook_explicit_approval_required');

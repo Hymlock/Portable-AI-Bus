@@ -8,7 +8,7 @@ import {assertPrivateActivationDirectory} from './relay-activate';
 import {execFileSync} from 'node:child_process';
 
 type Template={schemaVersion:1;id:string;name:string;role:string;skills:string[]};
-type Reputation={specialistId:string;credits:number;assessed:number;accepted:number;qualityRate:number|null;acceptedRate:number|null;validRejections:number;validHolds:number;corrections:number;ledgerSha256:string;ledgerSequence:number;ledgerGenerationSha256:string|null};
+type Reputation={specialistId:string;credits:number;grossCredits:number;demerits:number;demeritCount:number;netScore:number;assessed:number;accepted:number;qualityRate:number|null;acceptedRate:number|null;validRejections:number;validHolds:number;corrections:number;ledgerSha256:string;ledgerSequence:number;ledgerGenerationSha256:string|null};
 type Source=Omit<Reputation,'specialistId'>&{key:string;talentId:string};
 type Talent={template:Template;templateSha256:string;enrolledAt:string};
 type LinkPin={key:string;talentId:string;policySha256:string;active:boolean};
@@ -38,11 +38,17 @@ function template(value:unknown):Template{
  return{schemaVersion:1,id:x.id,name:x.name,role:x.role,skills:[...x.skills].sort()};
 }
 function quality(x:unknown):x is number|null{return x===null||(typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100&&Math.abs(Math.round(x*100)-x*100)<1e-7);}
+const legacyReputationFields=['specialistId','credits','assessed','accepted','qualityRate','acceptedRate','validRejections','validHolds','corrections','ledgerSha256','ledgerSequence','ledgerGenerationSha256'];
+const debitFields=['grossCredits','demerits','demeritCount','netScore'];
 function verifiedSummary(value:unknown,profileId:string):Reputation{
- const x=obj(value);
- need(exact(x,['specialistId','credits','assessed','accepted','qualityRate','acceptedRate','validRejections','validHolds','corrections','ledgerSha256','ledgerSequence','ledgerGenerationSha256'])&&x.specialistId===profileId&&slug(x.specialistId)&&count(x.credits)&&count(x.assessed)&&count(x.accepted)&&count(x.validRejections)&&count(x.validHolds)&&count(x.corrections)&&count(x.ledgerSequence)&&digest(x.ledgerSha256)&&(x.ledgerGenerationSha256===null||digest(x.ledgerGenerationSha256))&&quality(x.qualityRate)&&quality(x.acceptedRate),'talent_unverified_reputation_schema');
- need(x.accepted+x.validRejections+x.validHolds===x.assessed&&x.credits<=100*x.assessed&&x.ledgerSequence>=x.assessed+x.corrections,'talent_reputation_inconsistent');
- need((x.ledgerSequence===0||x.ledgerGenerationSha256!==null)&&(x.assessed===0?x.qualityRate===null&&x.acceptedRate===null:x.qualityRate!==null&&x.acceptedRate===Math.round(10000*x.accepted/x.assessed)/100),'talent_reputation_rate_inconsistent');
+ const raw=obj(value);
+ // Old snapshots predate demerits; normalize only the exact legacy schema.
+ // A partial new schema or arbitrary extra fields are never silently accepted.
+ const x=exact(raw,legacyReputationFields)?{...raw,grossCredits:raw.credits,demerits:0,demeritCount:0,netScore:raw.credits}:raw;
+ need(exact(x,[...legacyReputationFields,...debitFields])&&x.specialistId===profileId&&slug(x.specialistId)&&count(x.credits)&&count(x.grossCredits)&&count(x.demerits)&&count(x.demeritCount)&&count(x.netScore)&&count(x.assessed)&&count(x.accepted)&&count(x.validRejections)&&count(x.validHolds)&&count(x.corrections)&&count(x.ledgerSequence)&&digest(x.ledgerSha256)&&(x.ledgerGenerationSha256===null||digest(x.ledgerGenerationSha256))&&quality(x.qualityRate)&&quality(x.acceptedRate),'talent_unverified_reputation_schema');
+ const awards=x.accepted+x.validRejections+x.validHolds;
+ need(awards+x.demeritCount===x.assessed&&x.grossCredits<=100*awards&&x.demerits>=x.demeritCount&&x.demerits<=25*x.demeritCount&&x.netScore===Math.max(0,x.grossCredits-x.demerits)&&x.credits===x.netScore&&x.ledgerSequence>=x.assessed+x.corrections,'talent_reputation_inconsistent');
+ need((x.ledgerSequence===0||x.ledgerGenerationSha256!==null)&&(x.assessed===0?x.qualityRate===null&&x.acceptedRate===null:x.qualityRate!==null&&x.qualityRate<=Math.round(10000*awards/x.assessed)/100&&x.acceptedRate===Math.round(10000*x.accepted/x.assessed)/100),'talent_reputation_rate_inconsistent');
  return x as Reputation;
 }
 function missing(e:unknown){return(e as NodeJS.ErrnoException)?.code==='ENOENT';}
@@ -92,8 +98,9 @@ async function localReputation(root:string,profileId:string):Promise<Reputation>
 }
 function aggregate(t:Talent,sources:Source[]){
  const mine=sources.filter(s=>s.talentId===t.template.id),sum=(f:(s:Source)=>number)=>mine.reduce((n,s)=>n+f(s),0);
- const assessed=sum(s=>s.assessed),credits=sum(s=>s.credits),accepted=sum(s=>s.accepted);
- return{...t.template,credits,assessed,accepted,qualityRate:assessed?Math.round(100*sum(s=>(s.qualityRate??0)*s.assessed)/assessed)/100:null,
+ const assessed=sum(s=>s.assessed),grossCredits=sum(s=>s.grossCredits),demerits=sum(s=>s.demerits),demeritCount=sum(s=>s.demeritCount),accepted=sum(s=>s.accepted);
+ const netScore=Math.max(0,grossCredits-demerits);
+ return{...t.template,credits:netScore,grossCredits,demerits,demeritCount,netScore,demeritRate:assessed?Math.round(10000*demeritCount/assessed)/100:null,assessed,accepted,qualityRate:assessed?Math.round(100*sum(s=>(s.qualityRate??0)*s.assessed)/assessed)/100:null,
  acceptedRate:assessed?Math.round(10000*accepted/assessed)/100:null,validRejections:sum(s=>s.validRejections),validHolds:sum(s=>s.validHolds),corrections:sum(s=>s.corrections),sourceCount:mine.length,unit:'virtual production points; no money/quota/authority'};
 }
 export class TalentDirectory{
@@ -105,12 +112,14 @@ export class TalentDirectory{
   const x=obj(db);need((exact(x,['version','talents','sources'])||exact(x,['version','talents','sources','links']))&&x.version===1&&Array.isArray(x.talents)&&x.talents.length<=MAX_TALENTS&&Array.isArray(x.sources)&&x.sources.length<=MAX_SOURCES,'talent_registry_invalid');
   const ids=new Set<string>(),keys=new Set<string>();
   for(const raw of db.talents){const r=obj(raw);need(exact(r,['template','templateSha256','enrolledAt'])&&digest(r.templateSha256)&&date(r.enrolledAt),'talent_registry_invalid');const t=template(r.template);need(same(t,r.template)&&!ids.has(t.id),'talent_registry_duplicate_or_noncanonical');ids.add(t.id);}
-  for(const raw of db.sources){
+  for(const [index,raw] of db.sources.entries()){
    const x=obj(raw);
-   need(exact(x,['key','talentId','credits','assessed','accepted','qualityRate','acceptedRate','validRejections','validHolds','corrections','ledgerSha256','ledgerSequence','ledgerGenerationSha256'])&&digest(x.key)&&slug(x.talentId)&&ids.has(x.talentId)&&!keys.has(x.key),'talent_registry_source_invalid');
+   need(digest(x.key)&&slug(x.talentId)&&ids.has(x.talentId)&&!keys.has(x.key),'talent_registry_source_invalid');
    keys.add(x.key);
-   const {key:_key,talentId:_talent,...reputation}=x;
-   verifiedSummary({specialistId:'valid-id',...reputation},'valid-id');
+   const {key,talentId,...reputation}=x;
+   need(!Object.hasOwn(reputation,'specialistId'),'talent_registry_source_invalid');
+   const {specialistId:_id,...normalized}=verifiedSummary({specialistId:'valid-id',...reputation},'valid-id');
+   db.sources[index]={key,talentId,...normalized};
   }
   const linked=new Set<string>();
   need(db.links===undefined||(Array.isArray(db.links)&&db.links.length<=MAX_SOURCES),'talent_link_registry_invalid');
@@ -266,7 +275,7 @@ export class TalentDirectory{
    const results=db.talents.filter(({template:t})=>(!filter.role||t.role===filter.role)&&skills.every(s=>t.skills.includes(s))&&(!q||[t.id,t.name,t.role,...t.skills].some(v=>v.toLowerCase().includes(q)))).map(t=>aggregate(t,db.sources));
    const qualitySort=(a:typeof results[number],b:typeof results[number])=>(b.qualityRate??-1)-(a.qualityRate??-1);
    results.sort((a,b)=>(rank==='credits'?(b.credits-a.credits||qualitySort(a,b)):(qualitySort(a,b)||b.credits-a.credits))||b.assessed-a.assessed||a.id.localeCompare(b.id));
-   return{rankBy:rank,notice:'Credits indicate cumulative earned volume; qualityRate is sample-weighted percent over active awards, not proof of future quality. Consider assessed count and matching role.',results};
+   return{rankBy:rank,notice:'Credits rank net cumulative gross awards minus demerits (floor zero across all linked sources); qualityRate is sample-weighted percent over active assessments, with demerits counted as zero quality. Neither proves future quality. Consider assessed count and matching role.',results};
   });
  }
  select(talentId:string,targetRoot:string,newProfileId:string){

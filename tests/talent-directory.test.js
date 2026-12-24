@@ -31,7 +31,20 @@ function fixture(t){
    const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,artifactProofId:proof.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review',confirm:true});
    return {award,e,task};
   }
-  return{root,bus,rewards,award,profile,memory};
+  async function demerit(points=10){
+   await rewards.configure({active:true,reviewers:['reviewer','lead'],demeritsEnabled:true,confirm:true});
+   const reason='Private performance reason: missed required continuity.',lesson='Private coaching text: inspect end and start frames.';
+   const artifact='artifact-'+crypto.randomUUID()+'.txt',body='actual independently inspected negative result';
+   fs.writeFileSync(path.join(root,artifact),body);const artifactSha256=hash(body);
+   const task=await bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Review',body:'Inspect this fixture.'});
+   const proof=await bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:'+artifact,statement:'sha256:'+artifactSha256});
+   await wait();await bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
+   const e=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+revision.sha256,statement:'review:relayed-ai:revise'});
+   const negative=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:negative:artifact:sha256:'+artifactSha256+':revision:'+revision.sha256,statement:'demerit:avoidable:'+points+':'+hash(JSON.stringify([reason,lesson]))});
+   const award=await rewards.demerit({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,artifactProofId:proof.id,specialistRevision:revision.sha256,negativeEvidenceId:negative.id,demeritPoints:points,reason,lesson});
+   return{award,reason,lesson,negative};
+  }
+  return{root,bus,rewards,award,demerit,profile,memory};
  }
  return{temp,dir,catalog,enroll,project};
 }
@@ -137,4 +150,34 @@ test('catalog refresh failure is pending-sync after committed specialist payout;
  assert.equal((await f.catalog.syncLinkedProject(a.root,'critic')).results[0].credits,90);
  const correction=await a.rewards.correct({awardSha256:first.award.sha256,reviewer:'lead',reason:'correct prior award',confirm:true});
  assert.equal(correction.talentSync,'synced');assert.equal(f.catalog.search().results[0].credits,0);
+});
+
+test('legacy catalog migration, actual standing demerit from zero-earning project ranks global net and correction refreshes',async t=>{
+ const f=fixture(t);f.enroll(baseTemplate);f.enroll({...baseTemplate,id:'alternative-critic',name:'Alternative Critic'});
+ const a=await f.project('earned'),b=await f.project('debit'),c=await f.project('other');
+ await f.catalog.linkProject(baseTemplate.id,a.root,'critic',true);await a.award(18);
+ const state=path.join(f.dir,'registry.json'),legacy=JSON.parse(fs.readFileSync(state,'utf8'));
+ for(const source of legacy.sources)for(const field of ['grossCredits','demerits','demeritCount','netScore'])delete source[field];
+ fs.writeFileSync(state,JSON.stringify(legacy));
+ const old=f.catalog.search().results[0];assert.equal(old.grossCredits,90);assert.equal(old.demerits,0);assert.equal(old.netScore,90);
+ assert.equal((await f.catalog.syncLinkedProject(a.root,'critic')).results[0].status,'unchanged');
+ await f.catalog.linkProject(baseTemplate.id,b.root,'critic',true);
+ await f.catalog.linkProject('alternative-critic',c.root,'critic',true);await c.award(12);
+ const {TalentPlaybooks}=require('../dist/talent-playbooks'),playbook=new TalentPlaybooks(f.catalog);
+ const lesson={schemaVersion:1,talentId:baseTemplate.id,id:'check-continuity',skills:['continuity'],title:'Continuity check',applicability:'For continuity.',procedure:['Check each cut.'],limitations:'Validate intent.'};
+ const lessonPath=path.join(f.temp,'lesson.json'),lessonRaw=JSON.stringify(lesson);fs.writeFileSync(lessonPath,lessonRaw);
+ playbook.approve(lessonPath,hash(lessonRaw),null,true,true);
+ assert.equal(playbook.search(baseTemplate.id,['continuity'])[0].reputationSnapshotMatchesCurrent,true);
+ const negative=await b.demerit(10);assert.equal(negative.award.talentSync,'synced');
+ assert.equal((await b.rewards.show('specialist:critic')).netScore,0);
+ const standings=f.catalog.search().results;
+ assert.equal(standings[0].id,'alternative-critic');
+ const x=standings[1];assert.equal(x.id,baseTemplate.id);assert.equal(x.grossCredits,90);assert.equal(x.demerits,10);assert.equal(x.demeritCount,1);assert.equal(x.netScore,80);assert.equal(x.credits,80);assert.equal(x.qualityRate,45);assert.equal(x.demeritRate,50);
+ assert.equal(playbook.search(baseTemplate.id,['continuity'])[0].reputationSnapshotMatchesCurrent,false);
+ const raw=fs.readFileSync(state,'utf8');for(const value of [negative.reason,negative.lesson,negative.negative.id,b.root,b.memory])assert.equal(raw.includes(value),false);
+ const corrected=await b.rewards.correct({awardSha256:negative.award.sha256,reviewer:'lead',reason:'Independent correction',confirm:true});
+ assert.equal(corrected.talentSync,'synced');
+ const final=f.catalog.search().results[0];assert.equal(final.id,baseTemplate.id);assert.equal(final.netScore,90);assert.equal(final.demerits,0);assert.equal(final.demeritCount,0);assert.equal(final.demeritRate,0);assert.equal(final.corrections,1);
+ // Prior playbook provenance is still historical, not silently recertified after correction.
+ assert.equal(playbook.search(baseTemplate.id,['continuity'])[0].reputationSnapshotMatchesCurrent,false);
 });
