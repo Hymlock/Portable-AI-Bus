@@ -936,3 +936,37 @@ test('mutating runner-result and lifecycle timestamps cannot promote; honest pos
   const runVerified = await mailbox.evidence.promote(runClaim.id, runObserved);
   assert.equal(runVerified.trust, 'verified');
 });
+
+test('non-Git artifact proof binds exact claim bytes and independently issuing reviewer', async t=>{
+ const {mailboxRoot,mailbox,assigned}=await mailboxHarness(t,'media/clip.bin','fixture animation bytes');
+ const {createHash}=require('node:crypto'),sha=createHash('sha256').update('fixture animation bytes').digest('hex');
+ const record=await mailbox.recordEvidence({agent:'grok',workId:assigned.seq,subject:'artifact:media/clip.bin',statement:'sha256:'+sha});
+ await assert.rejects(mailbox.promoteEvidence({agent:'grok',id:record.id,kind:'artifact-digest'}),/independent issuing reviewer/);
+ await assert.rejects(mailbox.promoteEvidence({agent:'unknown',id:record.id,kind:'artifact-digest'}));
+ await new Promise(r=>setTimeout(r,10));
+ const proof=await mailbox.promoteEvidence({agent:'claude',id:record.id,kind:'artifact-digest'});
+ assert.equal(proof.trust,'verified');assert.equal(proof.verifier.inputIdentity,sha);
+ assert.deepEqual(proof.verifier.observed,{recordId:record.id,workId:assigned.seq,relativePath:'media/clip.bin',sha256:sha,bytes:23,observedAt:proof.verifier.observed.observedAt,reviewer:'claude'});
+ const bad=await mailbox.recordEvidence({agent:'grok',workId:assigned.seq,subject:'artifact:media/clip.bin',statement:'review:beautiful'});
+ await assert.rejects(mailbox.promoteEvidence({agent:'claude',id:bad.id,kind:'artifact-digest'}),/artifact path/);
+ await fs.writeFile(path.join(mailboxRoot,'media','clip.bin'),'replacement');
+ await assert.rejects(mailbox.promoteEvidence({agent:'claude',id:record.id,kind:'artifact-digest'}),/artifact evidence mismatch/);
+});
+test('artifact verifier refuses traversal, hidden runtime, symlink/hardlink and cross-record observations',async t=>{
+ const {observeArtifactDigest}=require('../dist/evidence.js'),{createHash}=require('node:crypto');
+ const sha=createHash('sha256').update('fixture').digest('hex');
+ await writeRepoFile(root,'media/clip.bin','fixture');
+ const claim=async subject=>store.record({workId:1,subject:'artifact:'+subject,statement:'sha256:'+sha,recordedBy:'grok'});
+ for(const p of ['../outside','C:/outside','.ai-bus/runtime/mailbox/evidence.json','media/clip.bin:stream','media/credentials.json']){
+   const rec=await claim(p);
+   await assert.rejects(observeArtifactDigest(root,rec,'claude'),/artifact path/);
+ }
+ await fs.link(path.join(root,'media/clip.bin'),path.join(root,'media/linked.bin'));
+ const link=await claim('media/linked.bin');
+ await assert.rejects(observeArtifactDigest(root,link,'claude'),/artifact path/);
+ await fs.unlink(path.join(root,'media/linked.bin'));
+ const first=await claim('media/clip.bin'),other=await claim('media/clip.bin');
+ await new Promise(r=>setTimeout(r,10));
+ const observation=await observeArtifactDigest(root,first,'claude');
+ await assert.rejects(store.promote(other.id,observation),/artifact evidence mismatch/);
+});

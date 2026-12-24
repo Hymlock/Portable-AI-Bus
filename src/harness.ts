@@ -434,7 +434,7 @@ export class HarnessServer {
       { name: 'mailbox_claim', description: 'Hold existing workspace paths now after conflict checks; success is final and requires no acceptance step.', inputSchema: object({ agent, paths, why: { type: 'string' } }, ['agent', 'paths', 'why']) },
       { name: 'mailbox_release', description: 'Release exact paths, or all claims when paths is omitted.', inputSchema: object({ agent, paths }, ['agent']) },
       { name: 'mailbox_record_evidence', description: 'Record an UNTRUSTED evidence claim keyed to mailbox work. This is not verification.', inputSchema: object({ agent, subject: { type: 'string' }, statement: { type: 'string' }, workId: { type: 'integer', minimum: 1 } }, ['agent', 'subject', 'statement']) },
-      { name: 'mailbox_promote_evidence', description: 'Observe the world and promote an evidence claim. The caller names a verifier kind; it cannot supply the observation.', inputSchema: object({ agent, id: { type: 'string' }, kind: { type: 'string', enum: ['commit-diff', 'runner-result', 'lifecycle-transition'] }, invocation: { type: 'string' }, transition: { type: 'string' } }, ['agent', 'id', 'kind']) },
+      { name: 'mailbox_promote_evidence', description: 'Observe the world and promote an evidence claim. The caller names a verifier kind; it cannot supply the observation.', inputSchema: object({ agent, id: { type: 'string' }, kind: { type: 'string', enum: ['commit-diff', 'runner-result', 'lifecycle-transition', 'artifact-digest'] }, invocation: { type: 'string' }, transition: { type: 'string' } }, ['agent', 'id', 'kind']) },
       { name: 'mailbox_list_evidence', description: 'List evidence records, optionally filtered to one mailbox work sequence.', inputSchema: object({ workId: { type: 'integer', minimum: 1 } }) },
       { name: 'reward_status', description: 'Read standing virtual reward settlement policy and bounded project balances. No money or new authority.', inputSchema: object({}) },
       { name: 'reward_configure', description: 'Operator-only: explicitly activate or pause automatic virtual reward settlement for approved independent registered reviewers. No real money.', inputSchema: object({ active: { type: 'boolean' }, reviewers: { oneOf: [{ const: 'all-registered' }, { type: 'array', items: agent, minItems: 1, maxItems: 64 }] }, expectedPolicySha256: { type: 'string' }, confirm: { const: true } }, ['active', 'confirm']) },
@@ -829,8 +829,8 @@ export class HarnessServer {
         });
       case 'mailbox_promote_evidence': {
         const kind = requireString(input.kind, 'kind', 40);
-        if (kind !== 'commit-diff' && kind !== 'runner-result' && kind !== 'lifecycle-transition') {
-          throw new InputValidationError('kind must be commit-diff, runner-result, or lifecycle-transition.');
+        if (kind !== 'commit-diff' && kind !== 'runner-result' && kind !== 'lifecycle-transition' && kind !== 'artifact-digest') {
+          throw new InputValidationError('kind must be commit-diff, runner-result, lifecycle-transition, or artifact-digest.');
         }
         return this.mailbox.promoteEvidence({
           agent: this.authorizedAgent(principal, input.agent),

@@ -12,6 +12,7 @@ import {
   VerifierKind,
   currentEvidence,
   isVerifierKind,
+  observeArtifactDigest,
   observeCommitDiff,
   observeLifecycle,
   observeRunnerResult
@@ -1149,6 +1150,24 @@ export class MailboxStore {
       throw new EvidencePromotionError(`unknown verifier kind: ${String(input.kind)}`);
     }
     const record = await this.evidence.get(input.id);
+    if(input.kind==='artifact-digest'){
+      const state=await this.loadState();
+      this.assertSeated(state,input.agent,'artifact reviewer');
+      this.assertSeated(state,record.recordedBy,'artifact claimant');
+      const messagePath=await this.findMessagePathUnsafe(record.workId);
+      const work=messagePath?await this.readTolerant(messagePath):undefined;
+      if(!work || work.supersededBy || !['task','handoff'].includes(work.kind) || work.to!==record.recordedBy ||
+         work.from!==input.agent || input.agent===record.recordedBy) throw new EvidencePromotionError('artifact requires current assignment and independent issuing reviewer');
+      const observation=await observeArtifactDigest(this.paths.root,record,input.agent);
+      const currentState=await this.loadState();
+      this.assertSeated(currentState,input.agent,'artifact reviewer');
+      this.assertSeated(currentState,record.recordedBy,'artifact claimant');
+      const latest=await this.findMessagePathUnsafe(record.workId);
+      const current=latest?await this.readTolerant(latest):undefined;
+      if(!current||current.supersededBy||current.from!==work.from||current.to!==work.to||current.kind!==work.kind)
+        throw new EvidencePromotionError('artifact assignment changed during observation');
+      return this.evidence.promote(record.id,observation);
+    }
     const verifier = await this.observeVerifier(record, input);
     return this.evidence.promote(record.id, verifier);
   }
@@ -4157,7 +4176,7 @@ async function runCli(argv = process.argv.slice(2)) {
     }
     case 'promote-evidence': {
       const kind = stringArg(args, 'kind', true);
-      if (!isVerifierKind(kind)) throw new Error(`--kind must be one of ${['commit-diff', 'runner-result', 'lifecycle-transition'].join(', ')}`);
+      if (!isVerifierKind(kind)) throw new Error(`--kind must be one of ${['commit-diff', 'runner-result', 'lifecycle-transition', 'artifact-digest'].join(', ')}`);
       const record = await store.promoteEvidence({
         agent: stringArg(args, 'agent', true),
         id: stringArg(args, 'id', true),

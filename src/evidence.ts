@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import { constants } from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -29,7 +30,7 @@ const execFileAsync = promisify(execFile);
  */
 
 export type EvidenceTrust = 'untrusted' | 'verified';
-export type VerifierKind = 'commit-diff' | 'runner-result' | 'lifecycle-transition';
+export type VerifierKind = 'commit-diff' | 'runner-result' | 'lifecycle-transition' | 'artifact-digest';
 
 export type EvidenceRecord = {
   id: string;
@@ -93,7 +94,8 @@ export type LifecycleObserved = {
   eventAt: string;
 };
 
-export type ObservedPayload = CommitDiffObserved | RunnerResultObserved | LifecycleObserved;
+export type ArtifactDigestObserved = { recordId: string; workId: number; relativePath: string; sha256: string; bytes: number; observedAt: string; reviewer: string };
+export type ObservedPayload = CommitDiffObserved | RunnerResultObserved | LifecycleObserved | ArtifactDigestObserved;
 
 /** Kept so existing named kinds remain addressable. They are not a promote payload. */
 export type CommitDiffVerifier = { kind: 'commit-diff' } & CommitDiffObserved;
@@ -101,7 +103,7 @@ export type RunnerResultVerifier = { kind: 'runner-result' } & RunnerResultObser
 export type LifecycleVerifier = { kind: 'lifecycle-transition' } & LifecycleObserved;
 export type VerifierInput = CommitDiffVerifier | RunnerResultVerifier | LifecycleVerifier;
 
-export const VERIFIER_KINDS: readonly VerifierKind[] = ['commit-diff', 'runner-result', 'lifecycle-transition'];
+export const VERIFIER_KINDS: readonly VerifierKind[] = ['commit-diff', 'runner-result', 'lifecycle-transition', 'artifact-digest'];
 
 export const PLAIN_OBJECT_REFUSAL = 'a plain object is not an observation';
 export const STALE_COMMIT_REFUSAL =
@@ -586,6 +588,13 @@ function evaluateVerifier(
   if (!isAuthenticObservation(observation)) {
     return { ok: false, reason: PLAIN_OBJECT_REFUSAL };
   }
+  if (observation.kind === 'artifact-digest') {
+    const o = observation.observed as ArtifactDigestObserved;
+    if (o.recordId !== record.id || o.workId !== record.workId || o.reviewer === record.recordedBy ||
+        record.subject !== 'artifact:' + o.relativePath || record.statement !== 'sha256:' + o.sha256 ||
+        !isAfterClaim(o.observedAt, record.createdAt)) return {ok:false,reason:'artifact evidence mismatch or stale observation'};
+    return {ok:true};
+  }
   if (observation.kind === 'runner-result') {
     const observed = observation.observed as RunnerResultObserved;
     if (!observed.ok || observed.exitCode !== 0) {
@@ -633,6 +642,7 @@ export function isAfterClaim(eventAt: string | undefined, claimAt: string): bool
 }
 
 function observationIdentity(observation: BusObservation): string {
+  if(observation.kind === 'artifact-digest') return (observation.observed as ArtifactDigestObserved).sha256;
   if (observation.kind === 'commit-diff') {
     return (observation.observed as CommitDiffObserved).sha;
   }
@@ -888,4 +898,48 @@ function escapeText(value: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+// Digest identity only: no claim of artistically correct, newly generated, or safe media.
+// Never read outside the project's explicit regular artifact path, nor hidden/private runtime.
+export async function observeArtifactDigest(root:string, record:EvidenceRecord, reviewer:string):Promise<BusObservation> {
+  const refuse=()=>new EvidencePromotionError('artifact path, size, identity or claim refused');
+  if(!record.subject.startsWith('artifact:') || !/^sha256:[0-9a-f]{64}$/.test(record.statement) ||
+     !reviewer || reviewer===record.recordedBy) throw refuse();
+  const relativePath=record.subject.slice(9), parts=relativePath.split('/');
+  if(!parts.length || parts.some(p=>!p || p.startsWith('.') || p.endsWith('.') || p.endsWith(' ') ||
+     /[\\:\x00-\x1f<>|"*?]/.test(p) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p) ||
+     /^(?:credentials?|secrets?|tokens?|private|node_modules)(?:\.|$)/i.test(p) || /\.(?:pem|key|pfx|p12|env)$/i.test(p))) throw refuse();
+  const base=await fs.realpath(root);
+  const target=path.join(base,...parts);
+  const maxBytes=2*1024*1024*1024;
+  const checkPath=async()=>{
+    let cursor=base;
+    for(let i=0;i<parts.length;i++){
+      cursor=path.join(cursor,parts[i]); const st=await fs.lstat(cursor);
+      if(st.isSymbolicLink() || (i===parts.length-1 ? !st.isFile()||st.nlink!==1 : !st.isDirectory())) throw refuse();
+    }
+    const actual=await fs.realpath(target);
+    if(path.relative(base,actual).split(path.sep).join('/')!==relativePath) throw refuse();
+    return fs.lstat(target,{bigint:true});
+  };
+  try{
+    const first=await checkPath();
+    if(first.size>BigInt(maxBytes))throw refuse();
+    const file=await fs.open(target,constants.O_RDONLY | (constants.O_NOFOLLOW??0));
+    try{
+      const same=(a:typeof first,b:typeof first)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs&&a.nlink===b.nlink;
+      const opened=await file.stat({bigint:true});
+      if(!opened.isFile()||!same(first,opened))throw refuse();
+      const hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);
+      let bytes=0;
+      while(bytes<Number(first.size)){
+        const {bytesRead}=await file.read(buffer,0,Math.min(buffer.length,Number(first.size)-bytes),bytes);
+        if(!bytesRead)throw refuse();
+        hash.update(buffer.subarray(0,bytesRead));bytes+=bytesRead;
+      }
+      if(!same(opened,await file.stat({bigint:true}))||!same(opened,await checkPath()))throw refuse();
+      return mintObservation('artifact-digest',{recordId:record.id,workId:record.workId,relativePath,sha256:hash.digest('hex'),bytes,observedAt:nowIso(),reviewer});
+    }finally{await file.close();}
+  }catch{throw refuse();}
 }
