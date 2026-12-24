@@ -1,0 +1,100 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+require('./helpers/require-fresh-dist')();
+const {TalentDirectory}=require('../dist/talent-directory');
+const {RewardAccounts}=require('../dist/reward-accounts');
+const {MailboxStore}=require('../dist/mailbox');
+const {ProjectSpecialists}=require('../dist/project-specialists');
+const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
+const wait=()=>new Promise(resolve=>setTimeout(resolve,15));
+const baseTemplate={schemaVersion:1,id:'cinema-critic',name:'Cinematic Critic',role:'cinematic-production',skills:['visual-review','continuity']};
+function fixture(t){
+ const temp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'pab-talent-fixture-')));
+ t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:50}));
+ const dir=path.join(temp,'catalog'),catalog=new TalentDirectory(dir);
+ function enroll(value){const bytes=JSON.stringify(value),file=path.join(temp,'template-'+crypto.randomUUID()+'.json');fs.writeFileSync(file,bytes);return catalog.enroll(file,hash(bytes),true);}
+ async function project(name){
+  const root=path.join(temp,name);fs.mkdirSync(root);
+  const bus=new MailboxStore(root);await bus.ensureInitialized(['lead','worker','reviewer']);
+  const memory='Private fixture memory never shared: personal confidential note';
+  fs.writeFileSync(path.join(root,'private-memory.txt'),memory);
+  const profile={id:'critic',name:'Local specialist',role:'Private project-specific role with protected references',authority:'review-recommendation',restartTemplate:'Private project restart content',memory:{path:'private-memory.txt',sha256:hash(memory)}};
+  const bytes=JSON.stringify(profile);fs.writeFileSync(path.join(root,'profile.json'),bytes);
+  const specialist=new ProjectSpecialists(root),revision=specialist.enroll('profile.json',hash(bytes),null,true);
+  const rewards=new RewardAccounts(root);
+  async function award(quality=18){
+   const artifact='artifact-'+crypto.randomUUID()+'.txt',body='actual independently inspected artifact';
+   fs.writeFileSync(path.join(root,artifact),body);const artifactSha256=hash(body);
+   const task=await bus.send({from:'lead',to:'worker',kind:'task',subject:'Review',body:'Inspect this fixture.'});
+   const e=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+revision.sha256,statement:'review:relayed-ai:accept'});
+   await wait();
+   const c=await bus.complete({scope:'step',actor:'worker',summary:'review complete',evidence:['#'+task.seq]});
+   await bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
+   await specialist.recordReview({id:'critic',revisionSha256:revision.sha256,artifactPath:artifact,artifactSha256,workId:task.seq,evidenceId:e.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
+   const award=await rewards.award({account:'specialist:critic',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,specialistRevision:revision.sha256,disposition:'accepted',rubric:{outcome:35,evidence:25,quality,efficiency:12},reason:'independent review',confirm:true});
+   return {award,e,task};
+  }
+  return{root,bus,rewards,award,profile,memory};
+ }
+ return{temp,dir,catalog,enroll,project};
+}
+test('sanitized reusable template enrollment, no memory/authority/provider fields, exact pin and clean selection',t=>{
+ const f=fixture(t);
+ assert.deepEqual(f.catalog.search().results,[]);assert.equal(fs.existsSync(f.dir),false);
+ for(const extra of [{memory:{path:'private',sha256:'0'.repeat(64)}},{authority:'release'},{provider:'credential'},{credits:999999}]){
+  assert.throws(()=>f.enroll({...baseTemplate,...extra}),/sanitized/);
+ }
+ assert.throws(()=>f.enroll({...baseTemplate,role:'https://invalid.local/private'}),/sanitized/);
+ assert.throws(()=>f.enroll({...baseTemplate,id:'gpt-6-specialist'}),/sanitized/);
+ assert.equal(f.enroll(baseTemplate).status,'enrolled');assert.equal(f.enroll(baseTemplate).status,'already-enrolled');
+ assert.throws(()=>f.enroll({...baseTemplate,skills:['different-skill']}),/identity_template_conflict/);
+ const exported=f.catalog.exportTemplate(baseTemplate.id);
+ assert.deepEqual(exported.skills,['continuity','visual-review']);assert.equal('credits' in exported,false);
+ const target=path.join(f.temp,'target');fs.mkdirSync(target);
+ const selected=f.catalog.select(baseTemplate.id,target,'fresh-critic');
+ assert.equal(selected.status,'selection-only');assert.equal(selected.profile.authority,'advisory');
+ assert.equal('memory' in selected.profile,false);assert.equal('restartTemplate' in selected.profile,false);assert.equal(fs.existsSync(path.join(target,'.ai-bus')),false);
+ fs.mkdirSync(path.join(target,'.ai-bus','runtime','project-specialists','fresh-critic'),{recursive:true});
+ assert.throws(()=>f.catalog.select(baseTemplate.id,target,'fresh-critic'),/already_exists/);
+ const raw=JSON.stringify(baseTemplate),file=path.join(f.temp,'pin.json');fs.writeFileSync(file,raw);
+ assert.throws(()=>f.catalog.enroll(file,'0'.repeat(64),true),/pin_mismatch/);
+ assert.throws(()=>f.catalog.enroll(file,hash(raw),false),/confirmation/);
+});
+test('actual evidence-backed project rewards aggregated by stable source; no duplicate volume, quality rank, correction and private fields',async t=>{
+ const f=fixture(t);f.enroll(baseTemplate);f.enroll({...baseTemplate,id:'quality-critic',name:'Quality Critic'});
+ const a=await f.project('project-a'),b=await f.project('project-b'),c=await f.project('project-c');
+ const first=await f.catalog.sync(baseTemplate.id,a.root,'critic',true);
+ assert.equal(first.credits,0);assert.equal(first.qualityRate,null);assert.equal(first.assessed,0);
+ const awardA=await a.award(18);
+ const one=await f.catalog.sync(baseTemplate.id,a.root,'critic',true);
+ assert.equal(one.credits,90);assert.equal(one.qualityRate,90);
+ assert.equal((await f.catalog.sync(baseTemplate.id,a.root,'critic',true)).status,'unchanged');
+ const awardB=await b.award(12);await f.catalog.sync(baseTemplate.id,b.root,'critic',true);
+ await c.award(20);await f.catalog.sync('quality-critic',c.root,'critic',true);
+ const volume=f.catalog.search({role:'cinematic-production',skills:['continuity']}).results;
+ assert.equal(volume[0].id,baseTemplate.id);assert.equal(volume[0].credits,174);assert.equal(volume[0].qualityRate,75);assert.equal(volume[0].assessed,2);assert.equal(volume[0].sourceCount,2);
+ assert.equal(f.catalog.search({rank:'quality'}).results[0].id,'quality-critic');
+ assert.equal(f.catalog.search({role:'sound-design'}).results.length,0);
+ await assert.rejects(f.catalog.sync('quality-critic',a.root,'critic',true),/already_linked/);
+ await assert.rejects(f.catalog.sync(baseTemplate.id,a.root,'critic',false),/confirmation/);
+ // Inspect the persisted catalog, not only public result.
+ const registry=fs.readFileSync(path.join(f.dir,'registry.json'),'utf8');
+ for(const privateValue of [a.root,b.root,c.root,a.memory,a.profile.role,a.profile.restartTemplate,a.profile.memory.path,awardA.e.id,awardB.e.id])assert.equal(registry.includes(privateValue),false);
+ await a.rewards.correct({awardSha256:awardA.award.sha256,reviewer:'lead',reason:'independent correction',confirm:true});
+ const corrected=await f.catalog.sync(baseTemplate.id,a.root,'critic',true);
+ assert.equal(corrected.credits,84);assert.equal(corrected.assessed,1);assert.equal(corrected.qualityRate,60);assert.equal(corrected.corrections,1);
+ // A later verified source rollback to an earlier intact prefix still refuses.
+ const ledger=path.join(a.root,'.ai-bus','runtime','reward-accounts');
+ const latest=fs.readdirSync(ledger).filter(n=>/^(head|entry)-00002/.test(n));
+ assert.equal(latest.length,2);for(const name of latest)fs.renameSync(path.join(ledger,name),path.join(f.temp,'preserved-'+name));
+ await assert.rejects(f.catalog.sync(baseTemplate.id,a.root,'critic',true),/rollback_detected/);
+ assert.equal(f.catalog.search({query:'cinematic critic'}).results[0].credits,84);
+});
+test('registry state removal/alias and unverified arbitrary account cannot create talent reputation',async t=>{
+ const f=fixture(t);f.enroll(baseTemplate);
+ const target=path.join(f.temp,'no-ledger');fs.mkdirSync(target);
+ await assert.rejects(f.catalog.sync(baseTemplate.id,target,'critic',true));
+ assert.equal(f.catalog.search().results[0].credits,0);
+ const state=path.join(f.dir,'registry.json');fs.renameSync(state,path.join(f.temp,'registry-preserved.json'));
+ assert.throws(()=>f.catalog.search(),/state_or_marker_missing/);
+ assert.throws(()=>f.enroll({...baseTemplate,id:'second'}),/state_or_marker_missing/);
+});
