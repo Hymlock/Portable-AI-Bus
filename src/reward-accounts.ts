@@ -5,10 +5,12 @@ import {MailboxStore} from './mailbox';
 import {EvidenceStore} from './evidence';
 import {ProjectSpecialists} from './project-specialists';
 import {credentialWorkspaceKey} from './workspace-key';
-type Account=string;
-type Rubric={outcome:number;evidence:number;quality:number;efficiency:number};
-type Disposition='accepted'|'valid-rejection'|'valid-hold';
-type Award={type:'award';account:Account;reviewer:string;workerSeat:string;workId:number;evidenceId:string;evidenceRefSha256:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;points:number;reason:string};
+export type Account=string;
+export type Rubric={outcome:number;evidence:number;quality:number;efficiency:number};
+export type Disposition='accepted'|'valid-rejection'|'valid-hold';
+type AssessmentInput={account:Account;reviewer:string;workId:number;evidenceId:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;reason:string};
+type Policy={schemaVersion:1;workspace:string;generation:string;revision:number;previous:string|null;active:boolean;reviewers:'all-registered'|string[];approvedAt:string};
+type Award={type:'award';account:Account;reviewer:string;workerSeat:string;workId:number;evidenceId:string;evidenceRefSha256:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;points:number;reason:string;policySha256?:string};
 type Correction={type:'correction';account:Account;reviewer:string;reverses:string;points:number;reason:string};
 type Entry={schemaVersion:1;workspace:string;generation:string;sequence:number;previous:string|null;at:string;event:Award|Correction};
 type Stored={sha256:string;entry:Entry};
@@ -46,8 +48,8 @@ function event(x:unknown):Award|Correction{
  const r=obj(x);
  req(account(r.account)&&seat(r.reviewer)&&text(r.reason)&&r.account!=='seat:'+r.reviewer,'invalid_or_self_review');
  if(r.type==='award'){
-  exact(r,['type','account','reviewer','workerSeat','workId','evidenceId','evidenceRefSha256',...(r.specialistRevision===undefined?[]:['specialistRevision']),'disposition','rubric','points','reason']);
-  req(seat(r.workerSeat)&&r.workerSeat!==r.reviewer&&pos(r.workId)&&uuid(r.evidenceId)&&hex(r.evidenceRefSha256)&&['accepted','valid-rejection','valid-hold'].includes(String(r.disposition))&&r.points===score(r.rubric)&&((String(r.account).startsWith('specialist:')&&hex(r.specialistRevision))||(String(r.account).startsWith('seat:')&&r.specialistRevision===undefined)),'invalid_award');
+  exact(r,['type','account','reviewer','workerSeat','workId','evidenceId','evidenceRefSha256',...(r.specialistRevision===undefined?[]:['specialistRevision']),'disposition','rubric','points','reason',...(r.policySha256===undefined?[]:['policySha256'])]);
+  req((r.policySha256===undefined||hex(r.policySha256))&&seat(r.workerSeat)&&r.workerSeat!==r.reviewer&&pos(r.workId)&&uuid(r.evidenceId)&&hex(r.evidenceRefSha256)&&['accepted','valid-rejection','valid-hold'].includes(String(r.disposition))&&r.points===score(r.rubric)&&((String(r.account).startsWith('specialist:')&&hex(r.specialistRevision))||(String(r.account).startsWith('seat:')&&r.specialistRevision===undefined)),'invalid_award');
  }else{exact(r,['type','account','reviewer','reverses','points','reason']);req(r.type==='correction'&&hex(r.reverses)&&typeof r.points==='number'&&Number.isSafeInteger(r.points)&&r.points<0&&r.points>=-100,'invalid_correction');}
  return r as Award|Correction;
 }
@@ -83,6 +85,39 @@ export class RewardAccounts{
    }else{const old=awards.get(a.reverses);req(old&&old.account===a.account&&old.workerSeat!==a.reviewer&&old.points===-a.points&&!reversed.has(a.reverses),'invalid_or_duplicate_correction');reversed.add(a.reverses);}
    previous=sha256;return {sha256,entry:e as Entry};
   });
+ }
+ private policies(){
+  const l=this.ledger();if(!l)return [];
+  const files=fs.readdirSync(l.dir),names=files.filter(n=>/^policy-\d{5}-[a-f0-9]{64}\.json$/.test(n)).sort(),anchors=files.filter(n=>/^policy-head-\d{5}\.json$/.test(n)).sort();req(names.length===anchors.length&&names.length<=1000,'reward_policy_missing_or_limit');
+  let previous:string|null=null;
+  return names.map((name,i)=>{
+   const bytes=read(path.join(l.dir,name)),sha256=hash(bytes),p=obj(JSON.parse(bytes.toString('utf8'))),anchor=obj(JSON.parse(read(path.join(l.dir,anchors[i])).toString('utf8')));
+   exact(anchor,['sha256']);req(anchors[i]==='policy-head-'+String(i+1).padStart(5,'0')+'.json'&&anchor.sha256===sha256,'reward_policy_anchor_mismatch');
+   exact(p,['schemaVersion','workspace','generation','revision','previous','active','reviewers','approvedAt']);
+   req(p.schemaVersion===1&&p.workspace===this.workspace&&p.generation===l.generation&&p.revision===i+1&&p.previous===previous&&typeof p.active==='boolean'&&(p.reviewers==='all-registered'||(Array.isArray(p.reviewers)&&p.reviewers.length>0&&p.reviewers.length<=64&&p.reviewers.every(seat)&&new Set(p.reviewers).size===p.reviewers.length))&&date(p.approvedAt)&&name==='policy-'+String(i+1).padStart(5,'0')+'-'+sha256+'.json','reward_policy_integrity_failed');
+   previous=sha256;return {sha256,policy:p as Policy};
+  });
+ }
+ policyStatus(){return this.policies().at(-1)??{sha256:null,policy:{active:false,reviewers:[]}};}
+ async configure(input:{active:boolean;reviewers?:'all-registered'|string[];expectedPolicySha256?:string;confirm:boolean}){
+  req(input.confirm===true&&typeof input.active==='boolean'&&(input.expectedPolicySha256===undefined||hex(input.expectedPolicySha256)),'explicit_operator_policy_approval_required');
+  return this.withLock(async()=>{
+   const prior=this.policies().at(-1);
+   req(prior?.sha256===input.expectedPolicySha256,'reward_policy_changed_or_pin_missing');
+   const reviewers=input.reviewers??prior?.policy.reviewers;
+   req(reviewers==='all-registered'||(Array.isArray(reviewers)&&reviewers.length>0&&reviewers.length<=64&&reviewers.every(seat)&&new Set(reviewers).size===reviewers.length),'approved_reviewers_required');
+   if(Array.isArray(reviewers)){const r=await this.roster();req(reviewers.every(x=>r.seats.includes(x)),'reviewer_not_registered');}
+   const l=this.ledger()!,p:Policy={schemaVersion:1,workspace:this.workspace,generation:l.generation,revision:(prior?.policy.revision??0)+1,previous:prior?.sha256??null,active:input.active,reviewers,approvedAt:new Date().toISOString()};
+   req(p.revision<=1000,'reward_policy_limit');const sha256=hash(JSON.stringify(p)+'\n');write(path.join(l.dir,'policy-head-'+String(p.revision).padStart(5,'0')+'.json'),{sha256});write(path.join(l.dir,'policy-'+String(p.revision).padStart(5,'0')+'-'+sha256+'.json'),p);
+   return {sha256,policy:p};
+  });
+ }
+ /** Harness-only entry: caller supplies the reviewer from the authenticated
+  * seat principal, never from an untrusted reviewer name in the request. */
+ async assess(input:AssessmentInput){
+  const p=this.policies().at(-1);
+  req(p?.policy.active,'automatic_reward_settlement_disabled');
+  return this.awardUnderPolicy({...input,confirm:true},p.sha256);
  }
  private async roster(){
   const runtime=this.runtime(),mailbox=runtime&&dir(runtime,'mailbox');
@@ -123,11 +158,13 @@ export class RewardAccounts{
   const ledgerGenerationSha256=hash(generation??('uninitialized:'+this.workspace));
   return {specialistId:id,credits:a.balance,assessed:a.awardCount,accepted:a.acceptedCount,qualityRate:a.qualityRate,acceptedRate:a.acceptedRate,validRejections:a.validRejectionCount,validHolds:a.validHoldCount,corrections:a.corrections,ledgerSequence:after.length,ledgerGenerationSha256,ledgerSha256:after.at(-1)?.sha256??hash('empty:'+ledgerGenerationSha256)};
  }
- async award(input:{account:Account;reviewer:string;workId:number;evidenceId:string;specialistRevision?:string;disposition:Disposition;rubric:Rubric;reason:string;confirm:boolean}){
+ async award(input:AssessmentInput & {confirm:boolean}){return this.awardUnderPolicy(input);}
+ private async awardUnderPolicy(input:AssessmentInput & {confirm:boolean},policySha256?:string){
   req(input.confirm===true,'operator_confirmation_required');
-  const a:Award={type:'award',account:input.account,reviewer:input.reviewer,workerSeat:'',workId:input.workId,evidenceId:input.evidenceId,evidenceRefSha256:'0'.repeat(64),...(input.specialistRevision===undefined?{}:{specialistRevision:input.specialistRevision}),disposition:input.disposition,rubric:{...input.rubric},points:score(input.rubric),reason:input.reason};req(account(a.account)&&seat(a.reviewer)&&a.account!=='seat:'+a.reviewer&&pos(a.workId)&&uuid(a.evidenceId)&&text(a.reason)&&['accepted','valid-rejection','valid-hold'].includes(a.disposition),'invalid_award_input');
+  const a:Award={type:'award',account:input.account,reviewer:input.reviewer,workerSeat:'',workId:input.workId,evidenceId:input.evidenceId,evidenceRefSha256:'0'.repeat(64),...(input.specialistRevision===undefined?{}:{specialistRevision:input.specialistRevision}),disposition:input.disposition,rubric:{...input.rubric},points:score(input.rubric),reason:input.reason,...(policySha256===undefined?{}:{policySha256})};req(account(a.account)&&seat(a.reviewer)&&a.account!=='seat:'+a.reviewer&&pos(a.workId)&&uuid(a.evidenceId)&&text(a.reason)&&['accepted','valid-rejection','valid-hold'].includes(a.disposition),'invalid_award_input');
   return this.withLock(async()=>{
    const roster=await this.roster();req(roster.seats.includes(a.reviewer),'independent_registered_reviewer_required');
+   if(policySha256){const p=this.policies().at(-1);req(p?.sha256===policySha256&&p.policy.active&&(p.policy.reviewers==='all-registered'||p.policy.reviewers.includes(a.reviewer)),'automatic_reward_policy_inactive_or_reviewer_out_of_scope');}
    const runtime=this.runtime(),mailbox=runtime&&dir(runtime,'mailbox');req(mailbox,'local_mailbox_required');
    const inbox=dir(mailbox,'inbox');req(inbox,'current_work_inbox_required');
    const prefix=String(a.workId).padStart(6,'0')+'-',matches=fs.readdirSync(inbox).filter(n=>n.startsWith(prefix));
@@ -153,6 +190,7 @@ export class RewardAccounts{
    // Recheck cross-store authority and current work immediately before the local ledger append.
    const fresh=await new MailboxStore(this.root).show(a.workId),latest=await store.current(a.workId,e.subject);
    req(!fresh.archivedIn&&!fresh.supersededBy&&!fresh.expiredAt&&fresh.to===a.workerSeat&&latest?.id===e.id&&latest.trust==='verified'&&!latest.invalidateReason&&!latest.supersededBy,'work_or_evidence_changed_before_award');
+   if(policySha256){const p=this.policies().at(-1);req(p?.sha256===policySha256&&p.policy.active,'automatic_reward_policy_changed');}
    return this.append(a,rows);
   });
  }
@@ -174,9 +212,11 @@ export async function verifiedReputation(root:string,id:string){
 async function cli(argv:string[]){
  const cmd=argv[0],v:Record<string,string>={};let confirm=false;
  for(let i=1;i<argv.length;i++){const k=argv[i];if(k==='--confirm'&&!confirm){confirm=true;continue;}req(/^--[a-z-]+$/.test(k)&&!(k in v)&&argv[i+1]&&!argv[i+1].startsWith('--'),'invalid_option');v[k]=argv[++i];}
- const fields:Record<string,string[]>={list:['--root'],show:['--root','--account'],award:['--root','--account','--reviewer','--work-id','--evidence-id','--disposition','--outcome','--evidence','--quality','--efficiency','--reason',...(v['--specialist-revision']?['--specialist-revision']:[])],correct:['--root','--award-sha256','--reviewer','--reason']};
- req(fields[cmd]&&confirm===['award','correct'].includes(cmd),'invalid_command_or_confirmation');exact(v,fields[cmd]);const s=new RewardAccounts(v['--root']);
+ const fields:Record<string,string[]>={list:['--root'],policy:['--root'],configure:['--root','--active','--previous',...(v['--reviewers']===undefined?[]:['--reviewers'])],show:['--root','--account'],award:['--root','--account','--reviewer','--work-id','--evidence-id','--disposition','--outcome','--evidence','--quality','--efficiency','--reason',...(v['--specialist-revision']?['--specialist-revision']:[])],correct:['--root','--award-sha256','--reviewer','--reason']};
+ req(fields[cmd]&&confirm===['award','correct','configure'].includes(cmd),'invalid_command_or_confirmation');exact(v,fields[cmd]);const s=new RewardAccounts(v['--root']);
  if(cmd==='list')return s.list();if(cmd==='show')return s.show(v['--account']);
+ if(cmd==='policy')return s.policyStatus();
+ if(cmd==='configure'){req(['true','false'].includes(v['--active']),'explicit_active_boolean_required');return s.configure({active:v['--active']==='true',reviewers:v['--reviewers']===undefined?undefined:v['--reviewers']==='all-registered'?'all-registered':v['--reviewers'].split(','),expectedPolicySha256:v['--previous']==='none'?undefined:v['--previous'],confirm});}
  if(cmd==='correct')return s.correct({awardSha256:v['--award-sha256'],reviewer:v['--reviewer'],reason:v['--reason'],confirm});
  return s.award({account:v['--account'],reviewer:v['--reviewer'],workId:Number(v['--work-id']),evidenceId:v['--evidence-id'],specialistRevision:v['--specialist-revision'],disposition:v['--disposition'] as Disposition,rubric:{outcome:Number(v['--outcome']),evidence:Number(v['--evidence']),quality:Number(v['--quality']),efficiency:Number(v['--efficiency'])},reason:v['--reason'],confirm});
 }

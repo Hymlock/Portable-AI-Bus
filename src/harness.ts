@@ -7,6 +7,7 @@ import { CapabilityRunner } from './capabilities';
 import { EvidencePromotionError } from './evidence';
 import { BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError } from './mailbox';
 import { credentialWorkspaceKey } from './workspace-key';
+import { RewardAccounts, Disposition } from './reward-accounts';
 import { listSharedResults, readSharedResult } from './shared-relay-results';
 
 type ToolDefinition = {
@@ -435,6 +436,9 @@ export class HarnessServer {
       { name: 'mailbox_record_evidence', description: 'Record an UNTRUSTED evidence claim keyed to mailbox work. This is not verification.', inputSchema: object({ agent, subject: { type: 'string' }, statement: { type: 'string' }, workId: { type: 'integer', minimum: 1 } }, ['agent', 'subject', 'statement']) },
       { name: 'mailbox_promote_evidence', description: 'Observe the world and promote an evidence claim. The caller names a verifier kind; it cannot supply the observation.', inputSchema: object({ agent, id: { type: 'string' }, kind: { type: 'string', enum: ['commit-diff', 'runner-result', 'lifecycle-transition'] }, invocation: { type: 'string' }, transition: { type: 'string' } }, ['agent', 'id', 'kind']) },
       { name: 'mailbox_list_evidence', description: 'List evidence records, optionally filtered to one mailbox work sequence.', inputSchema: object({ workId: { type: 'integer', minimum: 1 } }) },
+      { name: 'reward_status', description: 'Read standing virtual reward settlement policy and bounded project balances. No money or new authority.', inputSchema: object({}) },
+      { name: 'reward_configure', description: 'Operator-only: explicitly activate or pause automatic virtual reward settlement for approved independent registered reviewers. No real money.', inputSchema: object({ active: { type: 'boolean' }, reviewers: { oneOf: [{ const: 'all-registered' }, { type: 'array', items: agent, minItems: 1, maxItems: 64 }] }, expectedPolicySha256: { type: 'string' }, confirm: { const: true } }, ['active', 'confirm']) },
+      { name: 'reward_assess', description: 'Independent authenticated reviewer: submit a scored exact work/evidence review. Under active owner-approved settlement, a valid assessment automatically records virtual points; no self-awards or unverified outcomes.', inputSchema: object({ agent, account: { type:'string' }, workId:{type:'integer',minimum:1}, evidenceId:{type:'string'}, specialistRevision:{type:'string'}, disposition:{type:'string',enum:['accepted','valid-rejection','valid-hold']}, rubric:object({outcome:{type:'integer',minimum:0,maximum:40},evidence:{type:'integer',minimum:0,maximum:25},quality:{type:'integer',minimum:0,maximum:20},efficiency:{type:'integer',minimum:0,maximum:15}},['outcome','evidence','quality','efficiency']),reason:{type:'string'} }, ['account','workId','evidenceId','disposition','rubric','reason']) },
       { name: 'mailbox_complete_step', description: 'Record structured step completion and apply the configured step halt policy.', inputSchema: object({ agent, summary: { type: 'string' }, evidence: paths }, ['agent', 'summary']) },
       { name: 'mailbox_complete_goal', description: 'Operator-only: record structured goal completion and apply the configured goal halt policy.', inputSchema: object({ agent, summary: { type: 'string' }, evidence: paths }, ['agent', 'summary']) },
       { name: 'mailbox_configure_halting', description: 'Operator-only: configure max/designated-round, step-completion, and goal-completion halting.', inputSchema: object({ onStepCompletion: { type: 'boolean' }, onGoalCompletion: { type: 'boolean' }, atRounds: rounds, everyRounds: { type: ['integer', 'null'], minimum: 0 } }) },
@@ -715,7 +719,7 @@ export class HarnessServer {
 
   private async executeTool(principal: Principal, request: ToolRequest) {
     const input = request.input ?? {};
-    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'capability_run'].includes(request.name)) {
+    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'capability_run'].includes(request.name)) {
       // Guard: one state.json read. No inbox scan, no git. Rounds are not a limit; only a halt
       // refuses here. Queue depth is enforced inside send under the lock.
       const state = await this.mailbox.snapshot();
@@ -840,6 +844,26 @@ export class HarnessServer {
         return this.mailbox.listEvidence(
           input.workId === undefined ? undefined : requireInteger(input.workId, 'workId')
         );
+      case 'reward_status': {
+        const reward=new RewardAccounts(this.workspaceRoot);
+        const accounts=await reward.list();
+        return { ...reward.policyStatus(), accounts:accounts.slice(0,256), truncated:accounts.length>256 };
+      }
+      case 'reward_configure': {
+        if (principal.kind !== 'operator') throw new HarnessHttpError(403,'operator_required','Only the operator may configure automatic virtual reward settlement.');
+        if (Object.keys(input).some(k=>!['active','reviewers','expectedPolicySha256','confirm'].includes(k))) throw new InputValidationError('Unknown reward policy field.');
+        const reward=new RewardAccounts(this.workspaceRoot);
+        return reward.configure({active:optionalBoolean(input.active,'active') as boolean,reviewers:input.reviewers===undefined?undefined:input.reviewers==='all-registered'?'all-registered':requireStringArray(input.reviewers,'reviewers'),expectedPolicySha256:input.expectedPolicySha256===undefined?undefined:requireString(input.expectedPolicySha256,'expectedPolicySha256',64),confirm:input.confirm===true});
+      }
+      case 'reward_assess': {
+        if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','An independent authenticated seat must submit the assessment.');
+        if(Object.keys(input).some(k=>!['agent','account','workId','evidenceId','specialistRevision','disposition','rubric','reason'].includes(k)))throw new InputValidationError('Unknown assessment field.');
+        const reviewer=this.authorizedAgent(principal,input.agent);await this.assertRegisteredAgent(reviewer);
+        const rubric=requireObject(input.rubric,'rubric');
+        if(Object.keys(rubric).length!==4||Object.keys(rubric).some(k=>!['outcome','evidence','quality','efficiency'].includes(k)))throw new InputValidationError('Invalid assessment rubric.');
+        const reward=new RewardAccounts(this.workspaceRoot);
+        return reward.assess({account:requireString(input.account,'account',100),reviewer,workId:requireInteger(input.workId,'workId'),evidenceId:requireString(input.evidenceId,'evidenceId',64),specialistRevision:input.specialistRevision===undefined?undefined:requireString(input.specialistRevision,'specialistRevision',64),disposition:requireString(input.disposition,'disposition',32) as Disposition,rubric:{outcome:requireInteger(rubric.outcome,'outcome'),evidence:requireInteger(rubric.evidence,'evidence'),quality:requireInteger(rubric.quality,'quality'),efficiency:requireInteger(rubric.efficiency,'efficiency')},reason:requireString(input.reason,'reason',1024)});
+      }
       case 'mailbox_complete_step':
         return this.mailbox.complete({
           scope: 'step',

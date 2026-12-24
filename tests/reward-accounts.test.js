@@ -84,3 +84,43 @@ test('superseded evidence and non-current review disposition cannot earn points'
  await assert.rejects(f.reward.award(input),/current_verified/);
  await assert.rejects(f.reward.award({...input,evidenceId:e.id,disposition:'valid-hold'}),/seat_work_or_disposition/);
 });
+test('authenticated normal harness assessment auto-settles only under standing operator activation; replay, spoof, pause and default-off',async t=>{
+ const f=await fixture(t),{HarnessServer}=require('../dist/harness');
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const server=new HarnessServer(f.root,{token:'owner-token',seatTokens:{lead:'lead-token',worker:'worker-token',reviewer:'reviewer-token',remote:'remote-token'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);t.after(()=>server.stop());
+ let serial=0;
+ async function tool(token,name,input,requestId='reward-case-'+(++serial)){
+  const r=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({requestId,name,input})});
+  return {status:r.status,body:await r.json()};
+ }
+ const first=await f.work(),{reviewer,confirm,...assessment}=first;
+ assert.notEqual((await tool('reviewer-token','reward_assess',assessment)).status,200);
+ assert.equal((await tool('reviewer-token','reward_configure',{active:true,reviewers:'all-registered',confirm:true})).status,403);
+ const enabled=await tool('owner-token','reward_configure',{active:true,reviewers:['reviewer'],confirm:true});
+ assert.equal(enabled.status,200);const policyHash=enabled.body.result.sha256;
+ assert.equal((await tool('worker-token','reward_assess',{...assessment,agent:'reviewer'})).status,403);
+ assert.notEqual((await tool('worker-token','reward_assess',assessment)).status,200);
+ assert.notEqual((await tool('owner-token','reward_assess',assessment)).status,200);
+ const result=await tool('reviewer-token','reward_assess',assessment,'same-assessment');
+ assert.equal(result.status,200);assert.equal(result.body.result.entry.event.policySha256,policyHash);
+ const repeat=await tool('reviewer-token','reward_assess',assessment,'same-assessment');
+ assert.equal(repeat.status,200);assert.equal(repeat.body.result.sha256,result.body.result.sha256);
+ assert.notEqual((await tool('reviewer-token','reward_assess',assessment)).status,200);
+ const status=await tool('reviewer-token','reward_status',{});
+ assert.equal(status.status,200);assert.equal(status.body.result.accounts.find(x=>x.account==='seat:worker').balance,90);
+ const second=await f.work();const {reviewer:_,confirm:__,...next}=second;
+ assert.notEqual((await tool('owner-token','reward_configure',{active:false,confirm:true})).status,200);
+ const paused=await tool('owner-token','reward_configure',{active:false,expectedPolicySha256:policyHash,confirm:true});
+ assert.equal(paused.status,200);
+ assert.notEqual((await tool('reviewer-token','reward_assess',next)).status,200);
+ assert.equal((await f.reward.show('seat:worker')).balance,90);
+ // Stop before fixture cleanup (registered earlier).
+ await server.stop();
+});
+test('missing newest policy file cannot roll back a paused policy',async t=>{
+ const f=await fixture(t),active=await f.reward.configure({active:true,reviewers:'all-registered',confirm:true});
+ await f.reward.configure({active:false,expectedPolicySha256:active.sha256,confirm:true});
+ const dir=path.join(f.root,'.ai-bus','runtime','reward-accounts'),name=fs.readdirSync(dir).find(x=>x.startsWith('policy-00002-'));
+ fs.unlinkSync(path.join(dir,name));assert.throws(()=>f.reward.policyStatus(),/policy_missing/);
+});

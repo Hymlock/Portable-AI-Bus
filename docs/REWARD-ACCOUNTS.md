@@ -41,3 +41,26 @@ Corrections fully reverse one award, retain the original and cannot repeat; the 
 Ledger records are immutable, exclusive local append files and hash-chain anchors, scoped to the canonical filesystem workspace identity under .ai-bus/runtime/reward-accounts. A separate generation marker, per-entry digest/anchor and exclusive lock fail closed on partial writes, missing records, ordinary tampering or concurrent mutation. A crashed lock requires operator reconciliation, not automatic stealing. This is trusted local OS storage rather than a defense against a malicious OS owner rewriting both records and anchors. Do not publish or copy raw runtime ledger/history to other projects. No network calls, payments, external model usage or tool privilege changes occur.
 
 The exported verifiedReputation(root, specialistId) adapter recomputes and validates the local ledger and current enrolled specialist, returning only aggregate credits, assessed/accepted counts, quality and acceptance percentages, valid rejection/hold counts, corrections and opaque full ledger chain head SHA-256, sequence count and generation SHA-256 (no raw generation). An uninitialized zero ledger uses deterministic empty digests; the first real append initializes a new generation. No private project path, work IDs, evidence IDs, role or memory are exported. A separate owner-local catalog may use this minimal adapter; it is not a remote trust attestation or proof of independent human judgment.
+
+## Automatic settlement in the normal bus lifecycle
+
+Automatic rewards are **disabled by default**. Activate the standing project policy once under owner authorization; no per-award owner confirmation is then necessary. Use the operator tool reward_configure with an explicit confirm true, active true, and either a pinned list of registered independent reviewer seats or all-registered. Scoped lists remain fixed until the owner updates them. The existing authenticated harness separates operator credentials from seat credentials.
+
+For dormant projects, the exact same owner-local policy can be configured safely without starting the harness:
+
+    node bin/reward-accounts.js policy --root PROJECT_ROOT
+    node bin/reward-accounts.js configure --root PROJECT_ROOT --active true --reviewers all-registered --previous none --confirm
+
+Or supply a comma-separated approved reviewer list (for example reviewer,auditor). If a policy already exists, supply its returned SHA-256 instead of none. To pause, preserve the policy reviewer scope and pin the exact current digest:
+
+    node bin/reward-accounts.js configure --root PROJECT_ROOT --active false --previous CURRENT_POLICY_SHA --confirm
+
+Policy updates are anchored append-only revisions under the existing reward ledger lock. Paused, missing or tampered policy stops further automatic settlement. No real payment, new permissions or provider quota is granted.
+
+After the normal worker completes its assigned work, a **different registered reviewer** checks the actual outcome, records exact work evidence through mailbox_record_evidence and mailbox_promote_evidence (or the existing specialist review workflow), and submits the four bounded scores using the authenticated reward_assess harness tool. The reviewer principal is taken from the authenticated seat token, not a reviewer name supplied in the request. The tool validates the active policy, exact work, independent recorder, current verified evidence, disposition, and rubric before automatically appending a payout, with the policy SHA recorded on that payout. No artificial score is created merely because a task completed; subjective quality and efficiency still need an independent assessment. No operator needs to approve each legitimate assessment again.
+
+Example seat tool through the generic worker-client CLI:
+
+    node bin/worker-client.js tool --root PROJECT_ROOT --seat reviewer --name reward_assess --request-id ASSESSMENT_ID --input-json '{"account":"seat:worker","workId":12,"evidenceId":"EXISTING_UUID","disposition":"accepted","rubric":{"outcome":35,"evidence":25,"quality":18,"efficiency":12},"reason":"Independent verified outcome"}'
+
+For a specialist account use account specialist:critic and specialistRevision APPROVED_REVISION_SHA. The same authenticated request ID is replay-safe through the harness request journal; a different request ID cannot duplicate the work/evidence payout. reward_status returns bounded standing policy and balance/quality summary to enrolled seats. Existing manual award/correction commands remain explicit operator actions, separate from automatic settlement. When a bus is halted, ordinary reward assessment is held with other guarded work mutations; an operator may still pause the standing policy.
