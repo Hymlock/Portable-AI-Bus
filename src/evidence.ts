@@ -906,7 +906,15 @@ export async function observeArtifactDigest(root:string, record:EvidenceRecord, 
   const refuse=()=>new EvidencePromotionError('artifact path, size, identity or claim refused');
   if(!record.subject.startsWith('artifact:') || !/^sha256:[0-9a-f]{64}$/.test(record.statement) ||
      !reviewer || reviewer===record.recordedBy) throw refuse();
-  const relativePath=record.subject.slice(9), parts=relativePath.split('/');
+  const relativePath=record.subject.slice(9);
+  const {sha256,bytes}=await hashProjectArtifact(root,relativePath);
+  return mintObservation('artifact-digest',{recordId:record.id,workId:record.workId,relativePath,sha256,bytes,observedAt:nowIso(),reviewer});
+}
+
+/** Shared read-only digest helper; does not mint evidence or confer trust. */
+export async function hashProjectArtifact(root:string,relativePath:string):Promise<{sha256:string;bytes:number}> {
+  const refuse=()=>new EvidencePromotionError('artifact path, size, identity or claim refused');
+  const parts=relativePath.split('/');
   if(!parts.length || parts.some(p=>!p || p.startsWith('.') || p.endsWith('.') || p.endsWith(' ') ||
      /[\\:\x00-\x1f<>|"*?]/.test(p) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p) ||
      /^(?:credentials?|secrets?|tokens?|private|node_modules)(?:\.|$)/i.test(p) || /\.(?:pem|key|pfx|p12|env)$/i.test(p))) throw refuse();
@@ -939,7 +947,7 @@ export async function observeArtifactDigest(root:string, record:EvidenceRecord, 
         hash.update(buffer.subarray(0,bytesRead));bytes+=bytesRead;
       }
       if(!same(opened,await file.stat({bigint:true}))||!same(opened,await checkPath()))throw refuse();
-      return mintObservation('artifact-digest',{recordId:record.id,workId:record.workId,relativePath,sha256:hash.digest('hex'),bytes,observedAt:nowIso(),reviewer});
+      return {sha256:hash.digest('hex'),bytes};
     }finally{await file.close();}
   }catch{throw refuse();}
 }
