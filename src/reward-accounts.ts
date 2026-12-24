@@ -9,7 +9,8 @@ export type Account=string;
 export type Rubric={outcome:number;evidence:number;quality:number;efficiency:number};
 export type Disposition='accepted'|'valid-rejection'|'valid-hold';
 type AssessmentInput={account:Account;reviewer:string;workId:number;evidenceId:string;specialistRevision?:string;artifactProofId?:string;disposition:Disposition;rubric:Rubric;reason:string};
-type Policy={schemaVersion:1;workspace:string;generation:string;revision:number;previous:string|null;active:boolean;reviewers:'all-registered'|string[];approvedAt:string};
+type AccountKind='specialist'|'seat';
+type Policy={schemaVersion:1;workspace:string;generation:string;revision:number;previous:string|null;active:boolean;reviewers:'all-registered'|string[];accountKinds?:AccountKind[];approvedAt:string};
 type Award={type:'award';account:Account;reviewer:string;workerSeat:string;workId:number;evidenceId:string;evidenceRefSha256:string;specialistRevision?:string;artifactProofId?:string;artifactProofRefSha256?:string;artifactSha256?:string;disposition:Disposition;rubric:Rubric;points:number;reason:string;policySha256?:string};
 type Correction={type:'correction';account:Account;reviewer:string;reverses:string;points:number;reason:string};
 type Entry={schemaVersion:1;workspace:string;generation:string;sequence:number;previous:string|null;at:string;event:Award|Correction};
@@ -17,6 +18,9 @@ type Stored={sha256:string;entry:Entry};
 type Row=Record<string,unknown>;
 const caps={outcome:40,evidence:25,quality:20,efficiency:15};
 const maxEntries=10000;
+const specialistOnly:AccountKind[]=['specialist'];
+const kinds=(p?:Policy):AccountKind[]=>p?.accountKinds??specialistOnly;
+const validKinds=(v:unknown):v is AccountKind[]=>Array.isArray(v)&&v.length>=1&&v.length<=2&&v.includes('specialist')&&v.every(x=>x==='specialist'||x==='seat')&&new Set(v).size===v.length;
 const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
@@ -55,7 +59,7 @@ function event(x:unknown):Award|Correction{
 }
 export class RewardAccounts{
  readonly root:string;readonly workspace:string;
- constructor(root:string){this.root=fs.realpathSync(path.resolve(root));req(fs.statSync(this.root).isDirectory(),'project_root_required');this.workspace=credentialWorkspaceKey(this.root);}
+ constructor(root:string,private readonly options:{syncTalent?:(root:string,id:string)=>Promise<{status:string}>}={}){this.root=fs.realpathSync(path.resolve(root));req(fs.statSync(this.root).isDirectory(),'project_root_required');this.workspace=credentialWorkspaceKey(this.root);}
  private runtime(create=false){const p=dir(this.root,'.ai-bus',create);return p&&dir(p,'runtime',create);}
  private ledger(create=false){
   const runtime=this.runtime(create);if(!runtime)return;
@@ -93,21 +97,22 @@ export class RewardAccounts{
   return names.map((name,i)=>{
    const bytes=read(path.join(l.dir,name)),sha256=hash(bytes),p=obj(JSON.parse(bytes.toString('utf8'))),anchor=obj(JSON.parse(read(path.join(l.dir,anchors[i])).toString('utf8')));
    exact(anchor,['sha256']);req(anchors[i]==='policy-head-'+String(i+1).padStart(5,'0')+'.json'&&anchor.sha256===sha256,'reward_policy_anchor_mismatch');
-   exact(p,['schemaVersion','workspace','generation','revision','previous','active','reviewers','approvedAt']);
-   req(p.schemaVersion===1&&p.workspace===this.workspace&&p.generation===l.generation&&p.revision===i+1&&p.previous===previous&&typeof p.active==='boolean'&&(p.reviewers==='all-registered'||(Array.isArray(p.reviewers)&&p.reviewers.length>0&&p.reviewers.length<=64&&p.reviewers.every(seat)&&new Set(p.reviewers).size===p.reviewers.length))&&date(p.approvedAt)&&name==='policy-'+String(i+1).padStart(5,'0')+'-'+sha256+'.json','reward_policy_integrity_failed');
+   exact(p,['schemaVersion','workspace','generation','revision','previous','active','reviewers','approvedAt',...(p.accountKinds===undefined?[]:['accountKinds'])]);
+   req(p.schemaVersion===1&&p.workspace===this.workspace&&p.generation===l.generation&&p.revision===i+1&&p.previous===previous&&typeof p.active==='boolean'&&(p.accountKinds===undefined||validKinds(p.accountKinds))&&(p.reviewers==='all-registered'||(Array.isArray(p.reviewers)&&p.reviewers.length>0&&p.reviewers.length<=64&&p.reviewers.every(seat)&&new Set(p.reviewers).size===p.reviewers.length))&&date(p.approvedAt)&&name==='policy-'+String(i+1).padStart(5,'0')+'-'+sha256+'.json','reward_policy_integrity_failed');
    previous=sha256;return {sha256,policy:p as Policy};
   });
  }
- policyStatus(){return this.policies().at(-1)??{sha256:null,policy:{active:false,reviewers:[]}};}
- async configure(input:{active:boolean;reviewers?:'all-registered'|string[];expectedPolicySha256?:string;confirm:boolean}){
+ policyStatus(){const current=this.policies().at(-1);return current?{sha256:current.sha256,policy:{...current.policy,accountKinds:kinds(current.policy)}}:{sha256:null,policy:{active:false,reviewers:[],accountKinds:specialistOnly}};}
+ async configure(input:{active:boolean;reviewers?:'all-registered'|string[];accountKinds?:AccountKind[];expectedPolicySha256?:string;confirm:boolean}){
   req(input.confirm===true&&typeof input.active==='boolean'&&(input.expectedPolicySha256===undefined||hex(input.expectedPolicySha256)),'explicit_operator_policy_approval_required');
   return this.withLock(async()=>{
    const prior=this.policies().at(-1);
    req(prior?.sha256===input.expectedPolicySha256,'reward_policy_changed_or_pin_missing');
    const reviewers=input.reviewers??prior?.policy.reviewers;
+   const accountKinds=input.accountKinds??specialistOnly;req(validKinds(accountKinds),'invalid_reward_account_kinds');
    req(reviewers==='all-registered'||(Array.isArray(reviewers)&&reviewers.length>0&&reviewers.length<=64&&reviewers.every(seat)&&new Set(reviewers).size===reviewers.length),'approved_reviewers_required');
    if(Array.isArray(reviewers)){const r=await this.roster();req(reviewers.every(x=>r.seats.includes(x)),'reviewer_not_registered');}
-   const l=this.ledger()!,p:Policy={schemaVersion:1,workspace:this.workspace,generation:l.generation,revision:(prior?.policy.revision??0)+1,previous:prior?.sha256??null,active:input.active,reviewers,approvedAt:new Date().toISOString()};
+   const l=this.ledger()!,p:Policy={schemaVersion:1,workspace:this.workspace,generation:l.generation,revision:(prior?.policy.revision??0)+1,previous:prior?.sha256??null,active:input.active,reviewers,accountKinds:[...accountKinds].sort(),approvedAt:new Date().toISOString()};
    req(p.revision<=1000,'reward_policy_limit');const sha256=hash(JSON.stringify(p)+'\n');write(path.join(l.dir,'policy-head-'+String(p.revision).padStart(5,'0')+'.json'),{sha256});write(path.join(l.dir,'policy-'+String(p.revision).padStart(5,'0')+'-'+sha256+'.json'),p);
    return {sha256,policy:p};
   });
@@ -141,15 +146,16 @@ export class RewardAccounts{
   write(path.join(l.dir,'entry-'+seq+'-'+digest+'.json'),e);
   return {sha256:digest,entry:e};
  }
- async list(){
+ async list(){return this.balances(false);}
+ private async balances(includeHistoricalSeats:boolean){
   const accounts=new Map<string,{account:string;balance:number;awardCount:number;acceptedCount:number;validRejectionCount:number;validHoldCount:number;qualityPoints:number;corrections:number;enrolled:boolean}>();
   const ensure=(id:string)=>{let a=accounts.get(id);if(!a){a={account:id,balance:0,awardCount:0,acceptedCount:0,validRejectionCount:0,validHoldCount:0,qualityPoints:0,corrections:0,enrolled:false};accounts.set(id,a);}return a;};
-  const roster=await this.roster();for(const s of roster.seats)ensure('seat:'+s).enrolled=true;for(const s of roster.specialists)ensure('specialist:'+s.id).enrolled=true;
+  const roster=await this.roster(),includeSeats=kinds(this.policies().at(-1)?.policy).includes('seat');if(includeSeats)for(const s of roster.seats)ensure('seat:'+s).enrolled=true;for(const s of roster.specialists)ensure('specialist:'+s.id).enrolled=true;
   const rows=this.entries(),reversed=new Set(rows.filter(r=>r.entry.event.type==='correction').map(r=>(r.entry.event as Correction).reverses));
-  for(const r of rows){const e=r.entry.event,a=ensure(e.account);a.balance+=e.points;if(e.type==='correction'){a.corrections++;continue;}if(reversed.has(r.sha256))continue;a.awardCount++;a.qualityPoints+=e.rubric.quality;if(e.disposition==='accepted')a.acceptedCount++;if(e.disposition==='valid-rejection')a.validRejectionCount++;if(e.disposition==='valid-hold')a.validHoldCount++;}
+  for(const r of rows){const e=r.entry.event;if(e.account.startsWith('seat:')&&!includeSeats&&!includeHistoricalSeats)continue;const a=ensure(e.account);a.balance+=e.points;if(e.type==='correction'){a.corrections++;continue;}if(reversed.has(r.sha256))continue;a.awardCount++;a.qualityPoints+=e.rubric.quality;if(e.disposition==='accepted')a.acceptedCount++;if(e.disposition==='valid-rejection')a.validRejectionCount++;if(e.disposition==='valid-hold')a.validHoldCount++;}
   return [...accounts.values()].sort((a,b)=>a.account.localeCompare(b.account)).map(({qualityPoints,...a})=>({...a,qualityRate:a.awardCount?Math.round(10000*qualityPoints/(20*a.awardCount))/100:null,acceptedRate:a.awardCount?Math.round(10000*a.acceptedCount/a.awardCount)/100:null,unit:'virtual production points; no money/quota/authority'}));
  }
- async show(id:Account){req(account(id),'invalid_account');const a=(await this.list()).find(x=>x.account===id);req(a,'unknown_account');return {...a,history:this.entries().filter(x=>x.entry.event.account===id)};}
+ async show(id:Account){req(account(id),'invalid_account');const a=(await this.balances(true)).find(x=>x.account===id);req(a,'unknown_account');return {...a,history:this.entries().filter(x=>x.entry.event.account===id)};}
  async reputation(id:string){
   const before=this.entries(),generation=this.ledger()?.generation;
   const a=await this.show('specialist:'+id);
@@ -158,12 +164,27 @@ export class RewardAccounts{
   const ledgerGenerationSha256=hash(generation??('uninitialized:'+this.workspace));
   return {specialistId:id,credits:a.balance,assessed:a.awardCount,accepted:a.acceptedCount,qualityRate:a.qualityRate,acceptedRate:a.acceptedRate,validRejections:a.validRejectionCount,validHolds:a.validHoldCount,corrections:a.corrections,ledgerSequence:after.length,ledgerGenerationSha256,ledgerSha256:after.at(-1)?.sha256??hash('empty:'+ledgerGenerationSha256)};
  }
+ private async afterCommit(result:Stored){
+  const id=result.entry.event.account;
+  if(!id.startsWith('specialist:'))return {...result,talentSync:'skipped'};
+  const profile=id.slice(11);
+  // No local standing link means no global catalog access. The catalog itself
+  // authenticates the standing link against the owner-private registry.
+  try{
+   const runtime=this.runtime(),links=runtime&&dir(runtime,'talent-links');
+   if(!links||!exists(path.join(links,profile+'.json')))return {...result,talentSync:'skipped'};
+   const sync=this.options.syncTalent??(require('./talent-directory') as {syncLinkedProject:(root:string,id:string)=>Promise<{status:string}>}).syncLinkedProject;
+   const outcome=await sync(this.root,profile);
+   return {...result,talentSync:outcome.status==='skipped'?'skipped':'synced'};
+  }catch{return {...result,talentSync:'pending-sync'};}
+ }
  async award(input:AssessmentInput & {confirm:boolean}){return this.awardUnderPolicy(input);}
  private async awardUnderPolicy(input:AssessmentInput & {confirm:boolean},policySha256?:string){
   req(input.confirm===true,'operator_confirmation_required');
   const a:Award={type:'award',account:input.account,reviewer:input.reviewer,workerSeat:'',workId:input.workId,evidenceId:input.evidenceId,evidenceRefSha256:'0'.repeat(64),...(input.specialistRevision===undefined?{}:{specialistRevision:input.specialistRevision}),disposition:input.disposition,rubric:{...input.rubric},points:score(input.rubric),reason:input.reason,...(policySha256===undefined?{}:{policySha256})};req(account(a.account)&&seat(a.reviewer)&&a.account!=='seat:'+a.reviewer&&pos(a.workId)&&uuid(a.evidenceId)&&text(a.reason)&&['accepted','valid-rejection','valid-hold'].includes(a.disposition),'invalid_award_input');
-  return this.withLock(async()=>{
+  const result=await this.withLock(async()=>{
    const roster=await this.roster();req(roster.seats.includes(a.reviewer),'independent_registered_reviewer_required');
+   if(a.account.startsWith('seat:')){const p=this.policies().at(-1);req(p?.policy.active&&kinds(p.policy).includes('seat'),'general_seat_rewards_not_enabled');}
    if(policySha256){const p=this.policies().at(-1);req(p?.sha256===policySha256&&p.policy.active&&(p.policy.reviewers==='all-registered'||p.policy.reviewers.includes(a.reviewer)),'automatic_reward_policy_inactive_or_reviewer_out_of_scope');}
    const runtime=this.runtime(),mailbox=runtime&&dir(runtime,'mailbox');req(mailbox,'local_mailbox_required');
    const inbox=dir(mailbox,'inbox');req(inbox,'current_work_inbox_required');
@@ -222,15 +243,17 @@ export class RewardAccounts{
    if(policySha256){const p=this.policies().at(-1);req(p?.sha256===policySha256&&p.policy.active,'automatic_reward_policy_changed');}
    return this.append(a,rows);
   });
+  return this.afterCommit(result);
  }
  async correct(input:{awardSha256:string;reviewer:string;reason:string;confirm:boolean}){
   req(input.confirm===true&&hex(input.awardSha256)&&seat(input.reviewer)&&text(input.reason),'operator_confirmation_required');
-  return this.withLock(async()=>{
+  const result=await this.withLock(async()=>{
    const roster=await this.roster();req(roster.seats.includes(input.reviewer),'registered_reviewer_required');
    const rows=this.entries(),old=rows.find(r=>r.sha256===input.awardSha256)?.entry.event;
    req(old?.type==='award'&&old.account!=='seat:'+input.reviewer&&old.workerSeat!==input.reviewer&&!rows.some(r=>r.entry.event.type==='correction'&&r.entry.event.reverses===input.awardSha256),'invalid_or_duplicate_correction');
    return this.append({type:'correction',account:old.account,reviewer:input.reviewer,reverses:input.awardSha256,points:-old.points,reason:input.reason},rows);
   });
+  return this.afterCommit(result);
  }
 }
 /** A deliberately narrow owner-local reputation export. The catalog receives
@@ -241,11 +264,11 @@ export async function verifiedReputation(root:string,id:string){
 async function cli(argv:string[]){
  const cmd=argv[0],v:Record<string,string>={};let confirm=false;
  for(let i=1;i<argv.length;i++){const k=argv[i];if(k==='--confirm'&&!confirm){confirm=true;continue;}req(/^--[a-z-]+$/.test(k)&&!(k in v)&&argv[i+1]&&!argv[i+1].startsWith('--'),'invalid_option');v[k]=argv[++i];}
- const fields:Record<string,string[]>={list:['--root'],policy:['--root'],configure:['--root','--active','--previous',...(v['--reviewers']===undefined?[]:['--reviewers'])],show:['--root','--account'],award:['--root','--account','--reviewer','--work-id','--evidence-id','--disposition','--outcome','--evidence','--quality','--efficiency','--reason',...(v['--specialist-revision']?['--specialist-revision']:[]),...(v['--artifact-proof-id']?['--artifact-proof-id']:[])],correct:['--root','--award-sha256','--reviewer','--reason']};
+ const fields:Record<string,string[]>={list:['--root'],policy:['--root'],configure:['--root','--active','--previous',...(v['--reviewers']===undefined?[]:['--reviewers']),...(v['--account-kinds']===undefined?[]:['--account-kinds'])],show:['--root','--account'],award:['--root','--account','--reviewer','--work-id','--evidence-id','--disposition','--outcome','--evidence','--quality','--efficiency','--reason',...(v['--specialist-revision']?['--specialist-revision']:[]),...(v['--artifact-proof-id']?['--artifact-proof-id']:[])],correct:['--root','--award-sha256','--reviewer','--reason']};
  req(fields[cmd]&&confirm===['award','correct','configure'].includes(cmd),'invalid_command_or_confirmation');exact(v,fields[cmd]);const s=new RewardAccounts(v['--root']);
  if(cmd==='list')return s.list();if(cmd==='show')return s.show(v['--account']);
  if(cmd==='policy')return s.policyStatus();
- if(cmd==='configure'){req(['true','false'].includes(v['--active']),'explicit_active_boolean_required');return s.configure({active:v['--active']==='true',reviewers:v['--reviewers']===undefined?undefined:v['--reviewers']==='all-registered'?'all-registered':v['--reviewers'].split(','),expectedPolicySha256:v['--previous']==='none'?undefined:v['--previous'],confirm});}
+ if(cmd==='configure'){req(['true','false'].includes(v['--active']),'explicit_active_boolean_required');return s.configure({active:v['--active']==='true',reviewers:v['--reviewers']===undefined?undefined:v['--reviewers']==='all-registered'?'all-registered':v['--reviewers'].split(','),accountKinds:v['--account-kinds']===undefined?undefined:v['--account-kinds'].split(',') as AccountKind[],expectedPolicySha256:v['--previous']==='none'?undefined:v['--previous'],confirm});}
  if(cmd==='correct')return s.correct({awardSha256:v['--award-sha256'],reviewer:v['--reviewer'],reason:v['--reason'],confirm});
  return s.award({account:v['--account'],reviewer:v['--reviewer'],workId:Number(v['--work-id']),evidenceId:v['--evidence-id'],specialistRevision:v['--specialist-revision'],artifactProofId:v['--artifact-proof-id'],disposition:v['--disposition'] as Disposition,rubric:{outcome:Number(v['--outcome']),evidence:Number(v['--evidence']),quality:Number(v['--quality']),efficiency:Number(v['--efficiency'])},reason:v['--reason'],confirm});
 }

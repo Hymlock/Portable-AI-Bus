@@ -4,11 +4,11 @@ const {MailboxStore}=require('../dist/mailbox');
 const {ProjectSpecialists}=require('../dist/project-specialists');
 const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
 const delay=()=>new Promise(r=>setTimeout(r,15));
-async function fixture(t){
+async function fixture(t,legacySeat=false){
  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pab-rewards-')));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const bus=new MailboxStore(root);await bus.ensureInitialized(['lead','worker','reviewer','remote']);
- const reward=new RewardAccounts(root);
+ const reward=new RewardAccounts(root);if(legacySeat)await reward.configure({active:true,reviewers:'all-registered',accountKinds:['specialist','seat'],confirm:true});
  async function work(disposition='accepted',owner='worker',subject='proof-'+Math.random()){
   const task=await bus.send({from:'lead',to:owner,kind:'task',subject:'work',body:'complete work'});
   const e=await bus.recordEvidence({agent:'reviewer',workId:task.seq,subject,statement:'reward:'+disposition+': independent review'});
@@ -20,7 +20,7 @@ async function fixture(t){
  return {root,bus,reward,work};
 }
 test('zero accounts derive from roster and named specialist; verified award and correction append, no duplicate credit',async t=>{
- const f=await fixture(t);const p={id:'critic',name:'Critic',role:'Independent quality review',authority:'review-recommendation'};fs.writeFileSync(path.join(f.root,'profile.json'),JSON.stringify(p));
+ const f=await fixture(t,true);const p={id:'critic',name:'Critic',role:'Independent quality review',authority:'review-recommendation'};fs.writeFileSync(path.join(f.root,'profile.json'),JSON.stringify(p));
  new ProjectSpecialists(f.root).enroll('profile.json',hash(JSON.stringify(p)),null,true);
  const initial=await f.reward.list();assert.ok(initial.some(x=>x.account==='specialist:critic'&&x.balance===0));assert.ok(initial.some(x=>x.account==='seat:remote'&&x.balance===0));
  const input=await f.work(),award=await f.reward.award(input);
@@ -32,7 +32,7 @@ test('zero accounts derive from roster and named specialist; verified award and 
  await assert.rejects(f.reward.award(input),/duplicate_reward/);
 });
 test('valid rejection and hold are not mere volume; verified independent scoped evidence required',async t=>{
- const f=await fixture(t),input=await f.work('valid-rejection','remote');await f.reward.award(input);
+ const f=await fixture(t,true),input=await f.work('valid-rejection','remote');await f.reward.award(input);
  const a=await f.reward.show('seat:remote');assert.equal(a.validRejectionCount,1);assert.equal(a.acceptedRate,0);
  const next=await f.work('valid-hold','remote');await f.reward.award(next);assert.equal((await f.reward.show('seat:remote')).validHoldCount,1);
  const pending=await f.work('accepted','remote');const unverified=await f.bus.recordEvidence({agent:'reviewer',workId:pending.workId,subject:'unverified',statement:'reward:accepted: claim'});
@@ -40,10 +40,10 @@ test('valid rejection and hold are not mere volume; verified independent scoped 
  await assert.rejects(f.reward.award({...next,reviewer:'remote'}),/invalid_award|independent/);
  await assert.rejects(f.reward.award({...pending,account:'seat:worker'}),/seat_work/);
  await assert.rejects(f.reward.award({...next,rubric:{...next.rubric,quality:21}}),/rubric_out/);
- const other=await fixture(t);await assert.rejects(other.reward.award(input),/work|evidence/);
+ const other=await fixture(t,true);await assert.rejects(other.reward.award(input),/work|evidence/);
 });
 test('superseded work refuses award and missing/tampered entry fails closed',async t=>{
- const f=await fixture(t),input=await f.work();
+ const f=await fixture(t,true),input=await f.work();
  const replacement=await f.bus.send({from:'lead',to:'worker',kind:'task',subject:'replacement',body:'updated',supersedes:input.workId});
  await assert.rejects(f.reward.award(input),/work_not_current/);
  const fresh=await f.work();await f.reward.award(fresh);
@@ -53,7 +53,7 @@ test('superseded work refuses award and missing/tampered entry fails closed',asy
  fs.writeFileSync(file,original);fs.unlinkSync(file);await assert.rejects(f.reward.list(),/missing_entry_or_anchor/);
 });
 test('generic lifecycle transition unrelated to exact assignment cannot be awarded',async t=>{
- const f=await fixture(t),task=await f.bus.send({from:'lead',to:'worker',kind:'task',subject:'work',body:'specific'});
+ const f=await fixture(t,true),task=await f.bus.send({from:'lead',to:'worker',kind:'task',subject:'work',body:'specific'});
  const e=await f.bus.recordEvidence({agent:'reviewer',workId:task.seq,subject:'other',statement:'reward:accepted: independent claim'});
  await delay();const c=await f.bus.complete({scope:'step',actor:'lead',summary:'other',evidence:['#'+task.seq]});await f.bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
  await assert.rejects(f.reward.award({account:'seat:worker',reviewer:'reviewer',workId:task.seq,evidenceId:e.id,disposition:'accepted',rubric:{outcome:20,evidence:20,quality:10,efficiency:10},reason:'claim',confirm:true}),/lifecycle_evidence_not_bound/);
@@ -102,7 +102,7 @@ test('specialist settlement separates actual verified artifact proof from subjec
  assert.equal(specialists.reviews('critic').length,2);assert.equal((await f.reward.show('specialist:critic')).balance,180);
 });
 test('superseded evidence and non-current review disposition cannot earn points',async t=>{
- const f=await fixture(t),input=await f.work('accepted','worker','same-subject');
+ const f=await fixture(t,true),input=await f.work('accepted','worker','same-subject');
  const e=await f.bus.recordEvidence({agent:'reviewer',workId:input.workId,subject:'same-subject',statement:'reward:accepted: replacement'});
  await delay();const c=await f.bus.complete({scope:'step',actor:'worker',summary:'updated finding',evidence:['#'+input.workId]});
  await f.bus.promoteEvidence({agent:'reviewer',id:e.id,kind:'lifecycle-transition',transition:c.id});
@@ -122,7 +122,7 @@ test('authenticated normal harness assessment auto-settles only under standing o
  const first=await f.work(),{reviewer,confirm,...assessment}=first;
  assert.notEqual((await tool('reviewer-token','reward_assess',assessment)).status,200);
  assert.equal((await tool('reviewer-token','reward_configure',{active:true,reviewers:'all-registered',confirm:true})).status,403);
- const enabled=await tool('owner-token','reward_configure',{active:true,reviewers:['reviewer'],confirm:true});
+ const enabled=await tool('owner-token','reward_configure',{active:true,reviewers:['reviewer'],accountKinds:['specialist','seat'],confirm:true});
  assert.equal(enabled.status,200);const policyHash=enabled.body.result.sha256;
  assert.equal((await tool('worker-token','reward_assess',{...assessment,agent:'reviewer'})).status,403);
  assert.notEqual((await tool('worker-token','reward_assess',assessment)).status,200);
@@ -148,4 +148,23 @@ test('missing newest policy file cannot roll back a paused policy',async t=>{
  await f.reward.configure({active:false,expectedPolicySha256:active.sha256,confirm:true});
  const dir=path.join(f.root,'.ai-bus','runtime','reward-accounts'),name=fs.readdirSync(dir).find(x=>x.startsWith('policy-00002-'));
  fs.unlinkSync(path.join(dir,name));assert.throws(()=>f.reward.policyStatus(),/policy_missing/);
+});
+test('normal reward policy only exposes named specialists; general seats require separate deliberate owner scope and history is preserved',async t=>{
+ const f=await fixture(t),input=await f.work();
+ assert.deepEqual(await f.reward.list(),[]);
+ assert.deepEqual(f.reward.policyStatus().policy.accountKinds,['specialist']);
+ await assert.rejects(f.reward.award(input),/general_seat_rewards_not_enabled/);
+ const enabled=await f.reward.configure({active:true,reviewers:'all-registered',confirm:true});
+ assert.deepEqual(enabled.policy.accountKinds,['specialist']);
+ const {confirm,...assessment}=input;
+ await assert.rejects(f.reward.assess(assessment),/general_seat_rewards_not_enabled/);
+ assert.deepEqual(await f.reward.list(),[]);
+ const legacy=await f.reward.configure({active:true,accountKinds:['specialist','seat'],expectedPolicySha256:enabled.sha256,confirm:true});
+ const actual=await f.reward.assess(assessment);assert.equal(actual.entry.event.points,90);
+ assert.ok((await f.reward.list()).some(x=>x.account==='seat:worker'));
+ await f.reward.configure({active:true,accountKinds:['specialist'],expectedPolicySha256:legacy.sha256,confirm:true});
+ assert.deepEqual(await f.reward.list(),[]);
+ assert.equal((await f.reward.show('seat:worker')).balance,90);
+ await f.reward.correct({awardSha256:actual.sha256,reviewer:'lead',reason:'historical correction',confirm:true});
+ assert.equal((await f.reward.show('seat:worker')).balance,0);
 });
