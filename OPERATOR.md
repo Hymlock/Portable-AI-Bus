@@ -403,17 +403,20 @@ for a busy three-seat engagement and could halt mutating tools mid-task; existin
 the larger of its current cap and the requested value.
 
 The packaged default is `.ai-bus/brains/agent-seat.js`. It builds a provider-neutral brain with
-a cross-vendor chain; use `PORTABLE_AI_BUS_PROVIDER_CHAIN` to change order. `--console` may be
+a seat-bound chain; `PORTABLE_AI_BUS_PROVIDER_CHAIN` may reorder or narrow only routes for
+the same vendor. A named seat never spends another vendor’s credits. `--console` may be
 claude, codex, grok, or another registered seat. `bus-console.js` starts the same brains under one
 visible Windows console. Omit `--brain` only when invoking `bin/brain/cli.js` directly to get the
 receipt-only echo brain.
 
 `done` means one wake ended, not that the goal completed. A clarification question is an open
-dependency and must not trigger goal completion. Provider failure advances through the chain;
-whole-chain exhaustion reassigns the baton. Process death is different: v0.2 has no service
-supervisor, so run `bus-up` again and inspect `runtime/brain-<seat>.log`.
+dependency and must not trigger goal completion. Provider failure may advance only through authorized same-vendor routes;
+whole-chain exhaustion reports the stopped seat and permits an authorized seat to take over.
+Process death is different: the optional local `bus-supervise.js` restarts verified vanished brains
+within bounded limits, not idle or exhausted seats. If supervision is unavailable, inspect
+`runtime/brain-<seat>.log` and use the documented controlled startup/restart procedure.
 
-See `docs/LOOP_ARCHITECTURE.md` for why this exists and what it is still missing (a supervisor).
+See `docs/LOOP_ARCHITECTURE.md` for the design, and `docs/REMOTE-HOST.md` for the separate remote relay host and its failure boundaries.
 
 Provider authentication and full install/update/uninstall steps are in `docs/AUTH.md` and
 `docs/DISTRIBUTION.md`.

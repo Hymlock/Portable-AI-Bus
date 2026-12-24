@@ -33,6 +33,8 @@ const FILES = [
   ['dist/shared-relay-results.js', 'shared-relay-results.js'],
   ['dist/relay-activate.js', 'relay-activate.js'],
   ['dist/project-specialists.js', 'project-specialists.js'],
+  ['dist/reward-accounts.js', 'reward-accounts.js'],
+  ['dist/talent-directory.js', 'talent-directory.js'],
   ['dist/harness.js', 'harness.js'],
   ['dist/worker-client.js', 'worker-client.js'],
   ['dist/workspace-key.js', 'workspace-key.js'],

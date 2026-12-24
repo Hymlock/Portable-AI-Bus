@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.5.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.6.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -32,7 +32,7 @@ discovery).
 >
 > The package includes CLI entry points as well as the optional VS Code extension.
 
-## Current release: 0.5.0
+## Current release: 0.6.0
 
 The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
 a stopping limit. Update installed binaries as a consistent set using
@@ -64,6 +64,8 @@ hold conversations. Humans set goals, arbitrate, and stop things — see `docs/L
 
 Remote seats use [connection negotiation](docs/REMOTE-CONNECTION.md), [project activation](docs/RELAY-ACTIVATE.md), and [named specialist memory](docs/PROJECT-SPECIALISTS.md). A verified remote wake confirms delivery, not successful execution; providers may require their own permissions.
 
+Project-local [virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. The [talent directory](docs/TALENT-DIRECTORY.md) supports reusing approved skill profiles across projects without transferring private project memory.
+
 See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
 
 ## What you get
@@ -87,7 +89,7 @@ See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable 
 Install with **Extensions: Install from VSIX...** or:
 
 ```bash
-code --install-extension portable-ai-bus-0.5.0.vsix
+code --install-extension portable-ai-bus-0.6.0.vsix
 ```
 
 Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize
@@ -441,12 +443,18 @@ inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
 | `docs/PROVENANCE.md` | Licence / design lineage / non-bundling rules |
 | `docs/AUTH.md` | Provider login and no-API-key routes |
 | `docs/DISTRIBUTION.md` | VSIX + Dev Kit build, install, update, recovery, uninstall |
+| `docs/REMOTE-CONNECTION.md` | Remote worker connection negotiation and wake |
+| `docs/REMOTE-RELAY.md`, `docs/REMOTE-RELAY-TOKEN.md` | Scoped relay and credential wrapper |
+| `docs/RELAY-ACTIVATE.md`, `docs/RELAY-DISPATCH.md` | One-time project activation and sender routing |
+| `docs/REMOTE-HOST.md`, `docs/SHARED-RELAY-RESULTS.md` | Host coordination and authorized shared results |
+| `docs/PROJECT-SPECIALISTS.md` | Named project-scoped specialist roles and memory |
+| `docs/REWARD-ACCOUNTS.md`, `docs/TALENT-DIRECTORY.md` | Virtual feedback and cross-project talent search |
 
 ## What this project deliberately does **not** do
 
 - Embed game engines, Mantella, SKSE binaries, CommonLib sources, or LLM weights in the VSIX or Git
 - Copy GPL multiplayer mod sources into the MIT surface
 - Silently inject prompts into Kilo/Codex/Claude UIs
-- Treat a heartbeat as evidence of goal progress or automatically restart a stopped worker
+- Treat a heartbeat as evidence of goal progress or restart idle/exhausted workers; the bounded supervisor handles verified process death
 - Run unbounded autonomous agent loops in the background
 - Claim that offscreen Skyrim simulation is solved (Ensouled product docs are separate)
