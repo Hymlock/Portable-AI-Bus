@@ -141,8 +141,10 @@ function parseVerification(value: unknown, probe: ConnectionProbe, now: number):
   const b = object(v.budget, ['acceptedAt','windowSeconds','maxWakeAttempts','wakeAttemptsUsed',
     'maxConsecutiveFailures','consecutiveFailures','targetActiveSeconds'], 'operator budget');
   const acceptedAt = time(b.acceptedAt, 'budget.acceptedAt');
-  if (Date.parse(acceptedAt) < Date.parse(probe.issuedAt) || Date.parse(acceptedAt) > now)
-    fail('budget acceptance outside current probe');
+  // A replacement connection probe for the SAME accepted assignment may occur
+  // later than initial acceptance. Do not force the operator to renew its window.
+  // Route observations, unlike the acceptance timestamp, must bind to this probe.
+  if (Date.parse(acceptedAt) > now) fail('budget acceptance in future');
   const maxWakeAttempts = int(b.maxWakeAttempts, 1, 1000, 'maxWakeAttempts');
   const maxConsecutiveFailures = int(b.maxConsecutiveFailures, 1, 10, 'maxConsecutiveFailures');
   if (!Array.isArray(v.routes) || v.routes.length > 12) fail('operator routes');

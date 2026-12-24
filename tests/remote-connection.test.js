@@ -151,3 +151,15 @@ test('replanning consumes elapsed window and persisted dispatch/failure counters
   delete missing.budget.acceptedAt;
   assert.throws(() => planRemoteConnection(probe,response(),missing,NOW),/operator budget/);
 });
+test('fresh connection probe keeps older original accepted work authority instead of requiring renewal', () => {
+  const next = createConnectionProbe(probe.seat, probe.assignmentId, NOW + 5 * 60000, 'reprobe');
+  const report = { ...response(), probeId: next.probeId };
+  const verification = { ...verified([route('poll',60)], 'active', {wakeAttemptsUsed: 8}), probeId: next.probeId,
+    routes: [{ ...route('poll',60), observedAt: new Date(NOW + 6 * 60000).toISOString() }] };
+  const plan = planRemoteConnection(next, report, verification, NOW + 10 * 60000);
+  assert.equal(plan.mode, 'poll');
+  assert.equal(plan.authorizationWindow.acceptedAt, new Date(NOW).toISOString());
+  assert.equal(plan.authorizationWindow.expiresAt, new Date(NOW + 3600_000).toISOString());
+  assert.equal(plan.authorizationWindow.wakeAttemptsUsed, 8);
+  assert.equal(plan.authorizationWindow.remainingWindowSeconds, 3000);
+});
