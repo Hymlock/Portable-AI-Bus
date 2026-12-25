@@ -68,6 +68,23 @@ test('hard interruption after import reservation holds exact assignment on resta
  assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',2,12]]);
 });
 
+test('deferred exact comment persists through restart; retry bounded while other tasks continue',async t=>{
+ const f=fixture(t);f.add(1);f.add(2);let paused=true;
+ f.adapter.import=async(r,id)=>{f.calls.push(['import',r.seq,id]);return r.seq===1&&paused?'deferred':'result-received';};
+ let c=f.open();await c.onMailbox(1);await c.onMailbox(2);
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
+ await c.onComment({repoId:1,issueId:2,commentId:12,assignmentId:'assignment-2'});
+ assert.equal(await c.onMailbox(1),'outstanding');assert.equal(await c.onMailbox(2),'result-received');
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
+ assert.equal(f.calls.filter(x=>x[0]==='import'&&x[1]===1).length,1,'event replay cannot bypass retry budget');
+ await f.close();c=f.open();paused=false;f.advance(60000);await c.tick();
+ assert.equal(await c.onMailbox(1),'result-received');
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
+ assert.deepEqual(f.calls.filter(x=>x[0]==='import'),[['import',1,11],['import',2,12],['import',1,11]]);
+ f.add(3);await c.onMailbox(3);paused=true;f.adapter.import=async()=> 'deferred';
+ await c.onComment({repoId:1,issueId:2,commentId:13,assignmentId:'assignment-3'});
+ f.advance(300001);await c.tick();assert.equal(await c.onMailbox(3),'held');
+});
 test('fallback discovery is bound to exact receipt; repeated discovered result deduplicates during bounded drain',async t=>{
  const f=fixture(t);f.health(false);f.add(1,'alice');f.add(2,'bob');
  f.adapter.discover=async r=>r.seq===2?[{repoId:1,issueId:2,commentId:12}]:[];

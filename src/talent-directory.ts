@@ -188,6 +188,8 @@ export class TalentDirectory{
    const prior=db.talents.find(x=>x.template.id===t.id);
    if(prior){need(same(prior.template,t),'talent_identity_template_conflict');return{status:'already-enrolled',id:t.id};}
    need(db.talents.length<MAX_TALENTS,'talent_registry_limit');
+   // A note left by an unfinished creation belongs to that talent only, never to another one with the same ID.
+   const note=this.readOrigins(this.directory).find(e=>e.talentId===t.id);need(!note||note.templateSha256===hash(canonical(t)),'talent_origin_conflict');
    db.talents.push({template:t,templateSha256:expectedSha256,enrolledAt:new Date().toISOString()});
    return{status:'enrolled',id:t.id};
   },true);
@@ -219,7 +221,7 @@ export class TalentDirectory{
   },true);
  }
  /** Undefined talent refuses; a talent without a note says so instead of guessing. */
- origin(id:string){return this.transact(db=>{this.find(db,id);const e=this.readOrigins(this.directory).find(e=>e.talentId===id);return e?{talentId:id,status:'recorded',recordedAt:e.recordedAt,origin:e.origin}:{talentId:id,status:'unknown',notice:'Nothing was noted when this specialist was added.'};});}
+ origin(id:string){return this.transact(db=>{const t=this.find(db,id);const e=this.readOrigins(this.directory).find(e=>e.talentId===id);need(!e||e.templateSha256===hash(canonical(t.template)),'talent_origin_conflict');return e?{talentId:id,status:'recorded',recordedAt:e.recordedAt,origin:e.origin}:{talentId:id,status:'unknown',notice:'Nothing was noted when this specialist was added.'};});}
  has(id:string):Template|undefined{return this.transact(db=>db.talents.find(t=>t.template.id===id)?.template);}
  /** Role and origin for another computer. What the file says about its origin stays a claim there. */
  exportCard(id:string){const o=this.origin(id);return{format:'specialist-card-1',template:this.exportTemplate(id),origin:o.status==='recorded'?(o as {origin:Origin}).origin:null};}

@@ -676,3 +676,36 @@ test('keepBaton survives the HTTP tool path', async (t) => {
   const bad = await send({ ...base, keepBaton: 'yes' }, 'bad-1');
   assert.equal(bad.status, 400, 'a non-boolean keepBaton must be rejected, not coerced');
 });
+
+test('authenticated scoped release selects the configured worktree and leaves other roots intact', async t => {
+  const other = await fs.mkdtemp(path.join(os.tmpdir(), 'portable-ai-bus-claim-repo-'));
+  t.after(()=>fs.rm(other,{recursive:true,force:true,maxRetries:10,retryDelay:50}));
+  await fs.mkdir(path.join(other,'src'));
+  await fs.writeFile(path.join(other,'src','held.ts'),'other fixture');
+  for (const configured of [true,false]) {
+    const {root,server,request}=await setup(['codex'],20,configured?{claimRepo:other}:{});
+    t.after(async()=>{await server.stop();await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
+    const asSeat=(name,input,requestId)=>request('/v1/tool',{method:'POST',headers:{authorization:'Bearer test-codex-token'},body:JSON.stringify({name,input,requestId})});
+    const target='src/held.ts',input={agent:'codex',paths:[target]};
+    const first=await asSeat('mailbox_claim',{...input,why:'authenticated primary claim'},'claim-primary');
+    assert.equal(first.status,200);
+    const primary=first.body.result.held[0];
+    await server.mailbox.claim({...input,why:'separate actual root',repoRoot:configured?root:other});
+    assert.equal((await server.mailbox.claims()).codex.length,2);
+    const released=await asSeat('mailbox_release',input,'release-primary');
+    assert.equal(released.status,200);
+    const remaining=(await server.mailbox.claims()).codex;
+    assert.equal(remaining.length,1);
+    assert.notEqual(remaining[0].identity,primary.identity);
+    assert.notEqual(remaining[0].root,primary.root);
+    const retry=await asSeat('mailbox_release',input,'release-other');
+    if(configured){
+      assert.notEqual(retry.status,200);
+      assert.deepEqual((await server.mailbox.claims()).codex,remaining);
+    } else {
+      assert.equal(retry.status,200,'no explicit scope retains historical unique foreign-path fallback');
+      assert.equal((await server.mailbox.claims()).codex,undefined);
+    }
+    await server.stop();
+  }
+});

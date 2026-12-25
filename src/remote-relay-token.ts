@@ -146,6 +146,10 @@ function safeChildDiscoveryTransient(stderr:unknown):boolean{
     invariant(keys==='assignment|commentId|status'&&typeof r.assignment==='string'&&/^[a-f0-9]{64}$/.test(r.assignment)&&['exported','already-exported','adopted-export'].includes(r.status),'invalid_child_receipt');
     return {status:r.status,assignment:r.assignment,commentId:r.commentId};
   }
+  if(operation==='import'&&r.status==='deferred'){
+    invariant(keys==='commentId|reason|status'&&(r.reason==='bus_halted'||r.reason==='queue_full'),'invalid_child_receipt');
+    return {status:r.status,commentId:r.commentId,reason:r.reason};
+  }
   invariant(keys==='commentId|kind|mailSeq|status'&&positive(r.mailSeq)&&replyKinds.includes(String(r.kind))&&['imported','already-imported'].includes(r.status),'invalid_child_receipt');
   return {status:r.status,commentId:r.commentId,mailSeq:r.mailSeq,kind:r.kind};
 }
@@ -206,6 +210,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
       throw (!child.error?safeChildHttpDiagnostic(child.stderr):undefined)??new Error('relay_child_refused_or_indeterminate');
     }
     result=validChildOutput(child.stdout,input.operation);
+    if(input.commentId!==undefined)invariant(result.commentId===input.commentId,'invalid_child_receipt');
   }catch(e){failure=e;}
   finally{
     if(revocationCandidate){

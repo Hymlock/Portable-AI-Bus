@@ -59,6 +59,7 @@ function fixture(t,override={},relayConfig=config) {
   };
   const call=async(opts,name,input,requestId)=>{
     assert.equal(opts.root,root);assert.equal(opts.seat,'duet');
+    if(name==='mailbox_status')return {result:{brief:true,halted:false,agents:['duet','dot'],unread:{dot:0},queue:{unread:{dot:0},maxUnreadPerSeat:200}}};
     if(name==='mailbox_inbox'){
       assert.equal(input.agent,'duet');assert.equal(input.afterSeq,state.task.seq-1);
       return {result:{messages:[state.task],hasMore:false}};
@@ -224,6 +225,77 @@ test('actual authenticated local harness, fake GitHub, exact mail retained and e
  assert.equal((await server.mailbox.inbox('dot')).filter(x=>x.subject===local.subject).length,1);
  await server.stop();
 });
+test('actual authenticated relay defers pause/full before reservation and typed refusal races resume exactly once',async t=>{
+ const f=fixture(t),credentials=path.join(f.root,'.fixture-credentials');
+ const server=new HarnessServer(f.root,{credentialsDir:credentials});await server.mailbox.ensureInitialized(['dot','duet','third']);await server.start(0);
+ t.after(async()=>await server.stop());
+ const m=await server.mailbox.send({from:'dot',to:'duet',kind:'task',subject:'fixture work',body:'Review fixture evidence only'});
+ const requestDir=path.join(f.root,'.ai-bus','runtime','harness','requests');
+ const journal=path.join(f.root,'.ai-bus','runtime','remote-relay');
+ let race, lastInput, lastRequest;
+ const fill=()=>server.mailbox.send({from:'third',to:'dot',kind:'note',subject:'fill',body:'fixture only'});
+ const calls=async(opts,name,input,id)=>{
+   if(name==='mailbox_send'){
+     lastInput=input;lastRequest=id;
+     const mode=race;race=undefined;
+     if(mode==='bus_halted')await server.mailbox.halt('fixture pause',{force:true});
+     if(mode==='queue_full')await fill();
+     if(mode==='uncertain')throw Error('simulated connection uncertainty before any typed proof');
+   }
+   return callSeatTool({...opts,credentialsDir:credentials},name,input,id);
+ };
+ const relay=new RemoteRelay(f.root,config,token,{fetch:f.fetch,call:calls,assertFeature:opts=>assertPreserveBatonSupport({...opts,credentialsDir:credentials})});
+ const a=await relay.export(m.seq,true);
+ const id=f.reply(a.assignment,61,{envelope:{kind:'progress'}});
+ const reservation=comment=>path.join(journal,'import-123-'+comment+'.json');
+ const exactReceipt=()=>path.join(requestDir,digest('seat:duet\0'+lastRequest)+'.json');
+ const notes=async()=> (await server.mailbox.inbox('dot')).filter(x=>x.from==='duet');
+ await server.mailbox.halt('fixture pause',{force:true});
+ assert.deepEqual(await relay.importResponse(m.seq,id,true),{status:'deferred',commentId:id,reason:'bus_halted'});
+ assert.equal(fs.existsSync(reservation(id)),false);
+ await server.mailbox.resume();
+ await server.mailbox.configureRetention({maxUnreadPerSeat:1});await fill();
+ assert.deepEqual(await relay.importResponse(m.seq,id,true),{status:'deferred',commentId:id,reason:'queue_full'});
+ assert.equal(fs.existsSync(reservation(id)),false);
+ await server.mailbox.read('dot',true);
+ assert.equal((await relay.importResponse(m.seq,id,true)).status,'imported');
+ assert.equal((await relay.importResponse(m.seq,id,true)).status,'already-imported');assert.equal((await notes()).length,1);
+ await server.mailbox.read('dot',true);
+ for(const reason of ['bus_halted','queue_full']){
+   const comment=f.reply(a.assignment,reason==='bus_halted'?62:63,{envelope:{kind:'result',body:'fixture '+reason}});
+   race=reason;assert.deepEqual(await relay.importResponse(m.seq,comment,true),{status:'deferred',commentId:comment,reason});
+   const proof=JSON.parse(fs.readFileSync(exactReceipt(),'utf8'));
+   assert.equal(proof.state,'failed');assert.equal(proof.refusalCode,reason);assert.equal(proof.result,undefined);
+   assert.equal(fs.existsSync(reservation(comment)),true);
+   if(reason==='bus_halted')await server.mailbox.resume();else await server.mailbox.read('dot',true);
+   assert.equal((await relay.discover(m.seq,true)).candidates.some(x=>x.commentId===comment),true);
+   const proofFile=exactReceipt(),originalProof=fs.readFileSync(proofFile);
+   fs.writeFileSync(proofFile,JSON.stringify({...proof,fingerprint:'0'.repeat(64)}));
+   await assert.rejects(relay.importResponse(m.seq,comment,true),/indeterminate/);
+   fs.writeFileSync(proofFile,JSON.stringify({...proof,refusalCode:undefined,error:'queue_full'}));
+   await assert.rejects(relay.importResponse(m.seq,comment,true),/indeterminate/);
+   fs.writeFileSync(proofFile,originalProof);
+   const options={root:f.root,seat:'duet',credentialsDir:credentials};
+   await assert.rejects(callSeatTool(options,'mailbox_send',{...lastInput,body:'changed',resumeDeferred:true},lastRequest));
+   await assert.rejects(callSeatTool(options,'mailbox_send',{...lastInput,resumeDeferred:true},'relay:'+'f'.repeat(64)),/deferred_receipt_missing/);
+   assert.equal((await notes()).length,0);
+   const complete=await relay.importResponse(m.seq,comment,true);
+   assert.equal(complete.status,'imported');assert.equal(lastInput.resumeDeferred,true);
+   assert.equal((await relay.importResponse(m.seq,comment,true)).mailSeq,complete.mailSeq);
+   assert.equal((await notes()).length,1);await server.mailbox.read('dot',true);
+ }
+ const stale=f.reply(a.assignment,65,{envelope:{kind:'result',body:'stale proof'}});
+ race='bus_halted';assert.equal((await relay.importResponse(m.seq,stale,true)).status,'deferred');await server.mailbox.resume();
+ race='uncertain';await assert.rejects(relay.importResponse(m.seq,stale,true),/uncertainty/);
+ assert.equal((await notes()).length,0,'unchanged earlier proof is not a new refusal');
+ const uncertain=f.reply(a.assignment,64,{envelope:{kind:'result',body:'uncertain'}});
+ race='uncertain';await assert.rejects(relay.importResponse(m.seq,uncertain,true),/uncertainty/);
+ assert.equal(fs.existsSync(reservation(uncertain)),true);
+ await assert.rejects(relay.importResponse(m.seq,uncertain,true),/indeterminate/);
+ assert.ok((await relay.discover(m.seq,true)).heldCommentIds.includes(uncertain));
+ assert.equal((await notes()).length,0);
+ await server.stop();
+});
 test('missing or replaced relay journal generation never re-posts',async t=>{
  const f=fixture(t);await f.relay.export(123,true);
  const runtime=path.join(f.root,'.ai-bus','runtime');
@@ -358,7 +430,7 @@ test('authenticated schema preflight fences old serving schema and never sends m
  const server=new HarnessServer(f.root,{credentialsDir:credentials});
  await server.mailbox.ensureInitialized(['dot','duet']);await server.start(0);
  t.after(async()=>await server.stop());
- const tools=[];
+ const tools=[];let preserveOnly=false;
  const runtime={fetch:async(url,init)=>{
    assert.ok(String(url).startsWith('http://127.0.0.1:'));
    assert.match(new Headers(init.headers).get('authorization'),/^Bearer pab1\.duet\./);
@@ -366,14 +438,16 @@ test('authenticated schema preflight fences old serving schema and never sends m
    // Simulate an old server that advertises mailbox_send but silently drops
    // preserveBaton (the exact legacy failure mode). All real sends prohibited.
    if(String(url).endsWith('/v1/tools'))return new Response(JSON.stringify({ok:true,protocolVersion:1,tools:[
-     {name:'mailbox_send',inputSchema:{properties:{keepBaton:{type:'boolean'}}}}
+     {name:'mailbox_send',inputSchema:{properties:preserveOnly?{preserveBaton:{type:'boolean'}}:{keepBaton:{type:'boolean'}}}}
    ]}),{status:200});
    throw new Error('unexpected mutation');
  }};
  const options={root:f.root,seat:'duet',credentialsDir:credentials};
  await assert.rejects(assertPreserveBatonSupport(options,runtime),/serving_harness_preserve_baton_unsupported/);
  await assert.rejects(callSeatTool(options,'mailbox_send',{from:'duet',to:'dot',kind:'note',subject:'fixture',body:'fixture',preserveBaton:true},'fixture-request',runtime),/serving_harness_preserve_baton_unsupported/);
- assert.equal(tools.length,2);assert.ok(tools.every(x=>x[0].endsWith('/v1/tools')&&x[1]==='GET'));
+ preserveOnly=true;
+ await assert.rejects(callSeatTool(options,'mailbox_send',{from:'duet',to:'dot',kind:'note',subject:'fixture',body:'fixture',preserveBaton:true,resumeDeferred:true},'fixture-request',runtime),/serving_harness_deferred_send_unsupported/);
+ assert.equal(tools.length,3);assert.ok(tools.every(x=>x[0].endsWith('/v1/tools')&&x[1]==='GET'));
  assert.equal((await server.mailbox.inbox('dot')).length,0);
  await server.stop();
 });

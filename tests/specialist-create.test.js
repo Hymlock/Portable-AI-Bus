@@ -46,6 +46,9 @@ test('create only, name taken, a crash between origin and catalog',async t=>{
  for(const address of ['https://a:b@example.com/x','https://example.com/?q=1','https://example.com/#x'])await assert.rejects(f.jobs.propose({...only,origin:{...only.origin,address}}),/address_invalid/);
  const reg=path.join(f.catalog,'registry.json'),db=JSON.parse(fs.readFileSync(reg));db.talents=[];fs.writeFileSync(reg,JSON.stringify(db));
  await assert.rejects(f.jobs.create(await yes(f,{...only,talent:{...only.talent,skills:['music']}})),/talent_origin_conflict/,'the note belongs to exactly this talent');
+ const other=JSON.stringify({...only.talent,name:'Replacement'}),of=path.join(f.tmp,'other.json');fs.writeFileSync(of,other);assert.throws(()=>f.talent.enroll(of,hash(other),true),/talent_origin_conflict/);
+ const wrong=JSON.parse(fs.readFileSync(reg));wrong.talents=[{template:{...only.talent,name:'Replacement'},templateSha256:hash(other),enrolledAt:new Date().toISOString()}];fs.writeFileSync(reg,JSON.stringify(wrong));
+ assert.throws(()=>f.talent.exportCard('menu-sounds'),/talent_origin_conflict/);fs.writeFileSync(reg,JSON.stringify(db));
  assert.equal((await f.jobs.create(ok)).created,'created');assert.equal(JSON.parse(fs.readFileSync(path.join(f.catalog,'origins.json'))).entries.length,1);
 });
 test('origin of an older talent is unknown until it is added; a card carries it on as a claim',async t=>{
