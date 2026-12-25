@@ -71,6 +71,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   });
   await fsp.writeFile(path.join(repo, 'templates', 'tool-catalog.json'), '{"tools":[]}');
   await fsp.writeFile(path.join(repo, 'dist', 'seat-name.js'), 'seat-name');
+  await fsp.writeFile(path.join(repo, 'dist', 'lock-owner.js'), 'lock-owner');
   await fsp.writeFile(path.join(repo, 'dist', 'mailbox.js'), 'mailbox');
   await fsp.writeFile(path.join(repo, 'dist', 'evidence.js'), 'evidence');
   await fsp.writeFile(path.join(repo, 'dist', 'claim-walk.js'), 'claim-walk');
@@ -121,6 +122,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/joint-voice/helper/turns.mjs',
     '.ai-bus/bin/joint-voice/relay/chime.py',
     '.ai-bus/bin/joint-voice/voice/voice.py',
+    '.ai-bus/bin/lock-owner.js',
     '.ai-bus/bin/mailbox.js',
     '.ai-bus/bin/outcome-eval.js',
     '.ai-bus/bin/project-specialists.js',

@@ -1,3 +1,4 @@
+import { lockOwner, lockOwnerAlive, type LockOwner } from './lock-owner';
 import { isSeatName } from './seat-name';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -302,23 +303,23 @@ export class HarnessServer {
   private async acquireLock() {
     const attempt = async (duringRecovery = false) => {
       if (!duringRecovery && await pathExists(this.recoveryLockPath)) {
-        const owner = await this.readJsonFile<{ instanceId?: unknown; pid?: unknown }>(this.recoveryLockPath).catch(() => undefined);
+        const owner = await this.readJsonFile<{ instanceId?: unknown } & LockOwner>(this.recoveryLockPath).catch(() => undefined);
         const detail = !owner || typeof owner.instanceId !== 'string' || !Number.isSafeInteger(owner.pid)
           ? 'The harness recovery lock is malformed; stop all bus processes and inspect it before removing only that file.'
-          : processAlive(owner.pid as number)
+          : lockOwnerAlive(owner)
             ? `Another process (PID ${owner.pid}) is recovering the harness server lock.`
             : `A dead process (PID ${owner.pid}) left the harness recovery lock; stop all bus processes and inspect it before removing only that file.`;
         throw new HarnessHttpError(409, 'server_lock_recovery', detail, true);
       }
-      await this.publishExclusiveLock(this.lockPath, { instanceId: this.instanceId, pid: process.pid, at: new Date().toISOString() });
+      await this.publishExclusiveLock(this.lockPath, lockOwner({ instanceId: this.instanceId }));
       this.ownsLock = true;
     };
     try {
       await attempt();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const existing = await this.readJsonFile<{ instanceId?: string; pid?: number }>(this.lockPath).catch((): { instanceId?: string; pid?: number } => ({}));
-      if (!existing.instanceId || !existing.pid || processAlive(existing.pid)) {
+      const existing = await this.readJsonFile<{ instanceId?: string; pid?: number } & LockOwner>(this.lockPath).catch((): { instanceId?: string; pid?: number } & LockOwner => ({}));
+      if (!existing.instanceId || !existing.pid || lockOwnerAlive(existing)) {
         throw new HarnessHttpError(409, 'server_running', `A harness server already owns this workspace (PID ${existing.pid}).`);
       }
       await this.recoverServerLock(existing.instanceId, existing.pid, attempt);
@@ -332,13 +333,13 @@ export class HarnessServer {
   ) {
     let recoveryOwned = false;
     try {
-      await this.publishExclusiveLock(this.recoveryLockPath, { instanceId: this.instanceId, pid: process.pid, at: new Date().toISOString() });
+      await this.publishExclusiveLock(this.recoveryLockPath, lockOwner({ instanceId: this.instanceId }));
       recoveryOwned = true;
-      const current = await this.readJsonFile<{ instanceId?: string; pid?: number }>(this.lockPath).catch(() => undefined);
+      const current = await this.readJsonFile<{ instanceId?: string; pid?: number } & LockOwner>(this.lockPath).catch(() => undefined);
       if (!current || current.instanceId !== expectedInstanceId || current.pid !== expectedPid) {
         throw new HarnessHttpError(409, 'server_lock_changed', 'Harness server lock changed during recovery.', true);
       }
-      if (processAlive(expectedPid)) {
+      if (lockOwnerAlive(current)) {
         throw new HarnessHttpError(409, 'server_running', `A harness server already owns this workspace (PID ${expectedPid}).`);
       }
       await fs.rm(this.lockPath);
@@ -1464,15 +1465,6 @@ function boundedInteger(value: number, minimum: number, maximum: number, name: s
     throw new Error(`${name} must be an integer from ${minimum} through ${maximum}.`);
   }
   return value;
-}
-
-function processAlive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 function mintToken(principal: string) {

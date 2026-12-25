@@ -154,6 +154,10 @@ export class CapabilityRunner {
           if (exitFallback) clearTimeout(exitFallback);
           if (finalWatchdog) clearTimeout(finalWatchdog);
           options.signal?.removeEventListener('abort', cancelRun);
+          // The main program is gone, so nothing would come back to end the ones that ignored the request.
+          if ((timedOut || cancelled) && process.platform !== 'win32' && child.pid) {
+            try { process.kill(-child.pid, 'SIGKILL'); } catch { /* none left */ }
+          }
           resolve({ exitCode, signal });
         }
       };

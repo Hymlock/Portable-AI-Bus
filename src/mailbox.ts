@@ -1,3 +1,4 @@
+import { lockOwner, lockOwnerAlive, type LockOwner } from './lock-owner';
 import { isSeatName, uniqueSeatNames } from './seat-name';
 import * as fs from 'node:fs/promises';
 import { realpathSync, statSync } from 'node:fs';
@@ -493,15 +494,6 @@ function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null && 'code' in error
     ? String((error as NodeJS.ErrnoException).code)
     : undefined;
-}
-
-function processAlive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errorCode(error) === 'EPERM';
-  }
 }
 
 function isUnreadMessage(message: BusMessage) {
@@ -3317,12 +3309,12 @@ export class MailboxStore {
     const describe = async (lockPath: string, label: string) => {
       if (!(await this.exists(lockPath))) return undefined;
       const owner = await fs.readFile(lockPath, 'utf8')
-        .then((text) => JSON.parse(text) as { id?: unknown; pid?: unknown })
+        .then((text) => JSON.parse(text) as { id?: unknown } & LockOwner)
         .catch(() => undefined);
       if (!owner || typeof owner.id !== 'string' || !Number.isSafeInteger(owner.pid) || (owner.pid as number) < 1) {
         return `${label} is malformed and blocks safe automatic recovery: ${lockPath}`;
       }
-      return processAlive(owner.pid as number)
+      return lockOwnerAlive(owner)
         ? `${label} is held by live PID ${owner.pid}: ${lockPath}`
         : `${label} was left by dead PID ${owner.pid} and blocks safe automatic recovery: ${lockPath}`;
     };
@@ -3823,16 +3815,16 @@ export class MailboxStore {
         continue;
       }
       try {
-        await this.publishExclusiveLock(this.paths.lockPath, { id: lockId, pid: process.pid, at: nowIso() });
+        await this.publishExclusiveLock(this.paths.lockPath, lockOwner({ id: lockId }));
         ownsLock = true;
       } catch (error) {
         if (errorCode(error) !== 'EEXIST') {
           throw error;
         }
         const owner = await fs.readFile(this.paths.lockPath, 'utf8')
-          .then((text) => JSON.parse(text) as { id?: string; pid?: number })
+          .then((text) => JSON.parse(text) as { id?: string; pid?: number } & LockOwner)
           .catch(() => undefined);
-        if (owner?.id && owner.pid && !processAlive(owner.pid) && await this.recoverMailboxLock(owner.id)) continue;
+        if (owner?.id && owner.pid && !lockOwnerAlive(owner) && await this.recoverMailboxLock(owner.id)) continue;
         if (Date.now() - started >= LOCK_TIMEOUT_MS) {
           throw new Error(`Timed out waiting for mailbox lock: ${this.paths.lockPath}`);
         }
@@ -3860,16 +3852,16 @@ export class MailboxStore {
   private async recoverMailboxLock(expectedId: string) {
     const recoveryId = randomUUID();
     try {
-      await this.publishExclusiveLock(this.paths.recoveryLockPath, { id: recoveryId, pid: process.pid, at: nowIso() });
+      await this.publishExclusiveLock(this.paths.recoveryLockPath, lockOwner({ id: recoveryId }));
     } catch (error) {
       if (errorCode(error) === 'EEXIST') return false;
       throw error;
     }
     try {
       const current = await fs.readFile(this.paths.lockPath, 'utf8')
-        .then((text) => JSON.parse(text) as { id?: string; pid?: number })
+        .then((text) => JSON.parse(text) as { id?: string; pid?: number } & LockOwner)
         .catch(() => undefined);
-      if (current?.id !== expectedId || !current.pid || processAlive(current.pid)) return false;
+      if (current?.id !== expectedId || !current.pid || lockOwnerAlive(current)) return false;
       await fs.rm(this.paths.lockPath, { force: true });
       return true;
     } finally {
@@ -3898,7 +3890,13 @@ export class MailboxStore {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const temporary = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
     try {
-      await fs.writeFile(temporary, content, 'utf8');
+      const file = await fs.open(temporary, 'w');
+      try {
+        await file.writeFile(content, 'utf8');
+        await file.sync();   // else a power cut can leave an empty file under the real name
+      } finally {
+        await file.close();
+      }
       await this.renameWithRetry(temporary, filePath);
     } finally {
       await fs.rm(temporary, { force: true });

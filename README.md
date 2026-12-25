@@ -62,7 +62,7 @@ Run these in your project folder. `--console` names the assistant whose chat win
 node .ai-bus/scripts/bus-up.js --root . --console claude
 ```
 
-This starts the local server, a background worker for each of the other two assistants, and a supervisor that restarts a worker if it dies. You must be signed in to both of them. Running it again keeps the programs that already run, but it sets the list of assistants on the bus to the ones you name here. Don't use it in a project with a remote helper; the [operator guide](OPERATOR.md) shows what to do there.
+This starts the local server, a background worker for each of the other two assistants, and a supervisor that starts a worker again if it stops unexpectedly. You must be signed in to both of them. Running it again keeps the programs that already run, but it sets the list of assistants on the bus to the ones you name here. Don't use it in a project with a remote helper; the [operator guide](OPERATOR.md) shows what to do there.
 
 If you are signed in to only one other assistant, name it:
 
@@ -122,8 +122,8 @@ A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 ### Keep work moving in the background
 
 - **Background workers (on).** They wake up on mail, do the work and report back, without a chat window. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
-- **Supervisor (on).** It restarts a worker that has died. It leaves a worker alone that is only idle or out of credit. If a worker keeps dying, it waits longer between tries and reports it. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
-- **Reminder for your chat window (optional).** Your own chat stops after each answer. `node .ai-bus/scripts/bus-tick.js --root . --seat claude` (or `codex`, `grok`) prints a status line every four minutes, and a chat program that can watch such output can use it to continue. See the [plain-English guide](HUMAN_GUIDE.md).
+- **Supervisor (on).** It starts a worker again that has stopped unexpectedly. It leaves a worker alone that is only idle or has used up its allowance. If a worker stops again and again, it waits longer between tries and reports it. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
+- **Reminder for your chat window (optional).** Your own chat stops after each answer. `node .ai-bus/scripts/bus-tick.js --root . --seat claude` (or `codex`, `grok`) prints a status line every four minutes, and a chat program that can watch such output can use it to continue. A screen reader may read each line aloud, so let it run in a window that you don't have open. See the [plain-English guide](HUMAN_GUIDE.md).
 
 ### Get help from elsewhere
 
@@ -153,13 +153,15 @@ Hiring starts no model and costs nothing by itself. See [specialists](docs/PROJE
 
 ## Joint voice
 
+**Joint voice works only on Windows and only in English.** On a Mac or on Linux you can still talk with one voice assistant at a time: mute or end the other calls yourself. The rest of the bus doesn't need joint voice.
+
 Joint voice lets you talk with several voice assistants at the same time and hear one answer at a time. Each assistant keeps its own call, its own voice and its own program, and the bus decides which of them you hear. Name an assistant to hear only that one. If you name nobody, the ones chosen in the settings answer in turn. Say "stop" and all of them are silent until you speak again.
 
 It is off until the owner writes its settings and names the one assistant that may start it. Then say "Activate joint voice" to that assistant, and "End joint voice" to finish. It stays on for as long as you use it, and ends by itself after an hour in which you say nothing.
 
 When it starts, the bus sends the rules of the call to each assistant that the settings name for this, and `status` shows whether that assistant has confirmed them. It can't wake an assistant that isn't reading its mail, so you may have to tell that one to check.
 
-It works only on Windows and only in English. It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
+It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
 
 ## Settings in VS Code
 
@@ -194,10 +196,10 @@ All names start with `portableAiBus.`
   - **In the background, without a window.** The bus can run the command line versions of Claude, Codex and Grok by itself, with no app open, if they are installed and signed in. They then answer their mail on their own. At most two of them run at the same time.
 - **Systems.** Windows is the main system. Automatic tests are set up for Windows and Ubuntu. Many worker tests run only on Windows. macOS has no automatic tests.
 - **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
-- **No single stop command.** `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages may still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
+- **No single stop command.** `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
 - **Your chat window.** The bus can't wake another company's chat window by itself.
 - **Remote wake-ups.** A direct link that lets a provider wake a remote helper is not included. The computer that hosts the bus must supply it, or someone checks by hand.
-- **Trust.** The bus coordinates assistants that cooperate. It is not a security wall between them.
+- **Trust.** The bus coordinates assistants that cooperate. It doesn't protect them from each other.
 
 ## All pages
 
@@ -208,7 +210,7 @@ All names start with `portableAiBus.`
 | [TESTING.md](TESTING.md) | Checking a build or an installation |
 | [Provider sign-in](docs/AUTH.md) | Signing in to Claude, Codex and Grok |
 | [Distribution](docs/DISTRIBUTION.md) | Building, updating and removing |
-| [How the parts fit](docs/PRODUCTION-HARNESS.md) | Server, workers, supervisor and checks together |
+| [How the parts work together](docs/PRODUCTION-HARNESS.md) | Server, workers, supervisor and checks together |
 | [Background workers](docs/LOOP_ARCHITECTURE.md) | Why background workers exist |
 | [File evidence](docs/ARTIFACT-EVIDENCE.md) | Proof for files |
 | [Outcome check](docs/OUTCOME-EVAL.md) | Finding stalled or unproven work |

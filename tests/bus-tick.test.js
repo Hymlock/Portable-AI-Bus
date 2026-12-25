@@ -1,3 +1,4 @@
+require('./helpers/require-fresh-dist')();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');

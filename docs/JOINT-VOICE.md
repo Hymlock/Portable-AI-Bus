@@ -16,6 +16,9 @@ It is optional and **off by default**. It never starts by itself.
   assistants' voices and take them for yours. That can wake the wrong assistant, or keep joint voice from ever going
   quiet. We haven't tested it with speakers.
 
+On a Mac or on Linux, stop here: joint voice needs Windows, so don't install anything for it. An assistant can run
+`joint-voice.status` to check, without any settings.
+
 ## Settings
 
 Copy `.ai-bus/bin/joint-voice/config.example.json` to `.ai-bus/joint-voice.json` and fill it

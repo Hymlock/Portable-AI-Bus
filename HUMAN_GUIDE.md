@@ -4,6 +4,8 @@ This guide is for the person who owns the project. It assumes that the bus is in
 
 You don't have to type the commands here yourself. You can ask the assistant in your chat window to do it. The commands show what to ask for, and they let you check.
 
+You can write to your assistants in your own language, if they understand it. The commands, the file names and joint voice are in English.
+
 ## What the bus does for you
 
 You tell one assistant what you want. It can hand parts of the work to the others, and they answer through the bus while you do something else. The bus remembers who asked for what, who is editing which files and what has been proved, even after a restart.
@@ -11,6 +13,17 @@ You tell one assistant what you want. It can hand parts of the work to the other
 The assistants don't chat with each other. They send messages, like colleagues who use mail.
 
 **Example:** You ask Claude for a new settings page. Claude asks Codex to build it and Grok to check it. When Grok finds a mistake, Codex gets the message and fixes it.
+
+## Words you will see
+
+- **Assistant:** Claude, Codex, Grok or another AI program.
+- **Worker** (in commands: `brain`): an assistant that runs in the background, without a window.
+- **Seat:** an assistant's own place on the bus, with its own mailbox.
+- **Baton:** a sign that shows whose turn it is.
+- **Claim:** an assistant reserves a file that it is working on, so that nobody else changes it.
+- **Halt:** the command that pauses the bus. `resume` continues.
+- **Supervisor:** a small program that starts a worker again if it stops unexpectedly.
+- **Owner** (in commands: `operator`): you.
 
 ## Before you start: what the workers may do
 
@@ -20,6 +33,7 @@ So please:
 
 - keep your project in Git, and commit before you give out work, so that you can undo a change
 - keep a backup of everything that isn't in Git
+- keep the project on a drive of this computer, not on a network drive or in a folder that a cloud service copies, such as OneDrive, iCloud Drive or Dropbox
 - don't start workers on a computer or in an account where that would be a risk
 
 The rules of the bus, such as reserving files, help assistants that follow them. They don't lock anything.
@@ -72,8 +86,8 @@ The parts that matter most:
 | `baton:codex(120s)` | It is Codex's turn, and has been for 120 seconds |
 | `unread:grok:2` | Grok has two messages it hasn't handled |
 | `HALTED` | The bus is paused |
-| `SPENT-SEAT grok` | Every way to reach Grok has failed, most often because it is out of credit. A failed sign-in can also be the reason. |
-| `DEAD-SEAT codex` | Codex's worker keeps dying. The supervisor waits for a while and then tries again. |
+| `SPENT-SEAT grok` | Every way to reach Grok has failed, most often because it has used up its allowance. A failed sign-in can also be the reason. |
+| `DEAD-SEAT codex` | Codex's worker stops again and again. The supervisor waits for a while and then tries again. |
 
 A number after `round:` only counts messages. It is not a limit.
 
@@ -83,13 +97,13 @@ In VS Code you can also type `@ai-bus mailbox status` in the chat. Don't open an
 
 ## Pause, continue and end
 
-**Pause** when you want to look at something in peace:
+**Pause** when you want to look at something without new changes:
 
 ```bash
 node .ai-bus/bin/mailbox.js halt --reason "I want to check the export first"
 ```
 
-While it is paused, the bus refuses the assistants' messages, reservations and checks. A pause is not an emergency stop: it doesn't stop a running task. A worker in the middle of one finishes that step, and one with waiting messages may still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause.
+While it is paused, the bus refuses the assistants' messages, reservations and checks. A pause is not an emergency stop: it doesn't stop a running task. A worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause.
 
 **Continue** when you are ready. The supervisor then starts a missing worker again when messages are waiting for it:
 
@@ -140,7 +154,7 @@ These things should happen only after you have said yes, and an assistant should
 - letting assistants run a new command through the bus
 - throwing away unread messages in bulk
 
-Several of these commands refuse to run without the word `--confirm`. That word is only a safety catch. The bus can't tell whether you or an assistant typed it, so tell your assistants to ask you.
+Several of these commands refuse to run without the word `--confirm`. That word is only there to prevent a command by accident. The bus can't tell whether you or an assistant typed it, so tell your assistants to ask you.
 
 ## Remote helpers
 
@@ -252,9 +266,11 @@ How to set this up: [specialists](docs/PROJECT-SPECIALISTS.md) and [credits and 
 
 ## Joint voice
 
-With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. We strongly recommend headphones: through speakers, the microphone can take the assistants' voices for yours, and then the wrong one may answer, or joint voice never goes quiet. We haven't tested it with speakers.
+**Joint voice works only on Windows and only in English.** On a Mac or on Linux you can still talk with one voice assistant at a time: mute or end the other calls yourself. The rest of the bus doesn't need joint voice.
 
-**Example:** You say "Activate joint voice" and hear a sound twice. You ask, "Claude, what is left to do?" and only Claude is heard. You say "Stop", and everyone is silent until you speak again. You say "End joint voice", and the normal sound comes back.
+With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. We strongly recommend headphones: through speakers, the microphone can take the assistants' voices for yours, and then the wrong one may answer, or joint voice never goes quiet. We haven't tested it with speakers. If you use a screen reader, wear headphones, because the microphone can take its voice for yours too.
+
+**Example:** You say "Activate joint voice" and hear a sound twice. You ask, "Claude, what is left to do?" and only Claude is heard. You say "Stop", and everyone is silent until you speak again. You say "End joint voice", and the normal sound comes back. If you can't hear the sounds, ask your assistant: "Is joint voice on?"
 
 It stays on for as long as you use it. If you say nothing for an hour, it ends by itself, with a sound two minutes before.
 
@@ -265,7 +281,7 @@ If an assistant stays silent afterwards, open the Windows volume mixer and check
 Look at the status line first, then try these in order.
 
 1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above.
-2. **`SPENT-SEAT`.** That assistant has probably run out of credit, or it needs you to sign in again. Its log tells you which. Fix that, or ask another assistant to take over its work.
+2. **`SPENT-SEAT`.** That assistant has probably used up its allowance, or it needs you to sign in again. Its log tells you which. Fix that, or ask another assistant to take over its work.
 3. **`DEAD-SEAT`, or a worker is missing.** Let the others finish what they are doing. Then restart the bus with the same options that you started it with, including `--brains` if you used it. With a remote helper or extra seats, don't use this command; ask your assistant to follow the operator guide:
 
    ```bash
@@ -277,6 +293,6 @@ Look at the status line first, then try these in order.
 6. **A message comes back again and again, or disappears.** After three failed tries, unless you changed that number, the bus sets a message aside. Ask your assistant to look for parked messages.
 7. **Nothing helps.** Save your other work, restart the computer and start the bus again. What the bus had saved is normally still there. Work that an assistant hadn't saved yet can be lost, so check afterwards what is missing.
 
-**Example:** The line shows `SPENT-SEAT grok`. You tell Claude: "Grok is out of credit. Please give its open review to Codex."
+**Example:** The line shows `SPENT-SEAT grok`. You tell Claude: "Grok has used up its allowance. Please give its open review to Codex."
 
 If you want to know more, the logs are in `.ai-bus/runtime`, one for each worker, such as `brain-codex.log`.

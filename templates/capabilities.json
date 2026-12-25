@@ -23,7 +23,7 @@
     },
     {
       "id": "joint-voice.on",
-      "description": "Start joint voice. Only when the owner has asked for it in their own words; granted to no seat until the owner names one.",
+      "description": "Start joint voice. Works only on Windows: run joint-voice.status first, and if it says so, stop and tell the owner. Only when the owner has asked for it in their own words; granted to no seat until the owner names one.",
       "category": "voice",
       "command": "node",
       "args": ["${bus}/.ai-bus/bin/joint-voice.js", "on", "--root", "${bus}"],

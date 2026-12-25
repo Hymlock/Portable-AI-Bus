@@ -34,6 +34,7 @@ function fixture(t) {
     ['bin/joint-voice/voice/voice.py', 'joint-voice/voice/voice.py'],
     ['templates/tool-catalog.json', 'tool-catalog.defaults.json'],
     ['dist/seat-name.js', 'seat-name.js'],
+    ['dist/lock-owner.js', 'lock-owner.js'],
     ['dist/mailbox.js', 'mailbox.js'],
     ['dist/evidence.js', 'evidence.js'],
     ['dist/claim-walk.js', 'claim-walk.js'],
@@ -148,7 +149,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 39);
+  assert.equal(Object.keys(manifest.files).length, 40);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.equal(Object.keys(manifest.scripts).length, 7);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));

@@ -649,6 +649,7 @@ export class WorkspaceBus {
       { from: 'bin', to: path.join(paths.busDir, 'bin') },
       { from: 'templates/tool-catalog.json', to: path.join(paths.busDir, 'bin', 'tool-catalog.defaults.json') },
       { from: 'dist/seat-name.js', to: path.join(paths.busDir, 'bin', 'seat-name.js') },
+      { from: 'dist/lock-owner.js', to: path.join(paths.busDir, 'bin', 'lock-owner.js') },
       { from: 'dist/mailbox.js', to: path.join(paths.busDir, 'bin', 'mailbox.js') },
       { from: 'dist/evidence.js', to: path.join(paths.busDir, 'bin', 'evidence.js') },
       { from: 'dist/claim-walk.js', to: path.join(paths.busDir, 'bin', 'claim-walk.js') },

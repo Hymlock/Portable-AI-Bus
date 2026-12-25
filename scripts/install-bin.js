@@ -32,6 +32,7 @@ const FILES = [
   ['bin/joint-voice/voice/voice.py', 'joint-voice/voice/voice.py'],
   ['templates/tool-catalog.json', 'tool-catalog.defaults.json'],
   ['dist/seat-name.js', 'seat-name.js'],
+  ['dist/lock-owner.js', 'lock-owner.js'],
   ['dist/mailbox.js', 'mailbox.js'],
   ['dist/evidence.js', 'evidence.js'],
   ['dist/claim-walk.js', 'claim-walk.js'],
