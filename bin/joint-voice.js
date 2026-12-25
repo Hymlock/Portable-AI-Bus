@@ -57,7 +57,7 @@ function readSettings(file) {
     return { problem: 'Each assistant needs its own program, because one program can\'t be silenced in part.' };
   }
   for (const { rules } of value.assistants) {
-    if (rules !== undefined && !(rules && SEAT.test(rules.from) && SEAT.test(rules.to) && rules.from !== rules.to)) {
+    if (rules !== undefined && !(rules && [rules.from, rules.to].every((seat) => typeof seat === 'string' && SEAT.test(seat)) && rules.from !== rules.to)) {
       return { problem: 'An assistant\'s "rules" need "from" and "to": two different seats of this bus.' };
     }
   }
@@ -65,34 +65,54 @@ function readSettings(file) {
   if (ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) {
     return { problem: 'Each assistant needs its own "id".' };
   }
-  if (value.noName !== undefined && !Array.isArray(value.noName)) return { problem: '"noName" must be a list of ids.' };
+  // The helper finds an assistant by name, so two that sound alike would get each other's turns.
+  const heard = new Set();
+  for (const item of value.assistants) {
+    if (typeof item.name !== 'string' || !item.name.trim()) return { problem: 'Each assistant needs a "name".' };
+    if (item.aliases !== undefined && !(Array.isArray(item.aliases) && item.aliases.every((alias) => typeof alias === 'string'))) {
+      return { problem: `The "aliases" of ${item.name} must be a list of words.` };
+    }
+    for (const word of new Set([item.name, ...(item.aliases ?? [])].map((text) => text.trim().toLowerCase()))) {
+      if (heard.has(word)) return { problem: `"${word}" stands for two assistants. Each name and alias may be used only once.` };
+      heard.add(word);
+    }
+  }
+  if (value.noName !== undefined && !(Array.isArray(value.noName) && new Set(value.noName).size === value.noName.length)) {
+    return { problem: '"noName" must be a list in which each "id" stands only once.' };
+  }
   const wrong = [value.default, ...(value.noName ?? [])].find((id) => id !== undefined && !ids.includes(id));
   if (wrong !== undefined) return { problem: `"default" and "noName" must use an assistant's "id". No assistant has "${wrong}".` };
   for (const item of value.assistants) {
-    const turn = item.onTurn ?? value.onTurn;
+    const turn = item.onTurn === undefined ? value.onTurn : item.onTurn;
     if (turn !== undefined && !(Array.isArray(turn?.command) && turn.command.length > 0 && turn.command.every((part) => typeof part === 'string'))) {
       return { problem: '"onTurn" must be { "command": ["full path of an .exe", "argument", ...] }.' };
     }
-    if (item.rules && !turn && (value.noName ?? []).indexOf(item.id) > 0) {
-      return { problem: `${item.name ?? item.id} gets "rules" and isn't first in "noName", so it needs "onTurn". Without it, it waits for a note that never comes.` };
+    if (item.rules && !turn && value.noName?.[0] !== item.id) {
+      return { problem: `${item.name} gets "rules" and isn't first in "noName", so it needs "onTurn". Without it, it waits for a note that never comes.` };
     }
   }
   return { value };
 }
 
-// What an assistant does when the owner uses no name. Only those after the first get a note about their turn.
-function turnRule(item, { assistants, noName = [] }) {
+// Who answers when the owner names nobody, or several. The helper opens them in the same order (helper/switch.mjs).
+function turnRules(item, { assistants, noName = [], default: usual }) {
+  const nameOf = (id) => assistants.find((other) => other.id === id)?.name;
   const place = noName.indexOf(item.id);
-  if (place < 0 && noName.length) return '- The owner uses no name: say nothing.';
-  if (place <= 0) return '- The owner uses no name: answer as usual.';
-  const order = noName.map((id) => assistants.find((other) => other.id === id)?.name ?? id).join(', ');
-  return `- The owner uses no name, or names several: the order is ${order}. Check your mail before you answer. Answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count. If no note comes for a minute, run the capability joint-voice.status. If it says that joint voice is off, these rules are over: answer as usual.`;
+  const order = noName.length ? `${noName.map(nameOf).join(', ')}, then anybody else in the order they were named` : 'the order in which they were named';
+  const nobody = !noName.length
+    ? `the one that the owner spoke with a moment ago is heard, otherwise ${nameOf(usual) ?? assistants[0].name}. If that isn't you, say nothing.`
+    : place < 0 ? 'say nothing.'
+      : place === 0 ? 'you are first. Look at your mail for what the others said last, then answer.'
+        : `the order is ${noName.map(nameOf).join(', ')}. Wait for your turn.`;
+  return `- The owner names nobody: ${nobody}
+- The owner speaks to several of you by name: the order is ${order}. If you are the first of those named, answer. If not, wait for your turn. If you aren't among them, say nothing.
+- Waiting for your turn: check your mail, and answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count, and a missing one doesn't mean that it is your turn. If none has come after a minute, run the capability joint-voice.status once, without a word about it. If it says that joint voice is off, these rules are over. Otherwise go on waiting.`;
 }
 
 // A voice assistant starts every call without knowing how joint voice works, so the bus tells it each time.
 const ruleText = (name, from, code, turn) => `Joint voice is on. The owner now talks with several assistants in one conversation and hears one at a time. This is for your voice call, ${name}:
 - The owner speaks to you alone by name: answer as usual. Your name merely being mentioned doesn't count.
-- The owner speaks to another assistant by name: say nothing.
+- The owner speaks to another assistant alone: say nothing.
 ${turn}
 - The owner speaks again meanwhile: drop the older answer.
 - The owner says "stop": say nothing until you hear them again.
@@ -112,7 +132,7 @@ async function sendRules(root, settings, client, limitMs) {
     const code = crypto.randomBytes(3).toString('hex');
     const who = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : app;
     const sent = await run(process.execPath, [client, 'send', '--root', root, '--seat', rules.from, '--to', rules.to, '--preserve-baton',
-      '--subject', 'JOINT VOICE RULES', '--body', ruleText(who, rules.from, code, turnRule(item, settings))], root, limitMs);
+      '--subject', 'JOINT VOICE RULES', '--body', ruleText(who, rules.from, code, turnRules(item, settings))], root, limitMs);
     return { who, from: rules.from, to: rules.to, code, sent: sent.code === 0 };
   }));
   if (!told.length) return '';

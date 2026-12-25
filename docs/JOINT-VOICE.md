@@ -23,16 +23,18 @@ On a Mac or on Linux, stop here: joint voice needs Windows, so don't install any
 
 It understands English only. You need Python 3.9 or newer and Node.js 22 or newer.
 
-1. Install the speech recognition: `python -m pip install faster-whisper`
-2. Get the speech model once. Run this in a folder of your choice. It is the only step that uses the internet:
+1. Install the speech recognition: `python -m pip install faster-whisper`. This and the next step use the internet.
+   `python -c "import sys; print(sys.executable)"` shows the path for the setting `python`. Use the same Python for both.
+2. Get the speech model once. Run this in a folder of your choice:
    `python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8', download_root='voice-models')"`
    The setting `models` is then the full path of that `voice-models` folder.
 3. Fill in the settings, see below. Write paths with `/`. The Task Manager, under Details, shows the name of each assistant's program.
 4. Name the seat that may turn it on, see below. It must be an assistant that can run commands.
 5. Start the bus. Open every assistant's voice call, and let each one say something.
 6. Say "Activate joint voice" to that seat, or write it. A sound plays twice when it is on.
-7. Say each name once with a short question. Then ask the seat for `joint-voice.status`.
-8. Say "End joint voice" when you are done. Hanging up doesn't end it while the assistant's program stays open.
+7. With `rules` set, ask the seat for `joint-voice.status` until every assistant has confirmed them.
+8. Try it: a question to each one by name, one without a name, one to two of them, and one where you interrupt.
+9. Say "End joint voice" when you are done, and check that you hear every assistant again. Hanging up doesn't end it while the assistant's program stays open.
 
 ## Settings
 
@@ -50,7 +52,7 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said. If it sends a bus message,
-  use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. Every assistant with `rules` needs it, except the first in `noName`:
+  use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. It runs whatever you write there, so use only your own commands. Every assistant with `rules` needs it, except the first in `noName`:
 
   ```json
   "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex", "--preserve-baton", "--subject", "VOICE TURN", "--body", "It is your turn now."] }
@@ -128,7 +130,7 @@ because whatever it says while silenced is lost.
   names and the stop phrase. It saves and sends neither the sound nor the text. When it is off, it doesn't listen.
 - The assistants' own calls go on as usual: each company hears you, whoever's turn it is.
 - With `rules` set, the assistants write down their spoken answers as bus messages, and an answer can repeat what you
-  said. Other assistants read these messages, and they stay in `.ai-bus` until you delete them.
+  said. Other assistants read these messages, so their companies get them too. They stay in `.ai-bus`, archive included, until you delete them.
 - A small log with times, turns, the assistants' names and errors stays in the folder `portable-ai-bus-joint-voice` in
   your temp folder. You can delete it when joint voice is off.
 - It doesn't record the assistants' sound. It only reads how loud their programs are.

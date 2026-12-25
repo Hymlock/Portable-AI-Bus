@@ -95,7 +95,7 @@ test('on mails the rules once, status shows the confirmation, and a failed mail 
   const args = JSON.parse(await fs.readFile(sent, 'utf8'));
   assert.deepEqual(args.slice(0, 8), ['send', '--root', root, '--seat', 'one', '--to', 'two', '--preserve-baton']);
   assert.match(args.at(-1), /after each spoken answer, send one one bus message with the subject "VOICE NOTE, Two, what I just said"/);
-  assert.match(args.at(-1), /the order is One, Two\. Check your mail[^\n]*new note[^\n]*joint-voice\.status/);
+  assert.match(args.at(-1), /names nobody: the order is One, Two\. Wait for your turn\./);
   const code = /JOINT VOICE READY ([0-9a-f]{6})/.exec(args.at(-1))[1];
   assert.equal((await ask('status')).text, 'On. Two has not yet confirmed the rules.');
   const mail = (from, subject, name) => fs.writeFile(path.join(inbox, name), JSON.stringify({ from, to: 'one', subject }));
@@ -110,15 +110,22 @@ test('on mails the rules once, status shows the confirmation, and a failed mail 
   assert.equal((await ask('status')).text, 'On. Two could not be sent the rules.');
 });
 
-test('only an assistant after the first is told to wait for a note', async (t) => {
-  for (const [noName, wanted, unwanted] of [[['b', 'a'], /uses no name: answer as usual/, /new note/], [['a'], /uses no name: say nothing/, /new note/], [undefined, /uses no name: answer as usual/, /new note/]]) {
-    const { root, ask } = await setup(t, { noName, assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' } }] });
+test('the rules say who answers when nobody or several are named', async (t) => {
+  const several = /several of you by name: the order is ([^.]*)\. If you are the first of those named, answer/;
+  for (const [noName, nobody, order] of [
+    [['b', 'a'], /names nobody: you are first\. Look at your mail/, 'Two, One, then anybody else in the order they were named'],
+    [['a', 'b'], /names nobody: the order is One, Two\. Wait/, 'One, Two, then anybody else in the order they were named'],
+    [['a'], /names nobody: say nothing/, 'One, then anybody else in the order they were named'],
+    [undefined, /names nobody: the one that the owner spoke with a moment ago is heard, otherwise One\./, 'the order in which they were named']
+  ]) {
+    const { root, ask } = await setup(t, { noName, assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' }, onTurn: { command: ['x.exe'] } }] });
     const client = path.join(root, 'client.js'), sent = path.join(root, 'sent.json');
     await fs.writeFile(client, `require('node:fs').writeFileSync(${JSON.stringify(sent)}, JSON.stringify(process.argv.slice(2)))`);
     assert.equal((await ask('on', { client })).code, 0);
     const text = JSON.parse(await fs.readFile(sent, 'utf8')).at(-1);
-    assert.match(text, wanted);
-    assert.doesNotMatch(text, unwanted);
+    assert.match(text, nobody);
+    assert.equal(several.exec(text)?.[1], order);
+    assert.match(text, /Waiting for your turn:[^\n]*new note[^\n]*joint-voice\.status once/);
     await ask('off');
   }
 });
@@ -149,6 +156,11 @@ test('wrong settings are explained and start nothing', async (t) => {
     [{ ...good, noName: ['a', 'dot'] }, /No assistant has "dot"/],
     [{ ...good, default: 'dot' }, /No assistant has "dot"/],
     [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], onTurn: 'send a note' }] }, /"onTurn" must be/],
+    [{ ...good, noName: ['a', 'b', 'b'] }, /only once/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], aliases: ['one'] }] }, /"one" stands for two/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one' } }] }, /two different seats/],
+    [{ ...good, onTurn: { command: ['x.exe'] }, assistants: [good.assistants[0], { ...good.assistants[1], onTurn: null }] }, /"onTurn" must be/],
+    [{ ...good, noName: ['a'], assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'two' } }] }, /needs "onTurn"/],
     [{ ...good, noName: ['a', 'b'], assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'two' } }] }, /needs "onTurn"/]
   ];
   for (const [settings, reason] of cases) {
