@@ -165,7 +165,7 @@ async function run() {
   await vscode.commands.executeCommand('portableAiBus.startHarness');
   endpoint = await readEndpoint(first);
   credentialDir = await credentialDirectory(first, endpoint.instanceId);
-  assert.equal(vscode.workspace.updateWorkspaceFolders(0, 1), true);
+  await updateWorkspaceFoldersAndWait(0, 1, [], [first], [second]);
   await assertHarnessStopped(first, endpoint.port, credentialDir, 'workspace-folder removal');
 
   assert.equal(normalizePath(vscode.workspace.workspaceFolders?.[0].uri.fsPath), normalizePath(second));
@@ -176,16 +176,13 @@ async function run() {
   await fs.mkdir(path.join(unsafe, '.ai-bus'));
   await fs.symlink(outside, path.join(unsafe, '.ai-bus', 'bin'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.symlink(outside, path.join(unsafe, 'docs'), process.platform === 'win32' ? 'junction' : 'dir');
-  assert.equal(vscode.workspace.updateWorkspaceFolders(0, 0, { uri: vscode.Uri.file(unsafe) }), true);
-  await waitFor(() => normalizePath(vscode.workspace.workspaceFolders?.[0].uri.fsPath) === normalizePath(unsafe), 'unsafe folder insertion');
+  await updateWorkspaceFoldersAndWait(0, 0, [unsafe], [], [unsafe, second]);
   await assert.rejects(
     vscode.commands.executeCommand('portableAiBus.initializeWorkspace'),
     /ancestor outside its root/
   );
   assert.equal(await fs.readFile(path.join(outside, 'sentinel.txt'), 'utf8'), 'outside must remain unchanged\n');
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(vscode.workspace.updateWorkspaceFolders(0, 1), true);
-  await waitFor(() => normalizePath(vscode.workspace.workspaceFolders?.[0].uri.fsPath) === normalizePath(second), 'unsafe folder removal');
+  await updateWorkspaceFoldersAndWait(0, 1, [], [unsafe], [second]);
   await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
   await vscode.commands.executeCommand('portableAiBus.startHarness');
   endpoint = await readEndpoint(second);
@@ -300,6 +297,33 @@ async function assertHarnessStopped(root, port, credentialDir, label) {
     waitForMissing(credentialDir, `credentials after ${label}`),
     waitFor(async () => !(await canConnect(port)), `connection refusal after ${label}`)
   ]);
+}
+
+// VS Code may update workspaceFolders before the change event; another mutation is
+// invalid until the event has fired. Subscribe first so even a fast event is seen.
+async function updateWorkspaceFoldersAndWait(start, deleteCount, added, removed, expected) {
+  const paths = (folders) => folders.map((folder) => normalizePath(folder.uri.fsPath));
+  const matches = (actual, wanted) => actual.length === wanted.length &&
+    actual.slice().sort().every((entry, index) => entry === wanted[index]);
+  const addedPaths = added.map(normalizePath).sort();
+  const removedPaths = removed.map(normalizePath).sort();
+  let listener;
+  let timer;
+  const changed = new Promise((resolve) => {
+    listener = vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+      if (matches(paths(event.added), addedPaths) && matches(paths(event.removed), removedPaths)) resolve(true);
+    });
+    timer = setTimeout(() => resolve(false), 10_000);
+  });
+  try {
+    assert.equal(vscode.workspace.updateWorkspaceFolders(start, deleteCount,
+      ...added.map((folder) => ({ uri: vscode.Uri.file(folder) }))), true);
+    assert.equal(await changed, true, 'Timed out waiting for matching workspace-folder change event.');
+    assert.deepEqual(paths(vscode.workspace.workspaceFolders || []), expected.map(normalizePath));
+  } finally {
+    clearTimeout(timer);
+    listener?.dispose();
+  }
 }
 
 async function waitForMissing(candidate, label) {

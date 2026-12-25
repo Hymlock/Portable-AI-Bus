@@ -55,9 +55,18 @@ jobs:
       # cannot install from what is in git, this job is where we find out.
       - run: npm ci
 
-      # `npm run check`, not bare `npm test`. check = tests + audit. Using `npm test` here
-      # would reproduce the exact trap this workflow exists to prevent.
-      - run: npm run check
+      # Separate the causes without weakening the existing high-severity audit
+      # gate. A failing test must not conceal advisory output or vice versa.
+      - name: Unit tests
+        run: npm test
+
+      - name: Runtime dependency audit (high gate)
+        if: always()
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Full dependency audit (high gate, includes development tools)
+        if: always()
+        run: npm audit --audit-level=high
 
       # The suite must not write into the tree it is run from. It used to: a fixture
       # junctioned the whole of repo/node_modules to the project's, so packages the gates

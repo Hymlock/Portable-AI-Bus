@@ -219,7 +219,8 @@ A proposal looks like this. Echo, Ben and Ada are made-up names:
 Good to know:
 
 - **Your yes is a matter of trust.** The bus can't prove who typed it, because your assistants work in your account on your computer. Use only assistants that you trust with that.
-- **If you have only one assistant,** it can't check its own work. The job waits until you add a second one, or you check the result yourself. Your own check earns no credits, and the work is marked "not independently verified".
+- **If you have only one assistant,** you can create a specialist, but not give it a job yet. A job needs one assistant that gives it and another that does it.
+- **If nobody is left to check,** because both of your assistants are part of the job, the finished work waits until you add another one, or you check the result yourself. Your own check earns no credits, and the work is marked "not independently verified".
 - **If the assistant for the job isn't there,** the job waits in its mail until it is back. If that takes too long, ask your chat assistant to give the job to another one.
 - **If something stops halfway,** for example because the power goes out, your assistant continues at the same place. It doesn't create or send anything twice. If it can't tell what happened, it stops and says so.
 - **You can always ask where a specialist came from.** The bus keeps a note of the source. If the specialist came from another computer, you read what its file says, which your bus can't check.

@@ -49,6 +49,10 @@ The assistant in the owner's chat runs these, for any mix of assistants:
 standard input. `propose` is read-only and returns the exact text to show the
 owner with its proposalSha256. `create` needs the same input, approved set to
 that hash and confirm:true; any difference is refused and nothing changes.
+The hash covers the whole text shown, including who may check and the credit
+setting, so if one of them changes, propose again. The accepted approval is
+written to .ai-bus/runtime/specialist-jobs first; a later try with it continues.
+A lock left by a program that was ended is never removed by itself.
 Over the server: specialist_propose for any registered seat, specialist_create
 for the operator only. The bus cannot prove who typed the yes, because
 assistants work in the owner's account.
@@ -61,7 +65,8 @@ stays off.
 
 Origin is required: own (written from the owner's words), online (address,
 licence and ideas are needed; write "not stated" if no licence is given) or
-import. The bus keeps ideas and the hash of the saved page, never its text, and
+import. The bus keeps ideas and, if you give it as sourceSha256, the hash of the
+page that was read. It takes no file name, never keeps the text, and
 never opens the address. Addresses are https without sign-in, `?` or `#`.
 Read it with `talent-directory.js origin --id ID`. See TALENT-DIRECTORY.md.
 

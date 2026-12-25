@@ -6,8 +6,7 @@ const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
 async function fixture(t,agents=['lead','maker','codex']){
  const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'specialist-create-')));t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
  const root=path.join(tmp,'project');fs.mkdirSync(root);const talent=new TalentDirectory(path.join(tmp,'catalog')),bus=new MailboxStore(root);await bus.ensureInitialized(agents);
- const page=path.join(tmp,'page.md');fs.writeFileSync(page,'the page as read');
- const input={talent:{schemaVersion:1,id:'menu-sounds',name:'Echo',role:'sound-review',skills:['loudness']},origin:{kind:'online',title:'Sound role',address:'https://example.com/roles/sound',author:'A. Maker',licence:'MIT',ideas:['compare with the loudest sound'],sourceFile:page},
+ const input={talent:{schemaVersion:1,id:'menu-sounds',name:'Echo',role:'sound-review',skills:['loudness']},origin:{kind:'online',title:'Sound role',address:'https://example.com/roles/sound',author:'A. Maker',licence:'MIT',ideas:['compare with the loudest sound'],sourceSha256:hash('the page as read')},
   job:{id:'sounds-1',issuer:'lead',host:'maker',role:'Check that no menu sound is too loud.'}};
  return{tmp,root,talent,bus,input,jobs:new SpecialistJobs(root,talent),catalog:path.join(tmp,'catalog')};
 }
@@ -17,7 +16,7 @@ test('proposal shows everything and saves nothing; one yes creates, notes the or
  for(const part of ['Echo','loudness','no menu sound','Does the work: maker','codex, never maker','MIT','https://example.com/roles/sound','turns on credits and demerits'])assert.ok(p.text.includes(part),part);
  assert.equal(fs.existsSync(f.catalog),false);assert.equal(fs.existsSync(path.join(f.root,'.ai-bus/runtime/specialist-jobs')),false);assert.equal(new RewardAccounts(f.root).policyStatus().sha256,null);
  const r=await f.jobs.create(await yes(f));assert.equal(r.status,'hired',r.reason);assert.match(r.message,/created and hired\. maker has the job/);
- const o=f.talent.origin('menu-sounds');assert.equal(o.origin.address,f.input.origin.address);assert.equal(o.origin.sourceSha256,hash('the page as read'));assert.ok(!fs.readFileSync(path.join(f.catalog,'origins.json'),'utf8').includes('the page as read'));
+ const o=f.talent.origin('menu-sounds');assert.equal(o.origin.address,f.input.origin.address);assert.equal(o.origin.sourceSha256,hash('the page as read'));assert.ok(p.text.includes(hash('the page as read'))&&p.text.includes('sounds-1'));
  assert.equal(new RewardAccounts(f.root).policyStatus().policy.demeritsEnabled,true);
  const again=await f.jobs.create(await yes(f));assert.equal(again.hire.workId,r.hire.workId);assert.equal(again.created,'already-created');
 });
@@ -25,13 +24,19 @@ test('no yes, a yes for something else, or a changed source creates nothing',asy
  const f=await fixture(t),ok=await yes(f);
  await assert.rejects(f.jobs.create({...ok,confirm:false}),/owner_approval_required/);
  await assert.rejects(f.jobs.create({...ok,job:{...f.input.job,role:'Something else.'}}),/approval_does_not_match_proposal/);
- fs.writeFileSync(f.input.origin.sourceFile,'another page');await assert.rejects(f.jobs.create(ok),/approval_does_not_match_proposal/);
+ await assert.rejects(f.jobs.create({...ok,origin:{...f.input.origin,sourceSha256:hash('another page')}}),/approval_does_not_match_proposal/);
+ await assert.rejects(f.jobs.propose({...f.input,origin:{...f.input.origin,sourceFile:path.join(f.root,'x')}}),/talent_origin_invalid/,'a proposal never makes the bus read a file');
+ // The credit setting changes after the proposal: the owner has seen something else, so propose again.
+ await new RewardAccounts(f.root).configure({active:false,reviewers:'all-registered',accountKinds:['specialist'],demeritsEnabled:false,confirm:true});
+ await assert.rejects(f.jobs.create(ok),/approval_does_not_match_proposal/);assert.match((await f.jobs.propose(f.input)).text,/stay off/);
  assert.equal(fs.existsSync(f.catalog),false);
 });
 test('hiring fails: says created, no job yet; the same command goes on',async t=>{
  const f=await fixture(t),ok=await yes(f),hire=f.jobs.hire;f.jobs.hire=async()=>{throw Error('power_cut');};
  const r=await f.jobs.create(ok);assert.equal(r.status,'created-not-hired');assert.match(r.message,/No job yet/);assert.equal(r.reason,'power_cut');
- f.jobs.hire=hire;assert.equal((await f.jobs.create(ok)).status,'hired');
+ await assert.rejects(f.jobs.create({...ok,job:{...f.input.job,role:'Something else.'}}),/approval_does_not_match_proposal/);
+ f.jobs.hire=hire;const again=new SpecialistJobs(f.root,f.talent);assert.equal((await again.create(ok)).status,'hired');
+ assert.equal((await again.create(ok)).status,'hired','the same yes never hires twice');assert.equal(fs.readdirSync(path.join(f.root,'.ai-bus/runtime/specialist-jobs')).filter(n=>/^work-/.test(n)).length,1);
 });
 test('create only, name taken, a crash between origin and catalog',async t=>{
  const f=await fixture(t),{job,...only}=f.input;
@@ -40,6 +45,7 @@ test('create only, name taken, a crash between origin and catalog',async t=>{
  await assert.rejects(f.jobs.propose({...only,origin:{kind:'online',address:'http://example.com'}}),/address_invalid/);
  for(const address of ['https://a:b@example.com/x','https://example.com/?q=1','https://example.com/#x'])await assert.rejects(f.jobs.propose({...only,origin:{...only.origin,address}}),/address_invalid/);
  const reg=path.join(f.catalog,'registry.json'),db=JSON.parse(fs.readFileSync(reg));db.talents=[];fs.writeFileSync(reg,JSON.stringify(db));
+ await assert.rejects(f.jobs.create(await yes(f,{...only,talent:{...only.talent,skills:['music']}})),/talent_origin_conflict/,'the note belongs to exactly this talent');
  assert.equal((await f.jobs.create(ok)).created,'created');assert.equal(JSON.parse(fs.readFileSync(path.join(f.catalog,'origins.json'))).entries.length,1);
 });
 test('origin of an older talent is unknown until it is added; a card carries it on as a claim',async t=>{

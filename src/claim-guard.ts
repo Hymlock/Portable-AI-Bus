@@ -98,11 +98,24 @@ export function guardStagedPaths(
       ([other, claims]) => other !== seat && claims.some((c) => claimCovers(file, c, options.repoRoot))
     )?.[0];
 
+    const replaced = options.repoRoot && mine.some((claim) => {
+      if (!claim.root || !claim.identity?.startsWith('filesystem-v1:')) return false;
+      const target = path.resolve(claim.root, claim.path);
+      if (path.relative(target, path.resolve(options.repoRoot!, file)) !== '') return false;
+      try {
+        const observed = statSync(target, { bigint: true });
+        return claim.identity !== filesystemIdentityMaterial(observed.dev, observed.ino);
+      } catch {
+        return false;
+      }
+    });
     violations.push({
       path: file,
       reason: owner
         ? `claimed by ${owner} - you are about to commit another agent's work`
-        : 'not covered by any claim of yours - claim it first, or stage explicitly rather than with `git add -A`'
+        : replaced
+          ? 'this file was replaced since you claimed it - inspect it, then explicitly claim it again'
+          : 'not covered by any claim of yours - claim it first, or stage explicitly rather than with `git add -A`'
     });
   }
 

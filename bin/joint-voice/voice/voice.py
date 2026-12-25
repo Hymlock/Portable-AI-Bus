@@ -125,7 +125,7 @@ class Notes: # whatever the note program starts is in one group, which Windows e
     def start(self, cmd, folder):
         with self.lock: # never one more after end()
             if self.over or not self.ok: return None
-            p = start(cmd, PAUSED, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace')
+            p = start(cmd, PAUSED, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             if not K.AssignProcessToJobObject(self.job, int(p._handle)) or ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(p._handle))) < 0: p.kill(); return None # it runs only once it is in the group
             return p
     def end(self):
@@ -183,8 +183,65 @@ def send(t, a, note, notes): # never tried twice: two notes could make it answer
     try: p = notes.start(cmd, t.get('folder'))
     except OSError as x: return note(f"note for {a['name']} failed ({type(x).__name__})")
     if not p: return note(f"note for {a['name']} not sent")
-    try: out = p.communicate(timeout=5)[0]; note(f"note for {a['name']}", 'sent' if p.returncode == 0 and re.search(t.get('success', ''), out) else f'not confirmed ({p.returncode})')
-    except subprocess.TimeoutExpired: p.kill(); note(f"note for {a['name']} took too long")
+    try:
+        tail, timed_out = read_note_output(p)
+        if timed_out: note(f"note for {a['name']} took too long")
+        else: note(f"note for {a['name']}", 'sent' if p.returncode == 0 and re.search(t.get('success', ''), tail.decode('utf-8', 'replace')) else f'not confirmed ({p.returncode})')
+    except OSError as x: note(f"note for {a['name']} failed ({type(x).__name__})")
+
+def read_note_output(p, timeout=5, drain=.5):
+    # This runtime is Windows-only. Do not wait for EOF: a note's descendant can
+    # keep the pipe open after its parent successfully exits. Only read bytes
+    # the kernel reports available, and cap the tail even under constant output.
+    peek = ctypes.WinDLL('kernel32', use_last_error=True).PeekNamedPipe
+    peek.argtypes = [W.HANDLE, ctypes.c_void_p, W.DWORD, ctypes.c_void_p, ctypes.POINTER(W.DWORD), ctypes.c_void_p]
+    peek.restype = W.BOOL
+    tail = bytearray()
+    end = time.monotonic() + timeout
+    drain_until = None
+    eof = False
+    try:
+        fd = p.stdout.fileno()
+        msvcrt.setmode(fd, os.O_BINARY)
+        handle = msvcrt.get_osfhandle(fd)
+        while True:
+            now = time.monotonic()
+            if p.poll() is None:
+                if now >= end:
+                    p.kill()
+                    # Wait only for this exact subprocess, never its pipe or descendant.
+                    try: p.wait(timeout=.5)
+                    except subprocess.TimeoutExpired: pass
+                    return bytes(tail), True
+            else:
+                if drain_until is None: drain_until = now + drain
+                if eof or now >= drain_until: return bytes(tail), False
+            if not eof:
+                available = W.DWORD()
+                if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                    err = ctypes.get_last_error()
+                    if err not in (109, 232, 233): raise ctypes.WinError(err)
+                    eof = True
+                elif available.value:
+                    # There is exactly one reader. A descendant closing its end
+                    # cannot cause an available-byte read to wait for more bytes.
+                    chunk = os.read(fd, min(8192, available.value))
+                    if chunk:
+                        excess = len(tail) + len(chunk) - 65536
+                        if excess > 0: del tail[:excess]
+                        tail.extend(chunk)
+                        continue
+                    eof = True
+            time.sleep(.01)
+    finally:
+        # If an unexpected pipe error occurs, do not leave the exact note parent
+        # running. Its descendants remain owned by the existing Notes Job.
+        if p.poll() is None:
+            try: p.kill()
+            except OSError: pass
+            try: p.wait(timeout=.5)
+            except subprocess.TimeoutExpired: pass
+        p.stdout.close()
 if __name__ == '__main__':
     try: DIR.mkdir(parents=True, exist_ok=True); code, text = off() if args.cmd == 'off' else status() if args.cmd == 'status' else on(settings()) if args.cmd == 'on' else (run(settings()), (0, ''))[1]
     except No as x: code, text = 2, f'Joint voice is not ready: {x}.'

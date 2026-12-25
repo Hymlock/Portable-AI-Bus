@@ -19,12 +19,12 @@ export const CREATE_GUIDE={
   'Ask what the job is, and for one to five things the specialist should be good at.',
   'Look for somebody who already fits: talent-directory search --skills or --query. If one fits, suggest that one and hire it with the command hire.',
   'Recommend searching online for a ready-made role, and say why: a good one often names checks that nobody here would think of. Search with general words only and send nothing from the project. If the owner says no, write the role from the owner\'s own words.',
-  'If you found one, tell the owner where it comes from, who made it, which licence it has and which ideas you would use. Take over ideas, not text. Note title, address, author, licence and ideas as the origin; if no licence is stated, write "not stated". Then ask for a name.',
+  'If you found one, tell the owner where it comes from, who made it, which licence it has and which ideas you would use. Take over ideas, not text. Note title, address, author, licence and ideas as the origin; if no licence is stated, write "not stated". If you saved the page, note its SHA-256 as sourceSha256, otherwise leave that out. Then ask for a name.',
   'Choose who does the work from the assistants registered in this project, by what each can do and whether it is running. Say the reason. It must not be the one who gives the job.',
   'Run propose with the whole input and show the owner the proposal word for word. Ask for one yes.',
   'After the yes, run create with the same input, approved set to the proposalSha256 and confirm set to true. Changed anything? Propose again.',
   'Report the message that create returns. Hired means that the job has been delivered, not that it is finished.'],
- input:{talent:{schemaVersion:1,id:'menu-sound-checker',name:'Echo',role:'sound-review',skills:['loudness','menu-sounds']},origin:{kind:'online',title:'Example role',address:'https://example.com/role',author:'Example author',licence:'MIT',ideas:['compare the loudness of every sound with the loudest one'],sourceFile:'optional absolute path of the saved page; only its hash is kept'},job:{id:'menu-sounds-1',issuer:'seat that gives the job',host:'seat that does the work',role:'Check that no menu sound is too loud.'}},
+ input:{talent:{schemaVersion:1,id:'menu-sound-checker',name:'Echo',role:'sound-review',skills:['loudness','menu-sounds']},origin:{kind:'online',title:'Example role',address:'https://example.com/role',author:'Example author',licence:'MIT',ideas:['compare the loudness of every sound with the loudest one'],sourceSha256:null},job:{id:'menu-sounds-1',issuer:'seat that gives the job',host:'seat that does the work',role:'Check that no menu sound is too loud.'}},
  ownRole:{kind:'own'},
  commands:['specialist-jobs.js propose PROJECT_ROOT INPUT','specialist-jobs.js create PROJECT_ROOT INPUT','INPUT is the JSON itself, or - to read it from standard input']};
 const key=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
@@ -147,7 +147,7 @@ export class SpecialistJobs{
   requireJob(i&&typeof i==='object'&&Object.keys(i).every(k=>['talent','origin','job','approved','confirm'].includes(k)),'specialist_proposal_invalid');
   const talent=normalizeTemplate(i.talent),origin=normalizeOrigin(i.origin),known=this.talent.has(talent.id);
   requireJob(!known||same(known,talent),'talent_identity_template_conflict');
-  const state=await this.bus.snapshot();let job:Required<NonNullable<NewSpecialist['job']>>|null=null;
+  const state=await this.bus.snapshot();let job:Required<NonNullable<NewSpecialist['job']>>|null=null,policySha256:string|null=null;
   const text=['Specialist: '+talent.name+', for '+talent.skills.join(', ')];
   if(i.job){
    const j=i.job,profileId=j.profileId??talent.id;
@@ -159,24 +159,35 @@ export class SpecialistJobs{
    const p=new RewardAccounts(this.root).policyStatus(),reviewers=state.agents.filter(s=>eligibleReviewer(this.root,s,j.host,state.agents,locals,p.policy));
    text.push('Job: '+j.role,'Does the work: '+j.host,reviewers.length?'Checks the result: '+(reviewers.length===1?reviewers[0]:'one of '+reviewers.join(', '))+', never '+j.host:'Checks the result: nobody yet. The finished work waits until another assistant is set up or you check it yourself.',
     'May not: publish or approve anything. '+j.host+' keeps the rights it already has.');
-   if(p.sha256===null)text.push('Also: this is the first hire in this project, so it turns on credits and demerits.');
+   text.push(p.sha256===null?'Also: this is the first hire in this project, so it turns on credits and demerits.':!p.policy.active?'Credits and demerits: switched off here, and stay off.':'Credits: on. Demerits: '+(p.policy.demeritsEnabled?'on.':'switched off here, and stay off.'));
+   policySha256=p.sha256;
   }else text.push('Job: none yet. The specialist is only created.');
   text.push('Source: '+originText(origin));
   if(known)text.push('This specialist already exists and is used as it is.');
-  const approved={talent,origin,job};
-  return {status:'proposal',proposalSha256:digest(approved),text:text.join('\n'),notice:'The bus cannot prove who typed the yes, because assistants work in the owner\'s account.',approved};
+  text.push('Recorded as: '+talent.id+(job?', profile '+job.profileId+', job '+job.id+', given by '+job.issuer:'')+(origin.sourceSha256?', page '+origin.sourceSha256:''));
+  // The yes covers every line that was shown, and the credit setting it was shown for.
+  const approved={talent,origin,job},shown=text.join('\n');
+  return {status:'proposal',proposalSha256:digest({approved,shown,policySha256}),text:shown,notice:'The bus cannot prove who typed the yes, because assistants work in the owner\'s account.',approved};
  }
  /** One yes for both steps. If only the second one fails, the specialist stays created and the message says so; the same call again continues. */
  async create(i:NewSpecialist&{approved:string;confirm:boolean}){
   requireJob(i&&i.confirm===true&&sha(i.approved),'owner_approval_required');
-  const p=await this.propose(i);requireJob(p.proposalSha256===i.approved,'approval_does_not_match_proposal');
-  const {talent,origin,job}=p.approved,created=this.talent.create(talent,origin,true);
+  // The approval is written down before anything else, so that a second try after a crash goes on with the same yes,
+  // although creating and hiring themselves change what a new proposal would say.
+  const record=path.join(directory(this.root,true)!,'approved-'+i.approved+'.json'),given=digest({talent:normalizeTemplate(i.talent),origin:normalizeOrigin(i.origin),job:i.job??null});
+  let kept=read<{given:string;approved:Awaited<ReturnType<SpecialistJobs['propose']>>['approved']}>(record);
+  if(kept)requireJob(kept.given===given,'approval_does_not_match_proposal');
+  else{
+   const p=await this.propose(i);requireJob(p.proposalSha256===i.approved,'approval_does_not_match_proposal');
+   kept={given,approved:p.approved};write(record,kept);
+  }
+  const {talent,origin,job}=kept.approved,created=this.talent.create(talent,origin,true);
   if(!job)return {status:'created',message:talent.name+' is created. No job yet.',talentId:talent.id,created:created.status};
   try{
    const hired=await this.hire({...job,talentId:talent.id,confirm:true});
    return {status:'hired',message:talent.name+' is created and hired. '+job.host+' has the job. That means it is delivered, not finished.',talentId:talent.id,created:created.status,hire:hired};
   }catch(e){
-   return {status:'created-not-hired',message:talent.name+' is created. No job yet: the hiring stopped. Run the same command again to continue.',talentId:talent.id,created:created.status,reason:e instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(e.message)?e.message:'specialist_job_refused'};
+   return {status:'created-not-hired',message:talent.name+' is created. '+(fs.existsSync(path.join(directory(this.root,true)!,job.id+'.task-reserved.json'))?'The hiring stopped while the job was being sent, so it may have arrived already.':'No job yet: the hiring stopped.')+' Run the same command again to continue. It never sends the job twice.',talentId:talent.id,created:created.status,reason:e instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(e.message)?e.message:'specialist_job_refused'};
   }
  }
  async hire(i:{id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];confirm:boolean}){

@@ -1731,6 +1731,42 @@ export class MailboxStore {
       const timestamp = nowIso();
       let changed = false;
       for (const requestedClaim of resolved) {
+        // An explicit claim of the exact same path can repair an editor's atomic file
+        // replacement. Never refresh from an ordinary read/guard or accept a renamed alias.
+        const exactIndex = held.findIndex((claim) => claim.root === requestedClaim.root &&
+          claim.path === requestedClaim.path && this.isFilesystemIdentity(claim.identity));
+        if (exactIndex !== -1 && held[exactIndex].identity !== requestedClaim.identity) {
+          const target = path.resolve(requestedClaim.root, requestedClaim.path);
+          const relative = path.relative(requestedClaim.root, target);
+          const fail = () => new Error(`Claim replacement refused: ${requestedClaim.path}. Inspect the direct regular file and its ownership before re-claiming.`);
+          if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) throw fail();
+          let observed;
+          try {
+            let component = requestedClaim.root;
+            const segments = relative.split(path.sep);
+            for (let i = 0; i < segments.length; i += 1) {
+              component = path.join(component, segments[i]);
+              observed = await fs.lstat(component, { bigint: true });
+              if (observed.isSymbolicLink() || (i < segments.length - 1 && !observed.isDirectory())) throw fail();
+            }
+            if (!observed?.isFile() || observed.nlink !== 1n ||
+                this.canonicalComparablePath(await fs.realpath(target)) !== this.canonicalComparablePath(target) ||
+                filesystemIdentityMaterial(observed.dev, observed.ino) !== requestedClaim.identity) throw fail();
+          } catch {
+            throw fail();
+          }
+          // Re-check conflicts after re-observation, including distinct claims by this seat.
+          // A new identity already reserved elsewhere is not repairable by changing this row.
+          for (const [owner, claims] of Object.entries(state.claims)) {
+            for (const claim of claims) {
+              if (owner === input.agent && claim.root === requestedClaim.root && claim.path === requestedClaim.path) continue;
+              if (this.claimsOverlap(requestedClaim, claim, claimRoots)) throw new ClaimConflictError(owner, claim);
+            }
+          }
+          held[exactIndex] = { ...requestedClaim, why: input.why.trim(), at: timestamp };
+          changed = true;
+          continue;
+        }
         if (held.some((claim) => this.claimContains(claim, requestedClaim, claimRoots))) {
           continue;
         }

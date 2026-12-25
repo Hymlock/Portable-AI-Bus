@@ -16,7 +16,7 @@ type ProjectLink={version:1;workspace:string;profileId:string;talentId:string;ac
 type Registry={version:1;talents:Talent[];sources:Source[];links?:LinkPin[]};
 /** Where a talent's role came from. A note for people: the bus never opens the address and never keeps the source text. */
 export type Origin={kind:'own'|'online'|'import';title:string|null;address:string|null;author:string|null;licence:string|null;ideas:string[];sourceSha256:string|null;claims:Origin|null};
-type OriginEntry={talentId:string;origin:Origin;recordedAt:string;previousSha256:string|null};
+type OriginEntry={talentId:string;templateSha256:string;origin:Origin;recordedAt:string;previousSha256:string|null};
 type Row=Record<string,unknown>;
 const MAX_TALENTS=2000,MAX_SOURCES=10000,MAX_DB=16*1024*1024;
 const slug=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
@@ -46,13 +46,12 @@ function webAddress(x:unknown):string|null{
  let u:URL;try{u=new URL(s);}catch{throw new Error('talent_origin_address_invalid');}
  need(/^https:\/\//.test(s)&&!/[?#@\s\\]/.test(s)&&u.protocol==='https:'&&!u.username&&!u.password,'talent_origin_address_invalid');return s;
 }
-/** sourceFile (the page the owner's assistant saved) is only hashed: the note shows what was read, not that nothing was copied. */
+/** Only a hash of the page that was read, never a file name: a proposal may come from any seat, and the bus must not read files for it. */
 export function normalizeOrigin(value:unknown,nested=false):Origin{
- const x=obj(value),allowed=['kind','title','address','author','licence','ideas','sourceSha256','claims',...(nested?[]:['sourceFile'])];
+ const x=obj(value),allowed=['kind','title','address','author','licence','ideas','sourceSha256','claims'];
  need(Object.keys(x).every(k=>allowed.includes(k))&&(x.kind==='own'||x.kind==='online'||x.kind==='import'&&!nested),'talent_origin_invalid');
  const ideas=x.ideas===undefined?[]:x.ideas;need(Array.isArray(ideas)&&ideas.length<=12,'talent_origin_invalid');
- let sha=x.sourceSha256??null;need(sha===null||digest(sha),'talent_origin_invalid');
- if(x.sourceFile!==undefined){need(typeof x.sourceFile==='string'&&path.isAbsolute(x.sourceFile),'talent_origin_source_file_invalid');const h=hash(read(x.sourceFile,65536));need(sha===null||sha===h,'talent_origin_source_changed');sha=h;}
+ const sha=x.sourceSha256??null;need(sha===null||digest(sha),'talent_origin_invalid');
  const o:Origin={kind:x.kind,title:line(x.title,120),address:webAddress(x.address),author:line(x.author,120),licence:line(x.licence,80),ideas:ideas.map(i=>{const s=line(i,200);need(s,'talent_origin_invalid');return s;}),sourceSha256:sha as string|null,claims:x.claims===undefined||x.claims===null?null:normalizeOrigin(x.claims,true)};
  need(o.kind!=='online'||o.address&&o.licence&&o.ideas.length>0,'talent_origin_online_needs_address_licence_and_ideas');
  need(o.kind==='import'||o.claims===null,'talent_origin_invalid');
@@ -197,7 +196,7 @@ export class TalentDirectory{
   const file=path.join(dir,'origins.json');if(!exists(file))return[];
   const x=obj(JSON.parse(read(file,MAX_DB).toString('utf8')));need(exact(x,['version','entries'])&&x.version===1&&Array.isArray(x.entries)&&x.entries.length<=MAX_TALENTS,'talent_origins_invalid');
   let previous:string|null=null;const seen=new Set<string>();
-  for(const raw of x.entries){const e=obj(raw);need(exact(e,['talentId','origin','recordedAt','previousSha256'])&&slug(e.talentId)&&!seen.has(e.talentId)&&date(e.recordedAt)&&e.previousSha256===previous&&same(normalizeOrigin(e.origin),e.origin),'talent_origins_invalid');seen.add(e.talentId);previous=hash(canonical(e));}
+  for(const raw of x.entries){const e=obj(raw);need(exact(e,['talentId','templateSha256','origin','recordedAt','previousSha256'])&&digest(e.templateSha256)&&slug(e.talentId)&&!seen.has(e.talentId)&&date(e.recordedAt)&&e.previousSha256===previous&&same(normalizeOrigin(e.origin),e.origin),'talent_origins_invalid');seen.add(e.talentId);previous=hash(canonical(e));}
   return x.entries as OriginEntry[];
  }
  /** Creates a talent together with the note of where it came from. The note is written first, so a crash never leaves a
@@ -209,9 +208,9 @@ export class TalentDirectory{
    const prior=db.talents.find(x=>x.template.id===t.id);need(!prior||same(prior.template,t),'talent_identity_template_conflict');
    need(prior||db.talents.length<MAX_TALENTS,'talent_registry_limit');
    const entries=this.readOrigins(this.directory),known=entries.find(e=>e.talentId===t.id);
-   need(!known||same(known.origin,origin),'talent_origin_conflict');
+   need(!known||same(known.origin,origin)&&known.templateSha256===hash(canonical(t)),'talent_origin_conflict');
    if(!known){
-    entries.push({talentId:t.id,origin,recordedAt:new Date().toISOString(),previousSha256:entries.length?hash(canonical(entries[entries.length-1])):null});
+    entries.push({talentId:t.id,templateSha256:hash(canonical(t)),origin,recordedAt:new Date().toISOString(),previousSha256:entries.length?hash(canonical(entries[entries.length-1])):null});
     const tmp=path.join(this.directory,'origins-'+randomUUID()+'.tmp'),data=JSON.stringify({version:1,entries})+'\n';need(Buffer.byteLength(data)<=MAX_DB,'talent_registry_size_limit');
     writeNew(tmp,data);try{fs.renameSync(tmp,path.join(this.directory,'origins.json'));fsyncDir(this.directory);}finally{if(exists(tmp))fs.unlinkSync(tmp);}
    }

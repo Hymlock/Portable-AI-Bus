@@ -65,6 +65,9 @@ The bus can deliver that message, but it can't wake an assistant that is idle in
 has read its mail, it doesn't know the rules. The seat that ran `on` should see to that, or tell the owner. If the
 assistant starts a new call while joint voice is on, turn joint voice off and on again to send the rules anew.
 
+The program that sends a note must end without an error within five seconds, and its `success` pattern must appear in
+the last 64 KiB of its UTF-8 output. Something it started may go on running; that doesn't prevent the confirmation.
+
 The assistants can't hear each other, and the helper knows when someone speaks, not what is said. So the words travel as
 notes: the rules ask each assistant to mail its own words after every spoken answer. The seat that ran `on` does the same
 for its side:

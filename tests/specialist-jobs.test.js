@@ -3,7 +3,7 @@ require('./helpers/require-fresh-dist')();
 const {TalentDirectory}=require('../dist/talent-directory'),{MailboxStore}=require('../dist/mailbox'),{RewardAccounts}=require('../dist/reward-accounts'),{SpecialistJobs}=require('../dist/specialist-jobs');
 const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
 async function fixture(t,reviewers){
- const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'specialist-job-')));t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
+ const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'specialist-job-')));t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
  const root=path.join(tmp,'project');fs.mkdirSync(root);
  const talent=new TalentDirectory(path.join(tmp,'catalog'));
  const bytes=JSON.stringify({schemaVersion:1,id:'cinema-critic',name:'Cinema Critic',role:'cinema',skills:['continuity']});

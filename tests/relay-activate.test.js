@@ -30,7 +30,7 @@ function setPrivate(dir){
   execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',code],{env:{...process.env,PAB_TEST_DIR:dir},windowsHide:true,timeout:8000,stdio:'pipe'});
 }
 async function fixture(t){
-  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'relay-activate-fixture-')),root=path.join(temp,'project'),privateDir=path.join(temp,'private'),credentials=path.join(temp,'credentials');
+  const temp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'relay-activate-fixture-'))),root=path.join(temp,'project'),privateDir=path.join(temp,'private'),credentials=path.join(temp,'credentials');
   let server;
   t.after(async()=>{if(server)await server.stop();if(fs.existsSync(temp))fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
   fs.mkdirSync(root);fs.mkdirSync(privateDir,{mode:0o700});setPrivate(privateDir);
