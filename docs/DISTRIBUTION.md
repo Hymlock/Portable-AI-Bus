@@ -11,7 +11,7 @@ There are two ways to use the bus, and they are updated differently:
 
 ## Build the extension
 
-You need Node.js 22 or newer. Linux also needs Python, `make` and a C++ compiler.
+You need Node.js 22 or newer.
 
 ```bash
 npm ci

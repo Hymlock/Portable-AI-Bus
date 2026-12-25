@@ -13,7 +13,7 @@ You need only Git and Node.js 22 or newer. You play both assistants yourself, in
 ```bash
 git clone https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
-npm ci --ignore-scripts
+npm ci
 npm run compile
 mkdir ../bus-demo
 node dist/mailbox.js init --root ../bus-demo --agents claude,codex
@@ -29,7 +29,7 @@ node dist/mailbox.js claim --root ../bus-demo --agent codex --paths login.txt --
 node dist/mailbox.js claim --root ../bus-demo --agent claude --paths login.txt --why "editing it"
 ```
 
-The bus refuses the second request with an error, because "codex already holds login.txt". This is what should happen, and it is how two assistants keep out of each other's files. Delete the folder `bus-demo` when you are done. `--ignore-scripts` leaves out a part that real workers on Windows need, so run `npm ci` once more, without it, before you go on.
+The bus refuses the second request with an error, because "codex already holds login.txt". This is what should happen, and it is how two assistants keep out of each other's files. Delete the folder `bus-demo` when you are done.
 
 ## What has been tried
 
@@ -43,7 +43,7 @@ The bus refuses the second request with an error, because "codex already holds l
 
 ## What you need
 
-- **Node.js 22 or newer**, also for workers started from VS Code. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
+- **Node.js 22 or newer**, also for workers started from VS Code. The automatic tests use version 24.
 - **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
 - **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part.
@@ -57,6 +57,8 @@ The bus refuses the second request with an error, because "codex already holds l
 The bus finds Codex in both places, if npm uses its normal folder. After installing only the extension, sign in inside the extension, because `codex login` works only with the npm version. If a program is somewhere else, set the environment variable `CODEX_CLI_PATH` or `GROK_CLI_PATH` to its full path.
 
 If Windows PowerShell says that running scripts is disabled on this system, use the Command Prompt for the `npm` commands.
+
+If you use npm 12 or newer (`npm -v` shows it), install Claude with `npm install -g @anthropic-ai/claude-code --allow-scripts=@anthropic-ai/claude-code`. Otherwise its program isn't complete, and it says "claude native binary not installed".
 
 You don't need an API key. Claude can also use one from Anthropic. Codex and Grok work only through their own command-line programs. See [provider sign-in](docs/AUTH.md).
 

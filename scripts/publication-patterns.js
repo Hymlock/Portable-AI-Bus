@@ -56,6 +56,7 @@ const PATTERNS = [
   { name: 'Azure storage key', sensitive: true, re: /AccountKey=[A-Za-z0-9+\/]{86}==/g },
   { name: 'private key block', sensitive: true, re: /-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----/g },
   { name: 'database address with password', sensitive: true, re: /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver):\/\/[^\s\/:@"'`<>]{0,64}:[^\s\/@"'`<>]{3,100}@[^\s\/"'`<>]{1,200}/gi },
+  { name: 'sign-in in an npm or pip file', sensitive: true, re: /(?:_auth(?:Token)?|_password)\s{0,4}=\s{0,4}(?!\$\{)[^\s]{12,}/g },
   { name: 'bus token', sensitive: true, re: /(?<![A-Za-z0-9])pab1\.[A-Za-z0-9_.-]{1,80}\.[A-Za-z0-9_-]{40,}/g },
   { name: 'unc network path', re: /\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+/g }
 ];
@@ -80,7 +81,7 @@ function invented(name, hit) {
 }
 
 /** Files whose name alone says that they hold a key. */
-const KEY_FILE = /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]*)?|\.npmrc|\.pypirc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:p12|pfx|jks|keystore|ppk))$/i;
+const KEY_FILE = /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]*)?|\.pypirc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:p12|pfx|jks|keystore|ppk))$/i;
 
 /** The text of a file, or undefined if it holds something else. PowerShell 5 writes UTF-16. */
 function textOf(buffer) {

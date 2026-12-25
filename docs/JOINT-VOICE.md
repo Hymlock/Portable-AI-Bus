@@ -81,7 +81,7 @@ A bus that was installed before this feature keeps its own `capabilities.json`. 
 | You say | What happens |
 | --- | --- |
 | "Activate joint voice" | The named seat runs `joint-voice.on`. A sound plays twice when it is on. |
-| "End joint voice" | The helper hears this itself and ends. Say it on its own and then pause: with more words right after it, for example from a television, it may not count. If it doesn't end, the named seat runs `joint-voice.off`. |
+| "End joint voice" | The helper hears this itself and ends. Say it on its own and then pause: with more words right after it, for example from a television, it may not count. In the middle of a speech of more than 50 seconds it counts only when you say it twice within a minute. If it doesn't end, the named seat runs `joint-voice.off`. |
 
 `off` and `status` also work while the bus is paused. If its server isn't running, `node .ai-bus/bin/joint-voice.js off` works without it.
 

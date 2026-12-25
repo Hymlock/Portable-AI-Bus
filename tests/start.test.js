@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+require('./helpers/require-fresh-dist')();
 const { spawn, spawnSync } = require('node:child_process');
 const { listNodeProcesses, onSyncedDrive, processesForRoot, stopExactProcesses } = require('../scripts/bus-processes');
 const BUS_UP = path.join(__dirname, '..', 'scripts', 'bus-up.js');

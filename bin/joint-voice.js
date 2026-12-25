@@ -230,19 +230,25 @@ function helperRuns(pipes) {
   try { return pipes().some((name) => name.startsWith('voice-bridge-')); } catch { return true; } // can't tell: not "off"
 }
 
-function turnedOffSince(state, time) {
-  try { return fs.statSync(path.join(state, 'cancel')).mtimeMs >= time; } catch { return false; }
+const isOn = (text) => /^(joint voice is )?on\b/i.test(text);
+
+// Every request to stop is a new word. Times are not compared, because the PC's clock can be changed.
+function lastRequest(state) {
+  try { return fs.readFileSync(path.join(state, 'cancel'), 'utf8').trim(); } catch (error) { return error.code === 'ENOENT' ? '' : '?'; }
 }
 
 async function jointVoice(command, options = {}) {
-  const began = Date.now();
   const root = path.resolve(options.root ?? process.cwd());
   const platform = options.platform ?? process.platform;
   const helper = options.helper ?? path.join(__dirname, 'joint-voice');
   const home = options.state ?? HOME;
   const old = options.oldState ?? (options.state ? undefined : OLD_HOME);
-  const state = command !== 'on' && old && !inUse(home) && inUse(old) ? old : home;
-  const maybeOn = () => looksOn(state) || helperRuns(options.pipes ?? (() => fs.readdirSync('//./pipe/')));
+  // "off" and "status" look at every folder in which something is left.
+  const used = command === 'on' ? [] : [home, old].filter((place) => place && inUse(place));
+  const places = used.length ? used : [home], state = places[0];
+  const running = () => helperRuns(options.pipes ?? (() => fs.readdirSync('//./pipe/')));
+  const maybeOn = () => used.length > 0 || running();
+  const seen = lastRequest(home);
   const limits = { ...LIMIT_MS, ...options.limits };
   if (!Object.hasOwn(LIMIT_MS, command)) return say(2, 'Usage: joint-voice.js on|off|status [--root PATH]');
   if (platform !== 'win32') {
@@ -275,16 +281,16 @@ async function jointVoice(command, options = {}) {
   }
   // "off" and "status" must work from a bus without settings, or after they were moved. Only the
   // voice program itself knows about a start that is still under way, so it is always the one asked.
-  const python = settings.value?.python ?? rememberedPython(state);
+  const python = settings.value?.python ?? places.map(rememberedPython).find(Boolean);
   if (!python) {
-    if (!fs.existsSync(path.join(state, PYTHON)) && !maybeOn()) return say(0, 'Off. It has not been used on this PC.');
+    if (!places.some((place) => fs.existsSync(path.join(place, PYTHON))) && !maybeOn()) return say(0, 'Off. It has not been used on this PC.');
     return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python isn't known here. Run "${command}" on the bus that turned it on, or check the Windows volume mixer.`);
   }
-  const ask = (what, place = state) => run(python, [entry, what, '--config', file, '--dir', place, ...(what === 'on' ? ['--began', String(began)] : [])], helper, limits[what]);
+  const ask = (what, place = state) => run(python, [entry, what, '--config', file, '--dir', place, ...(what === 'on' ? ['--seen', seen] : [])], helper, limits[what]);
   // After the move to one folder per user, a program may still be silent from the last run with the older one.
-  if (command === 'on' && old && !looksOn(old) && inUse(old)) await ask('off', old);
+  const before = command === 'on' && old && inUse(old) && !running() ? report('off', await ask('off', old)) : null;
   // An "off" that came while this command was still preparing.
-  if (command === 'on' && turnedOffSince(state, began)) return say(1, 'Not started. It was turned off while starting.');
+  if (command === 'on' && lastRequest(home) !== seen) return say(1, 'Not started. It was turned off while starting.');
   const result = await ask(command);
   if (command === 'on' && (result.timedOut || result.failed)) {
     // Never leave a half-started helper behind.
@@ -293,11 +299,18 @@ async function jointVoice(command, options = {}) {
     return say(1, ['Not started.', reason, undo ? `Turning it off again: ${undo.output || 'no answer; check the Windows volume mixer.'}` : ''].filter(Boolean).join(' '));
   }
   const answer = report(command, result);
+  for (const place of places.slice(1)) {
+    const more = report(command, await ask(command, place));
+    if (more.code > answer.code || (command === 'status' && isOn(more.text))) Object.assign(answer, more);
+    else if (command === 'status' && isOn(answer.text)) continue;
+    else if (more.code === answer.code && more.text !== answer.text) answer.text += ` ${more.text}`;
+  }
+  if (before?.code) answer.text += ` From an earlier run: ${before.text}`;
   if (answer.code === 0 && command === 'on') {
     const client = options.client ?? path.join(root, '.ai-bus', 'bin', 'worker-client.js');
     answer.text = [answer.text, await sendRules(root, settings.value, client, limits.send ?? 20_000)].filter(Boolean).join(' ');
   }
-  if (answer.code === 0 && command === 'status' && /^(joint voice is )?on\b/i.test(answer.text)) {
+  if (answer.code === 0 && command === 'status' && isOn(answer.text)) {
     answer.text = [answer.text, rulesStatus(root)].filter(Boolean).join(' ');
   }
   return answer;
@@ -308,7 +321,7 @@ function signalStop(state, make) {
   // Made if it is missing: a first start may be about to look there.
   if (make) try { fs.mkdirSync(state, { recursive: true }); } catch { /* the check after this says so */ }
   if (!isDirectory(state)) return;
-  for (const name of ['cancel', 'stop']) try { fs.writeFileSync(path.join(state, name), ''); } catch { /* it is asked directly as well */ }
+  for (const name of ['cancel', 'stop']) try { fs.writeFileSync(path.join(state, name), crypto.randomUUID()); } catch { /* it is asked directly as well */ }
 }
 
 function rememberPython(state, python) {

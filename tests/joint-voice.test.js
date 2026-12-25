@@ -14,7 +14,7 @@ const fs = require('node:fs'), path = require('node:path'), { spawn } = require(
 const [command, ...rest] = process.argv.slice(2), state = rest[rest.indexOf('--dir') + 1], mark = path.join(state, 'on');
 fs.mkdirSync(state, { recursive: true });
 fs.appendFileSync(path.join(state, 'calls.txt'), command + '\\n');
-if (command === 'on') fs.writeFileSync(path.join(state, 'began'), rest[rest.indexOf('--began') + 1]);
+if (command === 'on') fs.writeFileSync(path.join(state, 'seen'), rest[rest.indexOf('--seen') + 1]);
 const mode = fs.existsSync(path.join(state, 'mode')) ? fs.readFileSync(path.join(state, 'mode'), 'utf8') : '';
 if (command === 'on' && mode === 'hang') setInterval(() => {}, 1000);
 else if (command === 'on' && mode === 'slow') {
@@ -77,20 +77,31 @@ test('nobody says Off who could not look: a helper from another place, or one in
   await fs.mkdir(oldState);
   await fs.writeFile(path.join(oldState, 'python.json'), JSON.stringify({ python: process.execPath }));
   await fs.writeFile(path.join(oldState, 'status.json'), '{}');
+  // Something is left in both: neither may hide the other.
+  await fs.mkdir(path.join(state, 'gate'), { recursive: true });
+  await fs.writeFile(path.join(state, 'gate', 'a.txt'), 'mine\tFirstApp');
   await ask('off', { oldState });
+  assert.match(await fs.readFile(path.join(state, 'calls.txt'), 'utf8'), /off/);
   for (const place of [oldState, state]) await fs.access(path.join(place, 'cancel'));
+  const lost = path.join(root, 'lost');
+  await fs.mkdir(path.join(lost, 'gate'), { recursive: true });
+  await fs.writeFile(path.join(lost, 'gate', 'a.txt'), 'mine\tFirstApp');
+  assert.equal((await ask('status', { oldState: lost, state: path.join(root, 'empty') })).code, 1, 'notes about silent programs, and nobody to read them');
   assert.match(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), /off/);
 });
 
-test('on passes the time when it was given, and first brings back the sound of an older run', async (t) => {
+test('on passes the last request to stop, and first brings back the sound of an older run', async (t) => {
   const { root, state, ask } = await setup(t);
   const oldState = path.join(root, 'old');
   await fs.mkdir(path.join(oldState, 'gate'), { recursive: true });
   await fs.writeFile(path.join(oldState, 'gate', 'a.txt'), 'mine\tFirstApp');
-  const before = Date.now();
+  await ask('off');
+  const word = await fs.readFile(path.join(state, 'cancel'), 'utf8');
+  await ask('off');
+  const newer = await fs.readFile(path.join(state, 'cancel'), 'utf8');
+  assert.ok(word && newer && word !== newer, 'every request is a new word');
   assert.equal((await ask('on', { oldState })).code, 0);
-  const began = Number(await fs.readFile(path.join(state, 'began'), 'utf8'));
-  assert.ok(began >= before && began <= Date.now(), String(began));
+  assert.equal(await fs.readFile(path.join(state, 'seen'), 'utf8'), newer);
   assert.equal(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), 'off\n');
 });
 

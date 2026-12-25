@@ -8,7 +8,7 @@ Everything happens in one new folder, `bus-test`, in your home folder. At the en
 
 - **Both:** Node.js 22 or newer, from https://nodejs.org, and Git.
 - **Mac:** if a window asks to install the "command line developer tools", say yes, wait until it is done, and start again at step 2.
-- **Linux:** Python 3, `make` and a C++ compiler. On Ubuntu and Debian: `sudo apt install git python3 make g++`
+- **Linux:** Git comes from your system's package manager. On Ubuntu and Debian: `sudo apt install git`
 
 Open a terminal. Copy one command at a time. If something else appears than what is described, stop there and go to "Report".
 

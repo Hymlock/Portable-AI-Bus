@@ -2,7 +2,7 @@
 
 The core bus and this relay ship in the **same Portable AI Bus source repository**. A remote agent such as a non-local Duet can participate as a deliberately provisioned local seat through an operator-controlled, outbound-only mailbox bridge. It is not a remote shell service. The local harness remains bound to loopback, no public endpoint or local-seat secret is exposed, and no new GitHub project, application, account, workflow or email channel is automatically created.
 
-An existing **private** GitHub repository and one dedicated, open issue or explicitly configured pull request are the transport. You may choose an existing private project repo; do not post private assignments to the public Portable AI Bus source repository, even though the relay code lives there. Everybody who can access the transport repository can read its issues. Confirm its membership, applicable data-sharing rules and notifications first. A later GitHub visibility change can expose content; do not use this transport for credentials, secrets or highly sensitive artifacts.
+An existing **private** GitHub repository and one dedicated, open issue or explicitly configured pull request are the transport. Make a new private repository only for this, and never use the project's own: whoever can use the repository can see everything in it, and in a personal repository every collaborator can also change it. Do not post private assignments to the public Portable AI Bus source repository, even though the relay code lives there. Everybody who can access the transport repository can read its issues. Confirm its membership, applicable data-sharing rules and notifications first. A later GitHub visibility change can expose content; do not use this transport for credentials, secrets or highly sensitive artifacts.
 
 ## One-time operator setup (explicit, not automated)
 
@@ -14,7 +14,7 @@ An existing **private** GitHub repository and one dedicated, open issue or expli
 {
   "schemaVersion": 1,
   "bridge": "choose-a-unique-random-bridge-id",
-  "repo": "owner/existing-private-project",
+  "repo": "owner/helper-mailbox",
   "repoId": 123456,
   "issue": 42,
   "issueId": 987654,

@@ -169,7 +169,7 @@ Several of these commands refuse to run without the word `--confirm`. That word 
 
 A remote helper is an assistant that runs somewhere else, not on your computer. It gets work through a private page on GitHub, and it answers there. You approve this once, together with the kinds of work it may get.
 
-Keep three things in mind. Everyone who can open that private page can read the work. Only send what you are happy to share with that assistant's company. And the answer is a report, not a fact, so someone in the project should check it.
+Keep four things in mind. The helper can read everything in the repository that holds the page, and everything else that you connected in the helper's own program, but nothing on your computer. Everyone who can open that private page can read the work. Only send what you are happy to share with that assistant's company. And the answer is a report, not a fact, so someone in the project should check it.
 
 **Example:** You tell your assistant: "Ask the remote helper to review the public help pages." It sends the pages out, the answer comes back as a message, and Grok checks two of the points in the project.
 
@@ -208,7 +208,16 @@ Don't choose a setting that allows everything, even if it would end the question
 
 If a question does come while you are away, the work waits. A good helper writes on the mailbox page that it is waiting and what for. Then your assistant can tell you.
 
-To stop sending work to it, ask your assistant to pause or revoke the activation. See [one-time activation](docs/RELAY-ACTIVATE.md).
+**End it for good.** Do these four things. The first one is the most important, and it works even if your computer is off.
+
+1. **Take the bus's access away.** On GitHub, open **Settings**, **Applications**, **Installed GitHub Apps**. Beside the bus's app, choose **Configure**, then **Uninstall**. From then on, the bus can neither send nor fetch anything there. If another project uses the same app, leave this step out, because it would end that connection too.
+2. **Close the private page,** the issue or pull request. The bus refuses a closed page, and the helper sees that it's over.
+3. **Take the helper's access away.** Remove its account from the repository. If it uses your own GitHub account, take the repository out of the helper's program instead, and delete the rule you gave it there.
+4. **Tell your assistant:** "Revoke the remote helper's activation for this project, and end its connection program." This alone isn't enough, because the bus's app and its key would stay valid.
+
+It has ended when the app is no longer under **Installed GitHub Apps** and the private page says **Closed**. What you sent before is still on that page and in the notification mails. If nobody should read it any more, delete the repository.
+
+**Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime. Don't use "pause" for this: it can't be switched on again.
 
 ## Specialists, credits and demerits
 

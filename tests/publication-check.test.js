@@ -81,6 +81,7 @@ const EXAMPLES = [
   ['Azure storage key', 'Account' + 'Key=' + W + W.slice(0, 22) + '=='],
   ['private key block', '-----BEGIN ' + 'ENCRYPTED PRIVATE KEY-----\n' + W],
   ['database address with password', 'postgres' + '://app:' + W.slice(0, 12) + '@' + 'db.internal/main'],
+  ['sign-in in an npm or pip file', '//registry.example/:_auth' + 'Token=' + W.slice(0, 36)],
   ['bus token', 'pab1' + '.codex.' + W.slice(0, 43)]
 ];
 test('each usual key is found under its name and never printed',t=>{

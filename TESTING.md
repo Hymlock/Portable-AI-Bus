@@ -15,7 +15,7 @@ How to check a build of the bus, and how to check that it is installed and worki
 
 ## Check a build
 
-You need Node.js 22 or newer and Git. (Using the bus needs only Node.js 20; the test tools need more.) Linux also needs Python, `make` and a C++ compiler, because one library is built there during `npm ci`.
+You need Node.js 22 or newer and Git. (Using the bus needs only Node.js 20; the test tools need more.)
 
 ```bash
 npm ci
