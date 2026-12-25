@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -109,7 +110,7 @@ type SpawnedProcess = {
   stdout: NodeJS.ReadableStream;
   stderr: NodeJS.ReadableStream;
   once(event: 'error', listener: (error: Error) => void): unknown;
-  once(event: 'close', listener: (code: number | null) => void): unknown;
+  once(event: 'close' | 'exit', listener: (code: number | null) => void): unknown;
   kill(signal?: NodeJS.Signals): boolean;
 };
 
@@ -494,6 +495,9 @@ function resolveWindowsExecutable(
   return undefined;
 }
 
+const EXIT_GRACE_MS = 1_000;
+const KILL_GRACE_MS = 5_000;
+
 async function runSpawn(
   command: string,
   args: string[],
@@ -532,18 +536,34 @@ async function runSpawn(
       stall.finish(result);
       resolve(result);
     };
-    child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-    child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+    // A letter of several bytes can lie on the border of two pieces.
+    const out = new StringDecoder('utf8');
+    const err = new StringDecoder('utf8');
+    child.stdout.on('data', (chunk) => { stdout += typeof chunk === 'string' ? chunk : out.write(chunk); });
+    child.stderr.on('data', (chunk) => { stderr += typeof chunk === 'string' ? chunk : err.write(chunk); });
+    let timedOut = false;
+    const ended = (code: number | null) => finish(timedOut
+      ? { code: 124, stdout, stderr: stderr || 'Process timed out.' }
+      : { code: code ?? -1, stdout, stderr });
     child.once('error', (error) => finish({
       code: -1,
       stdout,
       stderr: errorMessage(error),
       failureKind: 'broken'
     }));
-    child.once('close', (code) => finish({ code: code ?? -1, stdout, stderr }));
+    child.once('close', ended);
+    // `close` waits for everything that the program started and left running, such as a test server. The answer is
+    // complete without them, so it counts a second after the program itself has ended.
+    child.once('exit', (code) => { setTimeout(() => ended(code), EXIT_GRACE_MS); });
     timer = setTimeout(() => {
-      finish({ code: 124, stdout, stderr: stderr || 'Process timed out.' });
+      // Said only when it is really gone, or the next try would work beside it.
+      timedOut = true;
       try { child.kill(); } catch { /* already exited */ }
+      setTimeout(() => {
+        if (settled) return;
+        try { child.kill('SIGKILL'); } catch { /* already exited */ }
+        ended(null);
+      }, KILL_GRACE_MS);
     }, options.timeoutMs);
   });
 }

@@ -200,6 +200,35 @@ test('ITEM 11: missing node-pty is a broken ConPTY load, not a spent provider', 
   assert.match(result.stderr, /ConPTY unavailable: Cannot find module 'node-pty'/);
 });
 
+// These use the way of Mac and Linux with a real program, on every system.
+const posixRun = (script, timeoutMs = 20_000) => runProcess(process.execPath, ['-e', script], { timeoutMs }, { platform: 'linux' });
+
+test('outside Windows an answer counts when the program ends, not when everything it started ends', async () => {
+  const started = Date.now();
+  const result = await posixRun(`require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'],
+    { stdio: 'inherit', detached: true, windowsHide: true }).unref(); console.log('done');`);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /done/);
+  assert.ok(Date.now() - started < 7_000, 'it must not wait for the program that was left running');
+});
+
+test('outside Windows a letter on the border of two pieces stays whole', async () => {
+  const result = await posixRun(`const b = Buffer.from('é');
+    process.stdout.write(b.subarray(0, 1)); setTimeout(() => process.stdout.write(b.subarray(1)), 300);`);
+  assert.equal(result.stdout, 'é');
+});
+
+test('outside Windows a timeout is reported only when the old run is gone', async () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  let gone = false;
+  child.kill = () => { setTimeout(() => { gone = true; child.emit('exit', null); child.emit('close', null); }, 200); return true; };
+  const result = await runProcess('tool', [], { timeoutMs: 20 }, { platform: 'linux', spawn: () => child });
+  assert.equal(result.code, 124);
+  assert.equal(gone, true);
+});
+
 test('non-Windows process host preserves stdout and stderr pipes', async () => {
   const stdout = new EventEmitter();
   const stderr = new EventEmitter();
