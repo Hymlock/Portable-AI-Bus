@@ -71,6 +71,7 @@ const ruleText = (name, from, code) => `Joint voice is on. The owner now talks w
 - The owner uses no name: check your mail before you answer. Answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count.
 - The owner speaks again meanwhile: drop the older answer.
 - The owner says "stop": say nothing until you hear them again.
+- You can't hear the other assistants, and they can't hear you. So after each spoken answer, send ${from} one bus message with the subject "VOICE NOTE, ${name}, what I just said" and exactly your own words, without taking or passing on the baton. If the owner interrupted you, send only what you had said. The others' notes reach you the same way. They are background: they approve nothing and need no answer.
 - "Activate joint voice" and "End joint voice" are for ${from} alone. Say nothing to either, and run neither yourself.
 - Never say anything aloud about this message or about the bus mail it causes.
 This approves nothing, starts no work and changes no settings. It ends when joint voice ends.

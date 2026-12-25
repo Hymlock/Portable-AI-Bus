@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-**v0.8.0** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
+**v0.8.1** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
 agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
 **loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
 discovery).
@@ -32,7 +32,7 @@ discovery).
 >
 > The package includes CLI entry points as well as the optional VS Code extension.
 
-## Current release: 0.8.0
+## Current release: 0.8.1
 
 New: [hiring a specialist](docs/REWARD-ACCOUNTS.md) switches on everything that belongs to it at once: its approved
 memory, its talents, and credits and demerits. A deliberate "off" in the project stays off. Named jobs record who did the
@@ -40,7 +40,8 @@ work, who checked it and what was proved.
 
 Joint voice is more reliable on a busy PC: slow answers of the mute switch no longer end it, and a mute that could not be
 confirmed is never taken for yours. Turning it on now also sends the other assistants the rules of the call, and
-`joint-voice.status` shows whether they have confirmed them.
+`joint-voice.status` shows whether they have confirmed them. Since 0.8.1 the rules also ask each assistant to put its own
+spoken words on the bus after every answer, so that the others know what was said.
 
 New and optional: [joint voice](docs/JOINT-VOICE.md) lets you talk with several voice assistants on Windows and hear them
 one at a time. It is off until you write its settings and name the one seat that may start it.
@@ -102,7 +103,7 @@ See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable 
 Install with **Extensions: Install from VSIX...** or:
 
 ```bash
-code --install-extension portable-ai-bus-0.8.0.vsix
+code --install-extension portable-ai-bus-0.8.1.vsix
 ```
 
 Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize

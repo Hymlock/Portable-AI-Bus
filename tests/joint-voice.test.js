@@ -94,6 +94,7 @@ test('on mails the rules once, status shows the confirmation, and a failed mail 
   assert.deepEqual(await ask('on', { client }), { code: 0, text: 'On. Two has been sent the rules.' });
   const args = JSON.parse(await fs.readFile(sent, 'utf8'));
   assert.deepEqual(args.slice(0, 8), ['send', '--root', root, '--seat', 'one', '--to', 'two', '--preserve-baton']);
+  assert.match(args.at(-1), /after each spoken answer, send one one bus message with the subject "VOICE NOTE, Two, what I just said"/);
   const code = /JOINT VOICE READY ([0-9a-f]{6})/.exec(args.at(-1))[1];
   assert.equal((await ask('status')).text, 'On. Two has not yet confirmed the rules.');
   const mail = (from, subject, name) => fs.writeFile(path.join(inbox, name), JSON.stringify({ from, to: 'one', subject }));

@@ -27,7 +27,8 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `limits`: `minutes` (it always ends after this), `quietMinutes` (it ends when you have said
   nothing for this long) and `warnMinutes` (a sound this long before)
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
-  assistant, for example one that sends it a bus message. It never contains what was said.
+  assistant, for example one that sends it a bus message. It never contains what was said. If it sends a bus message,
+  use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn.
 - `rules` on an assistant, optional: `{ "from": "claude", "to": "codex" }`, two seats of this bus. Each time joint voice is
   turned on, the bus mails that assistant how to behave on the call, because a new call starts without knowing it.
 
@@ -60,6 +61,14 @@ With `rules` set, `on` also says whether the rules went out, and `status` says w
 The bus can deliver that message, but it can't wake an assistant that is idle in its own chat window. Until the assistant
 has read its mail, it doesn't know the rules. The seat that ran `on` should see to that, or tell the owner. If the
 assistant starts a new call while joint voice is on, turn joint voice off and on again to send the rules anew.
+
+The assistants can't hear each other, and the helper knows when someone speaks, not what is said. So the words travel as
+notes: the rules ask each assistant to mail its own words after every spoken answer. The seat that ran `on` does the same
+for its side:
+
+```bash
+node .ai-bus/bin/worker-client.js send --root . --seat <seat> --to <other seat> --preserve-baton --subject "VOICE NOTE, <name>, what I just said" --body-file <file with the words>
+```
 
 Rules for seats:
 
