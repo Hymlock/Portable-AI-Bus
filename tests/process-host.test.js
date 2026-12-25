@@ -218,15 +218,52 @@ test('outside Windows a letter on the border of two pieces stays whole', async (
   assert.equal(result.stdout, 'é');
 });
 
-test('outside Windows a timeout is reported only when the old run is gone', async () => {
+const standIn = (kill) => {
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.signals = [];
+  child.kill = (signal = 'SIGTERM') => { child.signals.push(signal); kill?.(child, signal); return true; };
+  return child;
+};
+const withStandIn = (child, timeoutMs) => runProcess('tool', [], { timeoutMs }, { platform: 'linux', spawn: () => child });
+
+test('outside Windows a timeout is reported only when the old run is gone', async () => {
+  // It ignores the polite request, and is gone 300 ms after the hard one.
   let gone = false;
-  child.kill = () => { setTimeout(() => { gone = true; child.emit('exit', null); child.emit('close', null); }, 200); return true; };
-  const result = await runProcess('tool', [], { timeoutMs: 20 }, { platform: 'linux', spawn: () => child });
+  const child = standIn((self, signal) => {
+    if (signal === 'SIGKILL') setTimeout(() => { gone = true; self.emit('exit', null); self.emit('close', null); }, 300);
+  });
+  const result = await withStandIn(child, 20);
   assert.equal(result.code, 124);
   assert.equal(gone, true);
+  assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
+});
+
+test('outside Windows an answer just before the time limit is an answer', async () => {
+  const child = standIn();
+  const running = withStandIn(child, 200);
+  child.stdout.emit('data', Buffer.from('completed'));
+  child.stdout.emit('data', Buffer.from('é').subarray(0, 1));
+  child.emit('exit', 0);   // no `close`: something that it started still holds the output
+  const result = await running;
+  assert.equal(result.code, 0);
+  assert.equal(result.stdout, 'completed\uFFFD', 'a broken last letter is shown and not dropped');
+  assert.deepEqual(child.signals, []);
+});
+
+test('outside Windows no timer is left when the run has ended', () => {
+  const dist = JSON.stringify(path.join(__dirname, '..', 'dist', 'brain', 'process-host.js'));
+  const started = Date.now();
+  const run = spawnSync(process.execPath, ['-e', `const { EventEmitter } = require('node:events');
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+    child.kill = () => { child.emit('exit', null); child.emit('close', null); return true; };
+    require(${dist}).runProcess('tool', [], { timeoutMs: 20 }, { platform: 'linux', spawn: () => child })
+      .then((result) => { const at = Date.now(); process.on('exit', () => console.log(result.code, Date.now() - at)); });`],
+  { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  const [code, waited] = run.stdout.trim().split(' ').map(Number);
+  assert.equal(code, 124, run.stderr);
+  assert.ok(waited < 900, `it ended ${waited} ms after the result, ${Date.now() - started} ms in all`);
 });
 
 test('non-Windows process host preserves stdout and stderr pipes', async () => {

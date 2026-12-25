@@ -528,11 +528,15 @@ async function runSpawn(
     let stderr = '';
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
+    let grace: NodeJS.Timeout | undefined;
     const stall = watchProcessStall(options);
     const finish = (result: ProcessResult) => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      clearTimeout(grace);
+      // A program that was left running may still hold them, and would keep this one from ending.
+      for (const stream of [child.stdout, child.stderr]) (stream as { destroy?: () => void }).destroy?.();
       stall.finish(result);
       resolve(result);
     };
@@ -542,9 +546,14 @@ async function runSpawn(
     child.stdout.on('data', (chunk) => { stdout += typeof chunk === 'string' ? chunk : out.write(chunk); });
     child.stderr.on('data', (chunk) => { stderr += typeof chunk === 'string' ? chunk : err.write(chunk); });
     let timedOut = false;
-    const ended = (code: number | null) => finish(timedOut
-      ? { code: 124, stdout, stderr: stderr || 'Process timed out.' }
-      : { code: code ?? -1, stdout, stderr });
+    const ended = (code: number | null) => {
+      if (settled) return;
+      stdout += out.end();
+      stderr += err.end();
+      finish(timedOut
+        ? { code: 124, stdout, stderr: stderr || 'Process timed out.' }
+        : { code: code ?? -1, stdout, stderr });
+    };
     child.once('error', (error) => finish({
       code: -1,
       stdout,
@@ -554,15 +563,19 @@ async function runSpawn(
     child.once('close', ended);
     // `close` waits for everything that the program started and left running, such as a test server. The answer is
     // complete without them, so it counts a second after the program itself has ended.
-    child.once('exit', (code) => { setTimeout(() => ended(code), EXIT_GRACE_MS); });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      if (!settled) grace = setTimeout(() => ended(code), EXIT_GRACE_MS);
+    });
     timer = setTimeout(() => {
-      // Said only when it is really gone, or the next try would work beside it.
+      // Reported only by `exit` or `close`, or the next try would work beside it. If even SIGKILL can't end it,
+      // this waits: a worker that stands still is better than two that change the same files.
       timedOut = true;
       try { child.kill(); } catch { /* already exited */ }
-      setTimeout(() => {
-        if (settled) return;
+      if (settled) return;
+      grace = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch { /* already exited */ }
-        ended(null);
       }, KILL_GRACE_MS);
     }, options.timeoutMs);
   });
