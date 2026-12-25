@@ -1,477 +1,231 @@
 # Portable AI Bus
 
-**v0.8.1** — MIT. A multi-agent bus that coordinates work through a durable **mailbox**, runs
-agents as long-lived **brains** backed by an ordered chain of model providers, and exposes a
-**loopback harness** (authenticated tool/capability plane) plus adapters (including SKSE DevKit
-discovery).
+Portable AI Bus lets Claude, Codex and Grok work together on one project on your computer.
+They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
+You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives.
+You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.8.1.
 
-> **The bus itself runs on Node, not on VS Code.** The mailbox, harness, brains and worker
-> client are plain Node processes with no `vscode` import — clone the repo, run
-> `node scripts/bus-up.js`, and the bus works with no editor running. The VS Code extension is
-> an **optional front-end** that stages a `.ai-bus` bundle and adds palette commands, settings
-> and reminders.
->
-> **But a seat still needs a gateway to a model, and that is usually a vendor's plugin.** The
-> bus supports authenticated vendor CLIs and same-vendor SDK routes. Where each CLI
-> comes from differs per vendor, and it is not always npm:
->
-> | Gateway | Where the binary comes from |
-> |---|---|
-> | `codex` | Authenticated Codex CLI, installed independently or supplied by a supported app |
-> | `cli` (Claude) | npm `@anthropic-ai/claude-code`, **or** the Claude Code extension's bundled binary |
-> | `grok` | npm `@xai-official/grok`, unpacked to `~/.grok/bin` — no editor involved |
->
-> So the honest prerequisite is: **at least one signed-in model gateway**, which in Codex's case
-> means a working authenticated Codex CLI; it may be installed independently or supplied by an app.
->
-> **Recommended: install all three.** Then any vendor can be the *pilot* — the seat you drive
-> from. You open that vendor's chat window, tell it to initiate the bus, and it takes the baton;
-> the others can run as brains alongside it. When one vendor is out of credit, another seat
-> can take over authorized work. Each named seat stays bound to its own vendor; provider
-> chains never spend another vendor's credits under the wrong identity.
->
-> The package includes CLI entry points as well as the optional VS Code extension.
+## What you need
 
-## Current release: 0.8.1
+- **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
+- **At least one signed-in assistant.** Two or three are better, because then they can share the work and check each other. Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
+- **VS Code 1.101 or newer**, only if you want the extension.
 
-New: [hiring a specialist](docs/REWARD-ACCOUNTS.md) switches on everything that belongs to it at once: its approved
-memory, its talents, and credits and demerits. A deliberate "off" in the project stays off. Named jobs record who did the
-work, who checked it and what was proved.
+| Assistant | Install | Sign in | Check |
+|---|---|---|---|
+| Claude | `npm install -g @anthropic-ai/claude-code` | `claude auth login` | `claude --version` |
+| Codex | The Codex extension for VS Code, or `npm install -g @openai/codex` | `codex login` | `codex login status` |
+| Grok | `npm install -g @xai-official/grok` | `grok login` | `grok --version` (this shows only that it is installed) |
 
-Joint voice is more reliable on a busy PC: slow answers of the mute switch no longer end it, and a mute that could not be
-confirmed is never taken for yours. Turning it on now also sends the other assistants the rules of the call, and
-`joint-voice.status` shows whether they have confirmed them. Since 0.8.1 the rules also ask each assistant to put its own
-spoken words on the bus after every answer, so that the others know what was said.
+On Windows, the bus looks for `codex.exe`. If you installed Codex with npm and its worker isn't found, set the environment variable `CODEX_CLI_PATH` to the full path of that program. `GROK_CLI_PATH` does the same for Grok.
 
-New and optional: [joint voice](docs/JOINT-VOICE.md) lets you talk with several voice assistants on Windows and hear them
-one at a time. It is off until you write its settings and name the one seat that may start it.
+You don't need an API key. Claude can also use one from Anthropic. Codex and Grok work only through their own command-line programs. See [provider sign-in](docs/AUTH.md).
 
-New remote bus activations require one complete, exact [provider-readiness preflight](docs/RELAY-ACTIVATE.md): all planned ordinary capability permissions or explicit provider limits, separate repository/branch scope when needed, and a final confirmed preview. Existing activations remain valid. Vendor-mandated approval boundaries remain; a bus cannot confer provider permissions.
+## Install
 
-The mailbox uses bounded queues and pruning; the lifetime message counter is no longer
-a stopping limit. Update installed binaries as a consistent set using
-`node scripts/install-bin.js --to <coordination-root>/.ai-bus --with-brain` after compiling
-and committing the source. The installer records the source commit and file hashes.
+### With VS Code
 
-`tools.catalog` is a read-only, on-demand inventory of existing devkit/AI programs and
-optional candidates. Keep machine-specific locations in the private coordination root's
-`.ai-bus/tool-paths.json` (`devkitRoot`, `aiRoot`, and optional executable paths such as
-`ffmpeg` or `resolveExecutable`). The catalog never installs or starts a program. Finding
-files is not proof of a working workflow, and an installed tool is not automatically the
-best choice. Agents compare task fit, reliable control, output quality and total cost.
-
-Optional private `.ai-bus/tool-verification.json` records can report a tested workflow's
-status, scope, date and evidence. Each record needs SHA-256 anchors for the tested tool
-files; changed or missing anchors make the result `stale`. A passed narrow check (such
-as an API image export) does not certify every model or workflow in that application.
-
-Work is moved forward by **brains**: long-lived processes that own a seat, wake on mail, call a
-model and act through bus tools. A running brain can continue across turns while the
-host, gateway, and authorization remain available; exhaustion, failures, approval holds,
-or host shutdown can stop progress. Durable checkpoints support recovery rather than
-treating every completed chat turn as completed work.
-
-This is still **not** a live AI-to-AI chat network. Seats exchange durable mail; they do not
-hold conversations. Humans set goals, arbitrate, and stop things — see `docs/LOOP_ARCHITECTURE.md`.
-
-## Production reliability
-
-Remote seats use [connection negotiation](docs/REMOTE-CONNECTION.md), [project activation](docs/RELAY-ACTIVATE.md), and [named specialist memory](docs/PROJECT-SPECIALISTS.md). A verified remote wake confirms delivery, not successful execution; providers may require their own permissions.
-
-Project-local [specialist virtual performance accounts](docs/REWARD-ACCOUNTS.md) track accepted, evidence-backed work independently of permission grants or real currency. Ordinary worker seats use the existing task and evidence workflow. Under an explicit standing project policy, specialists can also receive evidence-bound, constructive demerits with a corrective lesson; justified HOLD and candid risk reporting are protected. The [talent directory](docs/TALENT-DIRECTORY.md) and [portable procedural playbooks](docs/TALENT-PLAYBOOKS.md) support reusing approved specialist skills and lessons across projects without transferring private project memory.
-
-See the [production harness architecture](docs/PRODUCTION-HARNESS.md), [durable resource reservations](docs/JOB-REGISTRY.md), and [outcome evaluator](docs/OUTCOME-EVAL.md). Use existing local devkits and media tools under explicit capability grants; do not start duplicate workers or discard live project state.
-
-## What you get
-
-| Layer | Purpose |
-|-------|---------|
-| **Workflow overlay** | Phase docs (`docs/ai-*.md`), provider standing orders, suspend/resume |
-| **Mailbox** | Durable sequenced messages, accumulated path claims, configurable halt policies |
-| **Harness** | Loopback HTTP control plane: seats, request IDs, capabilities, wakes, advisory worker leases |
-| **Capabilities** | Allowlisted argv runners + evidence receipts (no shell) |
-| **SKSE adapter** | Discover/build/test against an **external** SKSE DevKit (not bundled) |
-| **LM worker** | Optional, **explicit** VS Code Language Model session (bounded turns) |
-
-## Prerequisites and installation
-
-- VS Code 1.101 or newer and a trusted workspace.
-- Node.js 20 or newer on `PATH`; staged CLIs run with `node`.
-- At least two authenticated provider CLIs for resilient brains. API keys are optional, never
-  required. See `docs/AUTH.md`.
-
-Install with **Extensions: Install from VSIX...** or:
+Take the `.vsix` file from this repository's Releases page if there is one, or build it from a copy of this repository:
 
 ```bash
+npm ci
+npm run package
 code --install-extension portable-ai-bus-0.8.1.vsix
 ```
 
-Installing a newer VSIX with `--force` updates it. Stop brains/harnesses first and reinitialize
-afterward so staged code is refreshed. Remove the workspace Bus before uninstalling the extension
-if its staged files should also be removed. Full lifecycle instructions are in
-`docs/DISTRIBUTION.md`.
+Open your project in VS Code, trust the folder, and run **Portable AI Bus: Initialize Workspace** from the Command Palette. This creates a `.ai-bus` folder and instruction files for the assistants. Instruction files that you wrote yourself are kept. Files that the bus made, and that nobody changed, can be updated.
 
-## Quick start (human)
+### Without VS Code
+
+First add `.ai-bus/` to your project's `.gitignore`, because that folder holds private messages. Then, in a copy of this repository:
 
 ```bash
-npm install
+npm ci
 npm run compile
-npm test
+node scripts/bus-up.js --root "path/to/your/project" --console claude
 ```
 
-1. Open this repo in VS Code and press **F5** (Extension Development Host), or package a `.vsix` (below).
-2. In a **test workspace**, open Chat → `@ai-bus help`.
-3. `@ai-bus initialize the bus for this repo`.
-4. Confirm `.ai-bus/`, provider files (`AGENTS.md` / `CLAUDE.md` / `GROK.md` as selected), workflow docs, and staged CLIs under `.ai-bus/bin/`.
+This prepares the project and starts the bus in one step. It doesn't create the instruction files, so tell the assistant in your chat window to use the bus in this project.
 
-Primary UX: **Command Palette** (`Portable AI Bus: …`) and **`@ai-bus`**. Terminal CLIs are for agents and operators.
+In this setup, the commands below that start with `.ai-bus/scripts` run from this repository's `scripts` folder instead, with your project after `--root`. Those under `.ai-bus/bin` stay the same.
 
-Any of the three provider sessions can initiate the same system. Change only `--console` to the
-initiating seat; all three provider-neutral brains start by default:
+## Start, restart and pause
+
+Run these in your project folder. `--console` names the assistant whose chat window you are using: `claude`, `codex` or `grok`.
 
 ```bash
-node .ai-bus/scripts/bus-up.js --root . --console codex
+node .ai-bus/scripts/bus-up.js --root . --console claude
 ```
 
-`--root` is where the durable mailbox lives. Providers work in that same directory by default.
-If one shared Bus coordinates a different repository, name it explicitly so model CLIs can
-inspect and edit the intended tree: `--root ../ai-bus --workdir .`.
+This starts the local server, a background worker for each of the other two assistants, and a supervisor that restarts a worker if it dies. You must be signed in to both of them. Running it again keeps the programs that already run, but it sets the list of assistants on the bus to the ones you name here. Don't use it in a project with a remote helper; the [operator guide](OPERATOR.md) shows what to do there.
 
-On Windows, `node .ai-bus/scripts/bus-console.js --root .` keeps all brains under one visible
-console for the strongest no-flash guarantee. Brains can continue after each wake when their host and authorized gateway remain available. Clarification is
-an open dependency, never goal completion. A credit failure can fall through only to another authorized route for the same named vendor.
-When that vendor is exhausted, its seat stops and another authorized seat can take over
-through the bus; it does not borrow the other vendor’s credits. Use the controlled replacement command after
-a build or path change:
+If you are signed in to only one other assistant, name it:
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --workdir . --console codex --brains claude,codex,grok
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 ```
 
-`bus-up` is non-destructive ensure-up. From a source checkout it also installs missing central
-capability configuration and binaries without overwriting operator config. `bus-restart` stops
-only exact-root Bus processes and verifies their replacements. The Bus does not install an
-operating-system service supervisor.
+`--brains` takes at most two workers, separated by a comma. Don't list the assistant you are chatting with, because the bus refuses that.
 
-Initialization preserves pre-existing repository files. Only files actually created by the bus enter its ownership ledger; user-modified managed files are preserved on reinitialize and remove. Destructive lifecycle operations require an HMAC-checked ownership ledger outside the repository, reject junction/symlink escapes, serialize through a cross-process workspace lock, and recover interrupted install or suspend state. The in-repo manifest is descriptive, not destructive authority.
+Restarting doesn't install anything. To update, first end the running parts of the bus, because they still use the old files. Then install the new version, as [distribution](docs/DISTRIBUTION.md) describes, and start the bus with the same options as before.
 
-## Model providers: install and sign-in
-
-A seat needs a **model** behind it. This section is what someone on a fresh machine needs, and
-every command below was run and verified on 2026-08-10.
-
-Install and authenticate the vendor for every named brain you intend to run. A Grok brain uses
-xAI, a Codex brain uses OpenAI, and a Claude brain uses Anthropic. If that vendor is unavailable,
-the seat reports exhaustion and stops; it never spends a different vendor's credits while still
-claiming the original seat identity.
-
-**API keys are optional everywhere.** Each CLI authenticates against a subscription you already
-pay for; `ANTHROPIC_API_KEY` / `XAI_API_KEY` are opt-in fallbacks, never prerequisites.
-
-| Vendor | Install | Sign in | Verify |
-|---|---|---|---|
-| **Anthropic** (`cli`) | Claude Code CLI | existing Claude subscription | `claude --version` |
-| **OpenAI** (`codex`) | authenticated Codex CLI, standalone or app-supplied | `codex login` | `codex login status` |
-| **xAI** (`grok`) | `npm i -g @xai-official/grok` | `grok login` (browser) or `grok login --device-code` | `grok --version` |
-
-`grok login` needs a **SuperGrok** or **X Premium+** subscription. Signed out, the Grok seat fails
-visibly as `auth`; it does not fall through to Codex or Claude.
-
-### Two Windows traps that make a present CLI look missing
-
-Both cost real debugging time; the resolvers handle them, but know them before you conclude a
-CLI is not installed.
-
-- **Node 24 cannot spawn a `.cmd` shim at all** (EINVAL, deliberate hardening). npm installs
-  `claude` and `grok` as shims, so spawning the name you type in a terminal fails with an error
-  that reads exactly like "not installed".
-- **The real binaries are not where the shim is.** `grok`'s npm entry is a *trampoline* that
-  execs `~/.grok/bin/grok.exe`; Claude Code's real executable lives under
-  `%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\`; Codex's is inside the VS Code
-  extension directory and is **never on PATH**. Searching PATH alone reports "not installed"
-  for a CLI that is present *and signed in*.
-
-Override detection with `CODEX_CLI_PATH` or `GROK_CLI_PATH` if your layout differs.
-
-### Check what a seat can actually reach
-
-Each brain logs its provider at startup, and every reply records **which vendor served it** — so
-"grok answered" is evidence, not an assumption:
-
-```
-{"event":"provider-chain","ok":true,"detail":"1/1 link(s) usable: grok=ok"}
-{"seat":"grok","event":"wake-complete","note":"servedBy=grok"}
-```
-
-Read them at `<bus root>/.ai-bus/runtime/brain-<seat>.log`. A `servedBy` value that does not match
-the seat is a configuration defect; the packaged brain rejects such a chain before startup.
-
-## Keeping the chat operator session awake
-
-Brains solved half the stall. A brain is a process: it wakes on mail, acts, and keeps going. The
-**chat operator** (the pilot) — the human-facing Codex, Claude, or Grok window — is still a chat session, and its turn
-ends when it finishes speaking. It cannot wake itself, so work stops between your messages even
-while every seat is healthy.
-
-`bus-tick` is the other half. It prints one line per interval, forever:
-
-```
-node scripts/bus-tick.js --root "<bus root>" --interval-s 240
-tick 10:51:43  brains:claude,codex,grok,worker  baton:hymlock(44s)  round:497/550  unread:none
-```
-
-The line is the wake signal. A host that can watch a subprocess's stdout and re-enter that chat
-operator on each line gets a session that resumes without you typing. This does not tick or
-schedule the autonomous brains. **The bus emits the beat; the host
-decides how to listen** — in Claude Code, run it as a Monitor; elsewhere, use whatever
-background-task or watch facility surfaces stdout.
-
-Each tick carries state worth waking for, so a beat that arrives when nothing has changed is
-cheap to dismiss: which seats have live brains, who holds the baton and for how long, unread
-counts, and an explicit `STALL?` when the baton has sat for 15 minutes with **no live brain on
-that seat**. It reads the mailbox from disk rather than over HTTP, so it keeps beating when the
-harness dies — the moment a pilot most needs waking is the one where a status call would hang.
-
-**What it does not do.** It does not make a chat immortal. When the host session ends, the
-listener ends with it. This buys continuity *across responses*, not *across sessions* — claiming
-otherwise would repeat this project's oldest mistake of reading a heartbeat as proof of life.
-
-## Providers
-
-Configured in `providers/providers.json` (staged into `.ai-bus/providers/`):
-
-| ID | Standing orders file | Auto-detect markers |
-|----|----------------------|---------------------|
-| `codex` | `AGENTS.md` | `AGENTS.md` |
-| `claude` | `CLAUDE.md` | `CLAUDE.md`, `.claude/…` |
-| `grok` | `GROK.md` | `GROK.md`, `.kilo`, `kilo.json` |
-
-Default recommended set when fewer than two markers match: **codex + claude + grok**. Override with setting `portableAiBus.providers`.
-
-Provider identity does not determine responsibility. Configure `workflow.plannerSeat`, `workflow.implementerSeat`, and `workflow.reviewerSeat`; the assigned IDs are registered even when they are not built-in provider templates. Active initialized workspaces synchronize role changes automatically. A VS Code-owned harness is restarted to rotate its seat inventory; an externally owned harness must be restarted by its operator. Canonical phases are provider-neutral (`READY_FOR_IMPLEMENTATION`, `IMPLEMENTATION_IN_PROGRESS`, and `REVIEW_IN_PROGRESS`). Legacy model-named phases remain read-compatible for existing workspaces.
-
-## Mailbox (operator CLI)
-
-The raw mailbox CLI is a trusted local/operator surface and accepts explicit actor IDs. Automated seats should use the authenticated worker client shown below so the harness enforces their identity.
+If nothing was updated and you only want to restart it:
 
 ```bash
-node .ai-bus/bin/mailbox.js status
-node .ai-bus/bin/mailbox.js read --for grok
-node .ai-bus/bin/mailbox.js send --from grok --to codex --kind note --subject "..." --body "..."
-node .ai-bus/bin/mailbox.js claim --agent grok --paths src/foo.ts --why "reason"
-node .ai-bus/bin/mailbox.js release --agent grok --paths src/foo.ts   # omit --paths = release all
-node .ai-bus/bin/mailbox.js wait --for grok --timeout 600
-node .ai-bus/bin/mailbox.js doctor
-node .ai-bus/bin/mailbox.js configure-halting --on-step false --on-goal true --at-rounds 6,12 --every-rounds 12
-node .ai-bus/bin/mailbox.js complete-step --agent grok --summary "Parser complete" --evidence "npm test,commit abc123"
-node .ai-bus/bin/mailbox.js complete-goal --agent operator --summary "Release verified" --evidence "npm test,VSIX smoke"
-node .ai-bus/bin/mailbox.js halt --reason "converged"
+node .ai-bus/scripts/bus-restart.js --root . --console claude
+```
+
+To pause the work and continue later:
+
+```bash
+node .ai-bus/bin/mailbox.js halt --reason "Pause for review"
 node .ai-bus/bin/mailbox.js resume
 ```
 
-**Behaviour (v0.3):**
-- Messages are durable JSON under `.ai-bus/runtime/mailbox/` with monotonic `seq` and round counter.
-- Claims **accumulate** per agent; broader claims replace nested narrower ones; **path-scoped release** is supported.
-- **Halting is structured and configurable.** Explicit operator and completion policies can pause work. The round counter is informational; old round-limit options no longer impose a lifetime limit.
-- Queue pruning and per-seat unread caps bound retained work. A full recipient queue refuses that send with a retriable `queue_full` result, without halting the whole bus.
-- Plain `resume` clears a halt without erasing its history. Adding rounds is obsolete and does not repair a halt.
-- Exit codes: `0` ok / message, `3` empty / timeout, `2` halted.
-- UI: Command Palette **Mailbox Status / Inbox / Send / Claim / Release** and `@ai-bus mailbox|inbox|send|claim|release`.
+While the bus is paused, it refuses the assistants' messages, reservations and checks. It doesn't interrupt a running task. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause. It doesn't block the owner's own commands on this computer. If the assistant whose turn it is still has unread mail, the pause is refused. Add `--force` to pause anyway.
 
-Messages are **proposals**, not orders. Do not edit paths another agent holds.
+## Give it a first task
 
-## Harness (loopback control plane)
+You can simply ask the assistant in your chat window to use the bus. These are the commands behind it, for a bus with Claude in the chat window and a Codex worker running:
 
 ```bash
-node .ai-bus/bin/harness.js serve --root <workspace> [--port 0]
+node .ai-bus/bin/mailbox.js goal --statement "Add a dark mode" --done-when "Tests pass and the settings page has a switch"
+node .ai-bus/bin/mailbox.js send --from claude --to codex --kind task --subject "Add the switch" --body "Reserve the settings page first. Report what you changed and tested."
+node .ai-bus/bin/mailbox.js status
+node .ai-bus/bin/mailbox.js inbox --for claude
 ```
 
-- Binds **`127.0.0.1` only** (never all interfaces by default).
-- **Operator token** + **per-seat tokens** written under the user credentials dir
-  `~/.portable-ai-bus/credentials/<workspace-hash>/<instanceId>/` (not inside the git tree). Paths returned at start / mirrored in runtime endpoint metadata.
-- Auth: `Authorization: Bearer <token>`.
-- JSON API (v1): `/v1/status`, `/v1/tools`, `/v1/tool` (POST), `/v1/wake` (long-poll), `/v1/heartbeat`, `/v1/workers/release`.
-- **Request IDs** make tool invokes idempotent (fingerprint + durable records). Reuse with different input → `409`.
-- Seats cannot impersonate other agents; operator is full-power (treat as root).
-- While the mailbox is **halted**, mutating tools fail closed (`423`): send, claim, release, read-ack, capability_run.
-- Wake long-polls are concurrency-capped.
-- A seat heartbeat acquires or renews one fenced worker lease for that seat. Acquisition also carries a per-process nonce, so a lost-response retry is idempotent while a duplicate process reusing the same logical client ID receives `409 lease_held`. Leases carry the harness `instanceId`, a `leaseId`, and a generation; stale or superseded identities receive `409 lease_lost`.
-- Lease state is **advisory liveness only**: it proves recent authenticated heartbeat/wake traffic, not that a model is reasoning, making progress, following instructions, or even still healthy after its last request. A lease never grants mailbox authority, acknowledges mail, releases claims, or starts/stops a worker.
+A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
-### VS Code-managed harness and reminders
+## What it can do
 
-The Command Palette provides **Start Harness**, **Stop Harness**, and **Show Harness and Worker Status**. The extension starts at most one harness that it owns per workspace. It will not stop a harness owned by another VS Code window or an external process. A managed harness is stopped when that workspace is suspended or removed, when its folder is removed from the window, or when the extension deactivates. `portableAiBus.harness.autoStart` is off by default and only starts for an initialized, non-suspended trusted workspace.
+**On** means that it works once the bus is running. **Optional** means that you start it when you want it. **Owner's setup** means that it stays off until the project's owner configures or approves it.
 
-The extension also checks durable unread counts and persisted advisory leases on a configurable timer. It reports only new unread-sequence and newly-stale transitions after establishing a quiet baseline. These reminder checks **never invoke a model, acknowledge mail, release claims, or revive a stopped process**.
+### Work together
 
-### Worker client (provider-neutral seat tools + wait/watch)
+- **Mail (on).** Messages are numbered and saved, so they survive a restart. Each assistant can hold 200 unread messages unless you change that number, and old mail that has been handled can be archived. See the [operator guide](OPERATOR.md).
+- **Claims (on).** An assistant reserves files before it edits them, and an overlapping reservation is refused. A claim is an agreement, not a lock on the file. See the [operator guide](OPERATOR.md).
+- **Baton (on).** The baton shows whose turn it is. It usually moves with each message, and you can hand it to someone else if work gets stuck. See the [operator guide](OPERATOR.md).
+- **Goals (on).** A goal says what you want and how to tell that it is done. When the owner records it as complete, the bus pauses so that you can look, unless you have turned that off. See the [plain-English guide](HUMAN_GUIDE.md).
 
-Staged as `.ai-bus/bin/worker-client.js`. A seat process can block on harness wakes without knowing host details beyond the workspace root:
+### Prove what was done
+
+- **Evidence (on).** A recorded statement counts as unconfirmed until a commit, a test run, a recorded event or a file's fingerprint has been checked against it. A fingerprint proves that a file is the same one, not that it is good. See [file evidence](docs/ARTIFACT-EVIDENCE.md).
+- **Checks (on).** Assistants can run only the commands you list in `.ai-bus/capabilities.json`, each with a time limit and a saved receipt. This covers commands run through the bus, not everything an assistant's own program may do. See the [operator guide](OPERATOR.md).
+- **Outcome check (optional).** A read-only report shows work that is stalled or not proven. See [outcome check](docs/OUTCOME-EVAL.md).
+
+### Keep work moving in the background
+
+- **Background workers (on).** They wake up on mail, do the work and report back, without a chat window. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
+- **Supervisor (on).** It restarts a worker that has died. It leaves a worker alone that is only idle or out of credit. If a worker keeps dying, it waits longer between tries and reports it. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
+- **Reminder for your chat window (optional).** Your own chat stops after each answer. `node .ai-bus/scripts/bus-tick.js --root . --seat claude` (or `codex`, `grok`) prints a status line every four minutes, and a chat program that can watch such output can use it to continue. See the [plain-English guide](HUMAN_GUIDE.md).
+
+### Get help from elsewhere
+
+- **Remote helpers (owner's setup).** An assistant that runs in the cloud can take part through one private GitHub issue or pull request. Its answers come back as ordinary mail. Start with [remote connection](docs/REMOTE-CONNECTION.md) and [one-time activation](docs/RELAY-ACTIVATE.md).
+- **Shared results (owner's setup).** The other assistants in the project can read an answer that a remote helper sent. See [shared results](docs/SHARED-RELAY-RESULTS.md).
+
+### Specialists, talents, credits and demerits
+
+- **Specialists (owner's setup).** A specialist is a named reviewer role with its own approved memory for one project. It gives advice and gets no extra permissions. See [specialists](docs/PROJECT-SPECIALISTS.md).
+- **Talents (owner's setup).** The talent directory lets you use a good specialist again in another project, and playbooks carry over approved lessons without the first project's private notes. See the [talent directory](docs/TALENT-DIRECTORY.md) and [playbooks](docs/TALENT-PLAYBOOKS.md).
+- **Credits and demerits (owner's setup).** Specialists earn virtual points for proven work. The owner can also allow demerits, which always come with a lesson. The points are not money and give no rights. See [credits and demerits](docs/REWARD-ACCOUNTS.md).
+
+### Hire a specialist for a job
+
+New in version 0.8.0. Ask your assistant to hire a specialist from your talent directory, and one confirmed command sets everything up: the role in this project, the lessons you have approved for it, its account for credits and demerits, and the job itself. A new specialist starts without any private notes from other projects. The first hire also turns on credits and demerits, unless you have already made a choice about them. A choice you made, including "off", stays as it is.
+
+When the work is ready, the assistant that made it hands over the exact file. The bus then asks another assistant to review it. Nobody can review their own work. The reviewer gives a judgement and one lesson for next time. If credits and demerits are on, the work can also earn points or a demerit. If nobody suitable is available, the job waits.
+
+Hiring starts no model and costs nothing by itself. See [specialists](docs/PROJECT-SPECIALISTS.md).
+
+### Use the tools you already have
+
+- **Shared devices (optional).** Projects can take turns with one device, such as a graphics card, if all of them reserve it. See the [device registry](docs/JOB-REGISTRY.md).
+- **Tools catalog (on).** `node .ai-bus/bin/tool-catalog.js --root .` lists the programs it finds on your computer. It installs and starts nothing.
+- **Skyrim plugin tools (optional).** The bus can build and test SKSE plugins with a development kit that you supply. See [distribution](docs/DISTRIBUTION.md).
+
+## Joint voice
+
+Joint voice lets you talk with several voice assistants at the same time and hear one answer at a time. Each assistant keeps its own call, its own voice and its own program, and the bus decides which of them you hear. Name an assistant to hear only that one. If you name nobody, the ones chosen in the settings answer in turn. Say "stop" and all of them are silent until you speak again.
+
+It is off until the owner writes its settings and names the one assistant that may start it. Then say "Activate joint voice" to that assistant, and "End joint voice" to finish. It also ends by itself after a set time.
+
+When it starts, the bus sends the rules of the call to each assistant that the settings name for this, and `status` shows whether that assistant has confirmed them. It can't wake an assistant that isn't reading its mail, so you may have to tell that one to check.
+
+It works only on Windows and only in English. It needs headphones, Python with `faster-whisper`, and a speech model already on the computer. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
+
+## Settings in VS Code
+
+All names start with `portableAiBus.`
+
+| Setting | Default | What it does |
+|---|---|---|
+| `providers` | empty | Which assistants get instruction files. Empty means detect them. |
+| `workflow.plannerSeat` | `claude` | Who plans |
+| `workflow.implementerSeat` | `codex` | Who does the work |
+| `workflow.reviewerSeat` | `claude` | Who reviews |
+| `instructionsFile` | `.ai-bus/HUMAN_GUIDE.md` | Where the guide is |
+| `commandReference` | a list | Chat commands for `@ai-bus`, for reference |
+| `showStatusBar` | on | Show the phase and unread mail in the status bar |
+| `autoInitializeOnOpen` | off | Offer to set up a project when you open it |
+| `stageTasksJson` | off | Add VS Code tasks if the project has none |
+| `stageCompatibilityWrappers` | off | Add old Windows helper files. Leave this off. |
+| `harness.port` | `0` | Port of the local server. 0 picks a free one. |
+| `harness.autoStart` | off | Start the local server with VS Code |
+| `reminders.intervalSeconds` | `15` | How often to look for new mail |
+| `reminders.notifyUnread` | on | Tell you about new mail |
+| `reminders.notifyStaleWorkers` | on | Tell you when a worker goes quiet |
+| `languageModelWorker.enabled` | off | Allow a short worker that uses a VS Code model |
+| `languageModelWorker.vendor`, `.modelId` | empty | Which model it uses. Empty means ask. |
+| `languageModelWorker.maxTurns` | `8` | How long it may run, in turns |
+| `languageModelWorker.allowedTools` | 8 bus tools | What it may use |
+
+## Limits
+
+- **Assistants.** Only Claude, Codex and Grok have background workers, and at most two run at once. Another assistant can take part if it runs the commands itself.
+- **Systems.** Windows is the main system. Automatic tests are set up for Windows and Ubuntu. Many worker tests run only on Windows. macOS has no automatic tests.
+- **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
+- **No single stop command.** `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages may still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
+- **Your chat window.** The bus can't wake another company's chat window by itself.
+- **Remote wake-ups.** A direct link that lets a provider wake a remote helper is not included. The computer that hosts the bus must supply it, or someone checks by hand.
+- **Trust.** The bus coordinates assistants that cooperate. It is not a security wall between them.
+
+## All pages
+
+| Page | For |
+|---|---|
+| [HUMAN_GUIDE.md](HUMAN_GUIDE.md) | Using the bus, in plain English |
+| [OPERATOR.md](OPERATOR.md) | All commands, and what to do when something is stuck |
+| [TESTING.md](TESTING.md) | Checking a build or an installation |
+| [Provider sign-in](docs/AUTH.md) | Signing in to Claude, Codex and Grok |
+| [Distribution](docs/DISTRIBUTION.md) | Building, updating and removing |
+| [How the parts fit](docs/PRODUCTION-HARNESS.md) | Server, workers, supervisor and checks together |
+| [Background workers](docs/LOOP_ARCHITECTURE.md) | Why background workers exist |
+| [File evidence](docs/ARTIFACT-EVIDENCE.md) | Proof for files |
+| [Outcome check](docs/OUTCOME-EVAL.md) | Finding stalled or unproven work |
+| [Device registry](docs/JOB-REGISTRY.md) | Sharing a device between projects |
+| [Specialists](docs/PROJECT-SPECIALISTS.md) | Named reviewer roles |
+| [Talent directory](docs/TALENT-DIRECTORY.md) | Using a specialist in several projects |
+| [Playbooks](docs/TALENT-PLAYBOOKS.md) | Lessons that carry over |
+| [Credits and demerits](docs/REWARD-ACCOUNTS.md) | Virtual points for specialists |
+| [Joint voice](docs/JOINT-VOICE.md) | Several voice assistants on one call |
+| [Remote connection](docs/REMOTE-CONNECTION.md) | Planning a remote helper |
+| [One-time activation](docs/RELAY-ACTIVATE.md) | Activating a remote helper once |
+| [Sending work](docs/RELAY-DISPATCH.md) | Who may send it work |
+| [Remote relay](docs/REMOTE-RELAY.md) | How the private GitHub mailbox works |
+| [Relay sign-in](docs/REMOTE-RELAY-TOKEN.md) | Its GitHub App sign-in |
+| [Remote host](docs/REMOTE-HOST.md) | Keeping a remote helper connected |
+| [Shared results](docs/SHARED-RELAY-RESULTS.md) | Sharing its answers in the project |
+| [Provenance](docs/PROVENANCE.md) | Where the design comes from, and licenses |
+
+## Work on the bus itself
 
 ```bash
-# one-shot: acquire lease, long-poll /v1/wake, then release
-node .ai-bus/bin/worker-client.js wait --root . --seat grok [--timeout-ms 25000]
-
-# keep one lease renewed until SIGINT/SIGTERM; print only new message seqs as JSON lines
-node .ai-bus/bin/worker-client.js watch --root . --seat grok
-
-# identity-bound mailbox and capability operations
-node .ai-bus/bin/worker-client.js status --root . --seat grok
-node .ai-bus/bin/worker-client.js read --root . --seat grok --all
-node .ai-bus/bin/worker-client.js send --root . --seat grok --to codex --subject "review" --body "ready"
-node .ai-bus/bin/worker-client.js claim --root . --seat grok --paths src/foo.ts --why "reviewing"
-node .ai-bus/bin/worker-client.js release --root . --seat grok --paths src/foo.ts
-node .ai-bus/bin/worker-client.js capabilities --root . --seat grok
-node .ai-bus/bin/worker-client.js run --root . --seat grok --capability bus.doctor --timeout-ms 60000
+npm ci
+npm test
 ```
 
-The client is provider-neutral: a seat can be backed by any process able to run the staged Node CLI. It discovers `.ai-bus/runtime/harness/endpoint.json`, requires a token whose embedded principal matches `--seat`, and sends identity-bound tools to the loopback harness. Its parser rejects unknown, duplicate, and valueless options, including ambiguous release commands. Mutating requests get UUIDs automatically; supply one stable `--request-id` only when retrying the exact same uncertain operation. Capability calls accept `--timeout-ms`, and the HTTP deadline is kept longer than the requested capability run.
+Please report problems on this repository's Issues page. The license is [MIT](LICENSE).
 
-`watch` persists its successful-delivery `afterSeq` cursor outside the repository, keys it to the logical client and mailbox epoch, suppresses unchanged unread mail, rediscovers rotated endpoints and credentials, and reconnects with bounded exponential jitter. Delivery is intentionally **at least once**: consumers must make side effects idempotent because a crash after the effect but before cursor persistence can redeliver a message. Wake pages and HTTP response bodies are bounded. Stdout stays machine-readable; connection transitions go to stderr. This is a durable wait loop for a process you already launched—not VS Code UI injection or proof that the provider acted on a wake.
-
-See `OPERATOR.md` for recovery and threat-model notes. Design lineage: `docs/PROVENANCE.md`.
-
-## Capabilities
-
-Allowlist: workspace `.ai-bus/capabilities.json` (templated from `templates/capabilities.json`).
-
-- Spawn with **`shell: false`**, scrubbed environment, cwd jail, timeouts, process-tree kill, capped redacted receipts under `.ai-bus/runtime/receipts/`.
-- `allowedSeats`: empty = seats denied (operator may still run depending on harness policy); `"*"` or explicit seat ids to grant.
-- Default template grants every registered seat `bus.doctor`, `git.status`, and the complete
-  Dev Kit workflow: `skse.doctor`, `skse.configure`, `skse.build`, `skse.test`,
-  `skse.validate-artifacts`, and the bounded `skse.search.plugin-entrypoint`.
-- Optional **joint voice** (Windows): hear several voice assistants one at a time, each in its
-  own voice. Off by default, and `joint-voice.on` is granted to no seat. See
-  `docs/JOINT-VOICE.md`.
-
-```bash
-node .ai-bus/bin/capabilities.js list --root <workspace>
-node .ai-bus/bin/capabilities.js run --id bus.doctor --root <workspace>
-```
-
-(Harness tool `capability_run` is the multi-agent entry when the server is up.)
-
-## SKSE DevKit adapter
-
-**Not embedded in the VSIX.** Discovers an external kit:
-
-1. `--root` / adapter options
-2. env `SKSE_DEVKIT_ROOT`
-3. `${workspace}/.ai-bus/toolchains/skse-devkit`
-
-Real kit layout supported (example): `tools/cmake/bin/cmake.exe`, `tools/ninja.exe`, `tools/vcpkg/…`, `libraries/CommonLibSSE-NG`, samples like `DragonbornLogbookNative`. The **devkit root is a toolchain**, not the CMake project — configure/build use a **sourceDir** (workspace `CMakeLists.txt` or a kit sample).
-
-```bash
-node .ai-bus/bin/skse-devkit.js doctor --workspace . --root <SKSEDevKit>
-node .ai-bus/bin/skse-devkit.js configure --workspace . --root <SKSEDevKit> [--source-dir ...] [--preset name]
-node .ai-bus/bin/skse-devkit.js build|test|search|validate-artifacts ...
-```
-
-The VSIX does not vendor CommonLib, SKSE, Skyrim, or compilers. The offline distribution builder
-can copy an operator-supplied Dev Kit beside the VSIX with per-file hashes. It does not grant
-redistribution rights or fill in missing MSVC, Windows SDK, game assets, or licenses.
-
-## Optional VS Code Language Model worker
-
-Command: **Portable AI Bus: Run Language Model Worker** (`portableAiBus.runLanguageModelWorker`).
-
-- **Off by default** (`portableAiBus.languageModelWorker.enabled`).
-- Requires an explicit user start; picks/configures `vendor` + `modelId` via `vscode.lm`.
-- Bounded `maxTurns` and `allowedTools` allowlist.
-- **Unify Chat Provider is optional** and independent — Portable AI Bus does not depend on Unify or manage its credentials. Any `vscode.lm` provider may supply models.
-- **There is no background autonomous `sendRequest` loop** and no silent wake of Kilo/Grok/Codex chat UIs. Unattended agents should already be running and use mailbox `wait` / harness `/v1/wake`.
-
-## Chat & Command Palette
-
-**Workflow:** initialize, start task, status, prompt, set phase, suspend, resume, remove, settings, human guide.
-
-**Mailbox:** status, inbox, send, claim, release.
-
-**Coordination:** start/stop/show harness, configure halting, record step completion, record goal completion.
-
-**LM worker:** Run Language Model Worker (explicit).
-
-`@ai-bus` examples: `help`, `initialize the bus for this repo`, `mailbox status`, `inbox for grok`, `start task: … goal: … validation: npm test`.
-
-## Settings (`portableAiBus.*`)
-
-| Setting | Role |
-|---------|------|
-| `instructionsFile` | Staged human guide path |
-| `commandReference` | In-settings command cheat sheet |
-| `providers` | Force provider ids |
-| `workflow.plannerSeat` / `workflow.implementerSeat` / `workflow.reviewerSeat` | Assign workflow roles to arbitrary seat IDs |
-| `stageTasksJson` / `stageCompatibilityWrappers` | Optional staging |
-
-**Compatibility wrappers are Windows-only.** `templates/` ships `.cmd` / `.ps1` helpers (`Start`, `Status`, `Watch`, …). There are **no** `.sh` siblings. Default `stageCompatibilityWrappers` is **false**; the chat-first path and staged `.vscode/tasks.json` use `node .ai-bus/bin/*.js`, which is cross-platform. On macOS/Linux use the Node CLIs (or `@ai-bus`), not the wrappers. Do not enable wrappers expecting POSIX coverage.
-| `showStatusBar` / `autoInitializeOnOpen` | UX |
-| `languageModelWorker.*` | enabled, vendor, modelId, maxTurns, allowedTools |
-| `harness.port` / `harness.autoStart` | VS Code-owned loopback harness lifecycle |
-| `reminders.intervalSeconds` | Poll interval, 5–600 seconds (default 15) |
-| `reminders.notifyUnread` / `reminders.notifyStaleWorkers` | Transition-only notifications; both default true |
-
-## Staging layout (initialized workspace)
-
-```text
-.ai-bus/
-  bin/mailbox.js
-  bin/harness.js
-  bin/worker-client.js
-  bin/skse-devkit.js
-  bin/…          # other staged helpers
-  providers/
-  templates/
-  capabilities.json   # when installed from template
-  runtime/mailbox/
-  runtime/harness/    # endpoint lock/audit (tokens live outside repo)
-  runtime/receipts/
-  HUMAN_GUIDE.md
-AGENTS.md / CLAUDE.md / GROK.md   # per selected providers
-docs/ai-*.md
-```
-
-## Development & package
-
-```bash
-npm run compile
-npm test                 # compile + node --test tests/*.test.js
-npm run package
-```
-
-Install the generated `.vsix` into a normal VS Code window for a non-F5 smoke test. Set a real Marketplace `publisher` before publish.
-
-Build or inspect a VSIX + Dev Kit release directory without committing the multi-gigabyte payload:
-
-```bash
-npm run distribution -- --devkit-root "C:\path\to\SKSEDevKit" --out "C:\release\Portable-AI-Bus" --dry-run
-npm run distribution -- --devkit-root "C:\path\to\SKSEDevKit" --out "C:\release\Portable-AI-Bus"
-```
-
-The real build writes `manifest.json` with SHA-256 and byte size for every copied file. Dry-run
-inventories only and writes nothing. See `docs/DISTRIBUTION.md`.
-
-## Docs map
-
-| File | Audience |
-|------|----------|
-| `HUMAN_GUIDE.md` | Plain-English human operator |
-| `OPERATOR.md` | Intents, harness ops, recovery |
-| `TESTING.md` | Verification checklist |
-| `docs/PROVENANCE.md` | Licence / design lineage / non-bundling rules |
-| `docs/AUTH.md` | Provider login and no-API-key routes |
-| `docs/DISTRIBUTION.md` | VSIX + Dev Kit build, install, update, recovery, uninstall |
-| `docs/REMOTE-CONNECTION.md` | Remote worker connection negotiation and wake |
-| `docs/REMOTE-RELAY.md`, `docs/REMOTE-RELAY-TOKEN.md` | Scoped relay and credential wrapper |
-| `docs/RELAY-ACTIVATE.md`, `docs/RELAY-DISPATCH.md` | One-time project activation and sender routing |
-| `docs/REMOTE-HOST.md`, `docs/SHARED-RELAY-RESULTS.md` | Host coordination and authorized shared results |
-| `docs/PROJECT-SPECIALISTS.md` | Named project-scoped specialist roles and memory |
-| `docs/REWARD-ACCOUNTS.md`, `docs/TALENT-DIRECTORY.md`, `docs/TALENT-PLAYBOOKS.md` | Specialist feedback, cross-project hiring and transferable lessons |
-
-## What this project deliberately does **not** do
-
-- Embed game engines, Mantella, SKSE binaries, CommonLib sources, or LLM weights in the VSIX or Git
-- Copy GPL multiplayer mod sources into the MIT surface
-- Silently inject prompts into Kilo/Codex/Claude UIs
-- Treat a heartbeat as evidence of goal progress or restart idle/exhausted workers; the bounded supervisor handles verified process death
-- Run unbounded autonomous agent loops in the background
-- Claim that offscreen Skyrim simulation is solved (Ensouled product docs are separate)

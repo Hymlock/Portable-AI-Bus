@@ -99,3 +99,7 @@ Any future borrowed code or bundled asset must have its own compatible licence a
 recorded in this file before merge. Portable AI Bus is distributed under MIT; anything influenced
 by an external system must remain independently written, and its provenance reviewed, before it
 ships.
+
+## "Item 9" and similar in code comments
+
+Some comments and tests name an item by its number, or PLAN-04. These belong to working lists from August 2026, which were removed from the current version. They explain why a line was written and aren't needed to use the bus. Git still has them, for example `git show b4ba450:docs/COMPLETION-BAR.md`.

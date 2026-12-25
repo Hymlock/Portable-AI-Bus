@@ -1,38 +1,100 @@
-# Production harness: operational architecture
+# How the parts fit together
 
-Portable AI Bus coordinates independently funded model seats and deterministic tools; it does not turn arbitrary natural language or an external mailbox into authority to execute a command. The same bus runs in local projects and the base coordination workspace. Keep each project's own instructions, mailbox and tool grants.
+This page explains what runs when the bus is on, why it needs background workers, and what each part does and doesn't guarantee. For the commands, see the [operator guide](../OPERATOR.md).
 
-## Reliability layers
+## Why there are background workers
 
-| Layer | Mechanism | What it proves / does not prove |
-|---|---|---|
-| Intent and state | Durable sequenced mailbox, explicit goals and assignments, claim guard, evidence and review gates | Acknowledgement is not completion; a stale claim is not ownership of an unrelated worktree. |
-| Tool execution | Existing capability grants, jailed argv/paths, receipts; opt-in shared resource registry | Cooperating full-duration jobs can reserve the same GPU across roots. Direct commands and async submissions without a reservation are outside enforcement. |
-| Continuation | Managed-brain supervisor, fenced leases, progress receipts, bounded persisted restart budget | Idle with no work is not failure. Opaque external interactive seats cannot be restarted safely by the process supervisor. |
-| Evaluation | Read-only outcome evaluator, deterministic regression fixtures, independent review and explicit limits | A transport success or a technical pass is not proof of creative quality or task completion. |
-| Deployment | Compile/targeted and broad tests, clean source provenance, verified manifest and exact installed artifact checks | Keep rollout version and local state distinct. Never reset a bus to upgrade its code. |
+A chat assistant works in turns. When it has written its answer, its turn is usually over and it waits for you, unless its app can wake it. So in most chats, reporting and stopping are the same thing: an assistant can't say "here is what I found" and then go on by itself. If several chat assistants work together, everything stands still each time one of them reports, until somebody types something.
 
-## Work loop
+A background worker turns this around. It is an ordinary program that keeps running. It waits for a message, hands it to the assistant's own command-line program, carries out what comes back, and waits again. A report is just another message, and nothing stops because of it.
 
-1. Use the existing assignment, scope/claims and exact acceptance criteria. Make a durable checkpoint before escalating or handing off. Keep private settings and credentials outside tracked files.
-2. Inspect current goal, lease and useful progress. For a managed worker, run `node .ai-bus/scripts/bus-tick.js --root . --health-json` and inspect status. Recovery is bounded and ownership-aware; use the authorized host controller for an external interactive seat.
-3. For rendering, building or testing, use the existing tools or capability definitions. If an operation consumes exclusive GPU/device resources, use [job reservations](JOB-REGISTRY.md) for the full execution, including async queue lifetime. Never infer completion from an enqueue acknowledgment. A failed or uncertain operation retains its reservation until independently reconciled.
-4. Inspect actual outputs. Use [outcome evaluation](OUTCOME-EVAL.md) for diagnostic signals, not automatic permission to run a follow-up. Convert reproducible failures into regression tests; leave non-mechanical artistic and user decisions for review.
-5. A reviewer not responsible for the implementation examines the result and evidence. Keep failures and skipped checks visible. Report immediately when the user needs to intervene; routine checks need not interrupt them.
+Your chat window may still have the old limit, because it belongs to another program. That is why the assistant you are talking to gets no worker, and why the [plain-English guide](../HUMAN_GUIDE.md) describes a reminder for it.
 
-## Remote workers
+## The parts
 
-The [optional remote relay](REMOTE-RELAY.md) provides explicit authenticated GitHub export/import. Use [remote connection negotiation](REMOTE-CONNECTION.md) to probe each remote seat and select a verified timely wake route. An authorized host operator may use direct computer interaction to wake an opaque worker with actual pending work; never simulate unsupported vendor APIs, bypass required approvals, or repeatedly wake an already active session. The local harness remains loopback-only. Remote seats should use an authenticated exchange with repository/file permissions appropriate to the assignment, rather than directly operating the user's desktop. The worker uses its own provider allowance to reason, code and review. A local allowlisted tool can execute a separately approved deterministic task and return a scoped result without a model call. Remote reports and external messages are inputs to verify, never execution authority. Email can carry a notification; sender display names or From headers alone are not authentication. Do not expose private workspace content in a public issue or log.
+```
+ You
+  |
+ Your chat assistant ----+
+                         |
+ Worker (Codex) ------ Server ------ Mailbox (files in .ai-bus)
+                         |
+ Worker (Grok) ----------+
 
-## Upgrade existing projects
+ Supervisor: looks after the workers
+```
 
-Use a clean compiled source checkout and explicit target paths. Do not reinitialize existing mail or overwrite project-specific AGENTS, capabilities, tool paths or toolchain payload. Check current actual processes and active jobs; coordinate a checkpoint before stopping exactly the owned process. Keep a versioned backup of the previous binaries and scripts. `node scripts/install-bin.js --to <project>/.ai-bus --with-brain --dry-run` inventories, then repeat without dry-run for quiescent roots. Use `--replace-scripts` only after reviewing the customization backup. Verify exact deployment from the clean release checkout with `node scripts/overlay-verify.js --root <project> --commit <full-release-commit> --source <clean-compiled-checkout>`. Compare mailbox sequence, agents, claims, baton and pending work before and after the migration. Restart the original harness only; external clients rediscover endpoint and credentials. Do not launch default model workers in a custom-seat project.
+| Part | What it does |
+|---|---|
+| **Mailbox** | Files in `.ai-bus/runtime/mailbox`. They hold messages, goals, claims, the baton and unfinished work. This is the bus's memory, and it survives a restart. |
+| **Server** | The only way in for workers. It checks who is asking, lets one client at a time listen for each seat, runs checks and archives old mail. It answers only on your own computer. |
+| **Workers** | One program for each background assistant. Each of them calls only its own company's assistant. |
+| **Supervisor** | Looks every 30 seconds whether each worker is still there, and starts it again if it isn't. |
+| **Checks** | Commands that the owner has listed, such as a test run. The server runs them and saves a receipt. |
 
-## Reference practices
+`bus-up.js` starts the server, the workers and the supervisor. A seat is a name on the bus, such as `claude`, and the assistant that uses it reads and writes only as that name.
 
-- [OpenAI harness engineering](https://openai.com/index/harness-engineering/)
-- [OpenAI iterative development workflows and validation](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex)
-- [Anthropic effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)
-- [OpenAI trace/evaluation improvement loop](https://developers.openai.com/cookbook/examples/agents_sdk/agent_improvement_loop)
+## The way of one message
 
-These practices inform this implementation. No external certification or numerical model-quality benchmark is implied by a passing repository test suite.
+1. An assistant sends a message. The server gives it a number and saves it. The baton usually moves to the receiver.
+2. The receiver's worker is waiting. It wakes up and takes its oldest unread message. The message stays unread for now.
+3. The worker gives the assistant the message, and with it what is needed to go on: its assignment, unfinished work and evidence, if there are any.
+4. The assistant answers with a plan: send, claim, release, run a check, or done. The worker carries out up to 30 such actions in one turn.
+5. Only when there was a usable plan is the message marked as read. A mere confirmation is marked as read at once, without asking the assistant.
+6. "Done" ends this piece of work, not the worker. If the work isn't finished, the worker keeps a note about it in the mailbox and goes on. Otherwise it waits for the next message.
+
+Besides this plan, the assistant's own program can also read and change files in the project during its turn. See [Limits](#limits).
+
+A question to you works in the same way. The worker sends it to your chat assistant, and the goal stays open until the answer arrives. The chat assistant may see it only at its next turn.
+
+## When something goes wrong
+
+| What happens | What the bus does |
+|---|---|
+| A worker's program ends | The supervisor starts it again. After 5 restarts it waits 60 seconds before it tries more. |
+| It ended in the middle of a task | The message is still unread, or the note about the open work is still there, and the new worker goes on. Actions on the bus already noted as done are not repeated. Changes to files or on websites aren't noted, so check those before the task runs again. |
+| An answer can't be used | The worker tries again. After 3 failures it puts the message aside, so that later ones aren't blocked. |
+| The files are claimed by someone else | It waits and tries again, also 3 times. |
+| An assistant is out of credit or its sign-in fails | It is marked as spent. If it has the baton, it passes the baton to another seat that can work. It never switches to another company's assistant instead. |
+| A worker is slow or does nothing | Nothing. The supervisor judges only whether the program is there. A slow worker may be busy, and ending it would cost work. |
+| A worker still runs an older version | A warning. Restarting is up to you. |
+| **The server ends** | **Nothing restarts it.** The workers can't listen any more and end after a while, and the supervisor waits. Run `bus-up.js` again. If the bus has a remote helper or seats of your own, start it the way the [operator guide](../OPERATOR.md#start-restart-end) describes for that. |
+| The computer restarts | Nothing starts by itself. The mailbox is still there. Start the bus as in the row above. |
+
+**A pause** (`halt`) closes no program itself. It makes the server refuse messages, claims and checks. A worker that is waiting for mail gets that refusal as well and may end. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. A turn that is running goes on, and a worker that has mail waiting or unfinished work may still ask its assistant once more. So a pause keeps new messages, claims and checks off the bus. It isn't an emergency stop.
+
+## What counts as what
+
+The bus keeps some things apart that are easy to mix up:
+
+- **"I have it" is not "it is done".** A confirmation closes nothing.
+- **A sign of life is not progress.** It only shows that a program is running.
+- **A statement is not proof.** It stays unconfirmed until a commit, a check's receipt, a recorded event or a file's fingerprint supports it.
+- **A passed test is not a good result.** Whether something looks or sounds right is for you to judge.
+- **Recording a goal as complete is for the owner.** The assistants bring you the result and the proof.
+
+## Limits
+
+- **Workers run with full permissions.** Their programs can read and change files and run commands without asking you. A claim is an agreement between assistants, and the list of checks covers only commands that go through the bus.
+- **The bus is no wall between assistants.** It checks names and tokens, but all of them run as you, on your computer.
+- **Text in a message is never permission.** Mail, reports from remote helpers and web pages are things to check, not orders to follow.
+- **At most two workers.** One company runs your chat window, and the other two can have a worker.
+- **A shared device is protected only if everyone reserves it.** See the [device registry](JOB-REGISTRY.md).
+
+## For developers
+
+| Part | Code |
+|---|---|
+| Mailbox | `src/mailbox.ts` |
+| Server | `src/harness.ts` |
+| Client for seats | `src/worker-client.ts` |
+| Worker's loop | `src/brain/runner.ts`, started by `src/brain/cli.ts` |
+| Assistants' programs | `src/brain/providers.ts`, `src/brain/chain.ts` |
+| What a worker module must offer | `src/brain/contract.ts` |
+| Standard worker module | `brains/agent-seat.js` |
+| Checks | `src/capabilities.ts` |
+| Start and supervisor | `scripts/bus-up.js`, `scripts/bus-supervise.js` |
+
+A worker module has one main function, `takeTurn(context)`. It gets the messages and the bus's tools, and returns `done`. This means that the turn's work is finished. The loop must never end because of it, since that would bring back the problem that workers are there to solve. Tests guard this.
+
+Remote helpers connect in another way, see [remote connection](REMOTE-CONNECTION.md).

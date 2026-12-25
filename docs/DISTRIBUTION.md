@@ -1,78 +1,151 @@
-# Distribution and lifecycle
+# Build, install, update and remove
 
-## Build the release directory
+How to make the extension file, put the bus into a project, bring it up to date, go back, and take it out again. For a first start, the [README](../README.md) is enough.
 
-The offline builder places the VSIX beside an exact copy of an operator-supplied C++ Dev Kit:
+There are two ways to use the bus, and they are updated differently:
 
-```powershell
+- **With VS Code:** the extension copies the whole bus into `.ai-bus` in your project. It runs from there.
+- **Without VS Code:** the bus runs from a copy of this repository. Your project's `.ai-bus` holds the commands, the messages and the settings.
+
+**Before an update, going back or removing, end the bus.** A pause isn't enough, because the server and other programs keep running and Windows may not let their files be replaced. The [operator guide](../OPERATOR.md#start-restart-end) shows how. Restarting the computer also ends it.
+
+## Build the extension
+
+You need Node.js 22 or newer. Linux also needs Python, `make` and a C++ compiler.
+
+```bash
 npm ci
 npm run check:release
-npm run distribution -- --devkit-root "C:\SDKs\SKSEDevKit" --out "C:\release\Portable-AI-Bus"
+npm run package
+node scripts/check-vsix.js
 ```
 
-Use `--dry-run` first. It inventories file count and bytes without creating output, copying the
-payload, hashing gigabytes, or packaging a VSIX. A real build refuses a non-empty output
-directory, copies the kit to `devkit/`, creates the VSIX, and writes `manifest.json` with SHA-256
-and byte size for the VSIX and every payload file. `--vsix PATH` can reuse a verified VSIX.
-Internal directory links are validated and dereferenced so the result is self-contained. Links
-that escape the Dev Kit root and cyclic links are rejected before copying.
-The default `release/` output is Git-ignored; never force-add its multi-gigabyte payload.
+This makes `portable-ai-bus-0.8.1.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one checks that the file has everything it needs to run.
 
-The builder copies; it does not audit licenses or invent missing tools. Distribute only payloads
-you have permission to redistribute. Verify the supplied kit contains the desired CMake, Ninja,
-vcpkg/CommonLib material and that MSVC Build Tools and the required Windows SDK are installed or
-legally included in that payload.
+If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
-### Preset builds and compiler environment
+```bash
+sha256sum portable-ai-bus-0.8.1.vsix
+```
 
-The devkit adapter passes an explicit jailed `-B` directory even with `--preset`; configure,
-build, test and the receipt therefore use the same build tree. For presets pinning a specific
-Visual Studio installation, set `SKSE_VCVARS64` to that installation's `vcvars64.bat` before
-both configure and build. The adapter validates this path under Program Files, reinitializes
-the environment even if another `cl.exe` is on PATH, and refuses an invalid explicit selection.
-It also selects the same installation for vcpkg and normalizes away the trailing slash, as
-required by [Microsoft's vcpkg documentation](https://learn.microsoft.com/en-us/vcpkg/users/triplets#vcpkg_visual_studio_path).
-This avoids combining a preset's older compiler with headers from automatic newer discovery.
-It does not install a compiler or waive SDK, licensing or clean-build verification.
+In PowerShell: `Get-FileHash portable-ai-bus-0.8.1.vsix`.
 
-## Install and initialize
+## Install
 
-1. Install the VSIX with **Extensions: Install from VSIX...** or `code --install-extension`.
-2. Install Node.js 20+ and authenticate each vendor whose named brain you will run; see `AUTH.md`.
-3. Open a trusted target workspace and run **Portable AI Bus: Initialize Workspace**.
-4. Put the release `devkit/` at `.ai-bus/toolchains/skse-devkit`, or set `SKSE_DEVKIT_ROOT`.
-5. Start from any provider session:
+**With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
-   ```bash
-   node .ai-bus/scripts/bus-up.js --root . --console claude
-   ```
+```bash
+code --install-extension portable-ai-bus-0.8.1.vsix
+```
 
-   `codex` or `grok` is equally valid as `--console`. The other two funded seats start as brains,
-   and each brain is restricted to the vendor its name represents.
-6. Run `node .ai-bus/bin/skse-devkit.js doctor --workspace .` and
-   `node .ai-bus/bin/mailbox.js doctor` before assigning work.
+**Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. The first `bus-up.js` prepares the project, see the [README](../README.md).
 
-## Update, recovery, and uninstall
+## Back up first
 
-- Stop brains and the harness before update. Install the newer VSIX with `--force`, reinitialize
-  to refresh managed staged files, then restart `bus-up`.
-- Provider timeout/quota/auth failure may fall through only to another authentication route for
-  the same vendor (Claude has `cli`, `oauth`, and `api`). Grok never falls through to Codex or
-  Claude, and Codex never falls through to Grok or Claude. Check `servedBy` for proof.
-- Whole-chain exhaustion is always **logged**; the baton moves only if the exhausted seat holds
-  it, has a successor, is outside the five-minute cooldown, and the compare-and-move succeeds.
-  Reassignment is conditional, not automatic.
-- The source tools include `bus-supervise` for configured brain processes. Its presence is
-  not proof that a supervisor is running or that a provider has credits. Restart only the
-  intended seats; a live console must not also get a duplicate brain.
-- Clarification is an open dependency, not completion. Keep the goal open and resume after the
-  answer arrives.
+After ending the bus, copy its folder to a place outside the project. Use a new name each time.
 
-### Removal and operator toolchains
+```bash
+cp -R .ai-bus ../ai-bus-backup-1
+```
 
-Current `removeUnlocked` preserves `.ai-bus/toolchains/` and keeps its Git exclusion after
-removing the other bus files. The installed-extension integration test checks a retained
-operator marker and the surviving exclusion. This supersedes the historical whole-directory
-deletion warning; it does not make arbitrary files elsewhere in `.ai-bus/` persistent.
-Keep independent backups, and verify the installed extension version before relying on this
-behavior. Keeping the kit outside the workspace with `SKSE_DEVKIT_ROOT` remains supported.
+In PowerShell: `Copy-Item .ai-bus ..\ai-bus-backup-1 -Recurse`.
+
+The copy holds private messages, so don't publish it. A development kit in `.ai-bus/toolchains` can be several gigabytes. You may leave it out.
+
+## Update with VS Code
+
+1. End the bus and make the backup.
+2. Install the new file: `code --install-extension portable-ai-bus-0.8.1.vsix --force`
+3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
+4. Start the bus as usual.
+
+| Replaced | Kept |
+|---|---|
+| The programs, guides and templates: `bin`, `brains`, `docs`, `providers`, `templates`, and the bus's own scripts and libraries. Your changes in them are lost. | Messages, goals, claims, evidence and receipts |
+| Instruction files that the bus made and nobody has changed since | Instruction files that you changed |
+| | `capabilities.json`, `joint-voice.json` and `toolchains` |
+
+If the bus is suspended, resume it before you begin. Otherwise step 3 stops partway.
+
+## Update without VS Code
+
+1. End the bus and make the backup.
+2. In your copy of this repository, get the new version, then run `npm ci` and `npm run compile`.
+3. There, look at what would change, then do it:
+
+```bash
+node scripts/install-bin.js --to path/to/project/.ai-bus --with-brain --dry-run
+node scripts/install-bin.js --to path/to/project/.ai-bus --with-brain
+```
+
+4. Compare the installed files with your copy. `FULL_SHA` is the output of `git rev-parse HEAD`:
+
+```bash
+node scripts/overlay-verify.js --root path/to/project --commit FULL_SHA --source .
+```
+
+`"ok": true` means that all of them are the same. Then start the bus from the repository as usual.
+
+- **Your copy must be clean.** The installer stops if you have changes that aren't committed.
+- **Changed scripts.** It also stops if a script in `.ai-bus/scripts` isn't one that it installed. `--replace-scripts` saves the old ones in `.ai-bus/upgrade-backups` and goes on.
+- **No other backup.** Files in `bin` are replaced without one, so step 1 matters.
+- **What it leaves alone.** Messages, settings, and the folders `brains`, `providers`, `templates` and `docs`. For a project that was set up with VS Code, use the VS Code way, so that these are updated too.
+
+## Go back to the version before
+
+End the bus first, and close the connection to a remote helper if there is one. Make a backup of how it is now, even if it doesn't work well.
+
+The safe way is to put back the older version together with the backup that you made while it was in use. An older version may also read the newer messages, but that isn't tested, so try it on a copy first. Versions before 0.3.1 refuse a newer mailbox.
+
+**With VS Code:** install the older `.vsix` with `--force`, reload, and run **Initialize Workspace**. If you no longer have the file, check out the older commit in a copy of this repository and build it.
+
+**Without VS Code:** check out the older commit, then repeat steps 2 to 4 of the update.
+
+**To get everything back as it was,** messages too, rename `.ai-bus` and put the backup in its place under that name. All messages since the backup are then missing. What was done in the meantime, such as changed files or comments on GitHub, stays done, although the older messages don't know about it. Compare the two before you connect a remote helper again, so that nothing is done twice. Delete the renamed folder only when you are sure.
+
+## Remove
+
+This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
+
+**With VS Code:** end the bus, then run **Portable AI Bus: Remove Workspace Bus** and confirm.
+
+| Deleted | Kept |
+|---|---|
+| **Everything in `.ai-bus` except `toolchains`:** messages and their archive, goals, claims, evidence, receipts, logs, your list of checks, specialists and their notes, remote helper and joint voice settings, and older backups in `upgrade-backups` | `.ai-bus/toolchains`, which stays hidden from Git |
+| **`tmp/ai-prompts`**, with everything in it | The rest of `tmp` |
+| Instruction and `docs/ai-*.md` files that the bus made and nobody has changed since | Those that you changed, and all files that were there before |
+| The bus's own lines in `.git/info/exclude`, except the one for a kit that stays | Your project's files and Git history |
+
+The command stops only a server that this VS Code window started. It doesn't end background workers, so do that first.
+
+Use the command from the Command Palette. In the chat, `@ai-bus` removes the bus without asking, and it does so for almost any sentence with the word "remove", "delete" or "uninstall" in it. Don't use these words there.
+
+**Without VS Code:** end the bus. Move `.ai-bus/toolchains` elsewhere if you have a kit in it, delete `.ai-bus`, and take out the line for `.ai-bus` that you added to `.gitignore` or `.git/info/exclude`. Leave the other lines.
+
+**What may be left:**
+
+- **The extension:** `code --uninstall-extension local-dev.portable-ai-bus`. This alone removes nothing from your projects.
+- **`.portable-ai-bus` in your home folder:** shared by all projects. It holds the talent directory and the device registry, so delete it only when no project uses the bus any more.
+- **The claim guard:** if you installed it, delete `.git/hooks/pre-commit`, because it would refuse your commits. If you have added checks of your own to that file, take out only the call to the bus.
+- **A remote helper:** close its GitHub issue or pull request, and take back the access that you gave it.
+
+## Release folder with the Skyrim kit
+
+Only for people who build SKSE plugins. This puts the extension and a development kit that you supply into one folder:
+
+```bash
+npm run distribution -- --devkit-root path/to/SKSEDevKit --out path/to/new-folder --dry-run
+npm run distribution -- --devkit-root path/to/SKSEDevKit --out path/to/new-folder
+```
+
+The first line only counts files and bytes. The second copies the kit to `devkit`, builds the `.vsix` and writes `manifest.json` with the size and SHA-256 of every file. The new folder must be empty or not exist yet. `--vsix PATH` copies a finished file instead and doesn't test it, so use exactly the one that you tested. Links that lead out of the kit are refused.
+
+The tool doesn't check licenses, and it doesn't add missing tools. Pass on only what you are allowed to.
+
+To use the kit, put it in `.ai-bus/toolchains/skse-devkit`, or set `SKSE_DEVKIT_ROOT` to its folder. Then check it:
+
+```bash
+node .ai-bus/bin/skse-devkit.js doctor --workspace .
+```
+
+You also need Microsoft's C++ Build Tools and a Windows SDK. If a project needs a certain Visual Studio, set `SKSE_VCVARS64` to the full path of its `vcvars64.bat` before you configure and build.
