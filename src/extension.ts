@@ -135,6 +135,11 @@ export async function activate(context: vscode.ExtensionContext) {
   }));
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('portableAiBus.chooseFolder', async () => {
+      await bus.getWorkspaceRoot(true, true);
+      await refreshStatusBar();
+      await checkReminders();
+    }),
     vscode.commands.registerCommand('portableAiBus.initializeWorkspace', async () => {
       await withWorkspaceAction(bus, async (root) => {
         await bus.initializeWorkspace(root);
@@ -551,7 +556,9 @@ export async function activate(context: vscode.ExtensionContext) {
         if (event.affectsConfiguration('portableAiBus.reminders')) restartReminderTimer();
         if (event.affectsConfiguration('portableAiBus.workflow')) {
           workflowSync = workflowSync.then(async () => {
+            const selected = await bus.getWorkspaceRoot().catch(() => undefined);
             for (const folder of vscode.workspace.workspaceFolders ?? []) {
+              if (folder.uri.fsPath !== selected) continue;
               const root = folder.uri.fsPath;
               if (!(await bus.isInitialized(root)) || await bus.isSuspended(root)) continue;
               const ownedHarness = harnessManager.owns(root);
@@ -587,7 +594,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   const participant = vscode.chat.createChatParticipant('portable-ai-bus.assistant', async (request, _chatContext, stream) => {
     try {
-      const root = await bus.getWorkspaceRoot();
+      const root = await bus.getWorkspaceRoot(true);
       const action = parseChatAction(request);
       await handleChatAction(bus, root, action, stream);
       void refreshStatusBar();
@@ -946,7 +953,7 @@ function renderMessagesMarkdown(messages: BusMessage[], heading: string) {
 /** VS Code shows the error of a command by itself, so it is only put into plain words here. */
 async function withWorkspaceAction(bus: WorkspaceBus, action: (root: string) => Promise<void>) {
   try {
-    await action(await bus.getWorkspaceRoot());
+    await action(await bus.getWorkspaceRoot(true));
   } catch (error) {
     throw new Error(asErrorMessage(error), { cause: error });
   }

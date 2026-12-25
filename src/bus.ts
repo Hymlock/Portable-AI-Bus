@@ -130,11 +130,17 @@ export class WorkspaceBus {
     return this.context.workspaceState.update('server:' + root, wanted);
   }
 
-  async getWorkspaceRoot(): Promise<string> {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) {
-      throw new Error('Open a workspace folder before using Portable AI Bus.');
-    }
+  async getWorkspaceRoot(interactive = false, choose = false): Promise<string> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) throw new Error('Open a folder first.');
+    if (folders.length === 1) return folders[0].uri.fsPath;
+    const saved = this.context.workspaceState.get<string>('busFolder');
+    const current = folders.find(folder => folder.uri.toString() === saved);
+    if (current && !choose) return current.uri.fsPath;
+    if (!interactive) throw new Error('Choose a project with a bus command first.');
+    const folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: 'Which project should the bus use?' });
+    if (!folder || !vscode.workspace.getWorkspaceFolder(folder.uri)) throw new vscode.CancellationError();
+    await this.context.workspaceState.update('busFolder', folder.uri.toString());
     return folder.uri.fsPath;
   }
 

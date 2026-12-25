@@ -99,6 +99,7 @@
   ],
   "contributes": {
     "commands": [
+      { "command": "portableAiBus.chooseFolder", "title": "Portable AI Bus: Choose Project" },
       {
         "command": "portableAiBus.initializeWorkspace",
         "title": "Portable AI Bus: Initialize Workspace"

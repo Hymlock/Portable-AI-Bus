@@ -63,6 +63,14 @@ async function run() {
     config.update('reminders.notifyStaleWorkers', false, vscode.ConfigurationTarget.Workspace)
   ]);
 
+  async function pickFirst() {
+    const choice = vscode.commands.executeCommand('portableAiBus.chooseFolder');
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+    await choice;
+  }
+  await assert.rejects(new WorkspaceBus({ workspaceState: new Map() }).getWorkspaceRoot(), /Choose a project/);
+  await pickFirst();
   // Without a bus, a command says so and leaves nothing behind.
   await assert.rejects(vscode.commands.executeCommand('portableAiBus.pauseBus'), /This project has no bus yet/);
   assert.equal(existsSync(path.join(first, '.ai-bus', 'runtime')), false);
@@ -234,6 +242,7 @@ async function run() {
   await fs.symlink(outside, path.join(unsafe, '.ai-bus', 'bin'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.symlink(outside, path.join(unsafe, 'docs'), process.platform === 'win32' ? 'junction' : 'dir');
   await updateWorkspaceFoldersAndWait(0, 0, [unsafe], [], [unsafe, second]);
+  await pickFirst();
   await assert.rejects(
     vscode.commands.executeCommand('portableAiBus.initializeWorkspace'),
     /ancestor outside its root/
