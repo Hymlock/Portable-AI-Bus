@@ -2,10 +2,11 @@
 const fs=require('node:fs'), path=require('node:path'), os=require('node:os');
 const {execFile}=require('node:child_process');
 const {folder,read}=require('./receipts');
+const {real}=require('./downloads');
 const {items,kits}=require('./catalog');
-function run(cmd,args,{signal,env=process.env,timeout=3600000}={}) {
+function run(cmd,args,{signal,env=process.env,timeout=4*3600000}={}) {
   return new Promise((resolve,reject)=>{
-    execFile(cmd,args,{signal,env,windowsHide:true,timeout,maxBuffer:4*1024*1024},(err,stdout,stderr)=>{
+    execFile(cmd,args,{signal,env,windowsHide:true,timeout,maxBuffer:64*1024*1024},(err,stdout,stderr)=>{
       if(err && typeof err.code!=='number')return reject(err);
       resolve({code:err?.code||0,stdout,stderr});
     });
@@ -38,13 +39,18 @@ if(!$paths['cl.exe'] -and (Test-Path -LiteralPath $finder)){
  $compiler=& $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' | Select-Object -First 1
  if($compiler){$paths['cl.exe']=@{path=$compiler;version=(Get-Item -LiteralPath $compiler).VersionInfo.FileVersion}}
 }
+$pythons=@(Get-ItemProperty 'HKCU:\Software\Python\PythonCore\*\InstallPath','HKLM:\Software\Python\PythonCore\*\InstallPath' | Where-Object {$_.ExecutablePath -and (Test-Path -LiteralPath $_.ExecutablePath)} | ForEach-Object {
+ [pscustomobject]@{path=$_.ExecutablePath;version=(Get-Item -LiteralPath $_.ExecutablePath).VersionInfo.ProductVersion}
+})
 $apps=@(Get-AppxPackage | Where-Object {$_.Name -match 'OpenAI|Anthropic|GrokAI|xAI\.Grok'} | Select-Object Name,InstallLocation,Version)
 $installed=@(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object {$_.DisplayName} | Select-Object DisplayName,DisplayVersion,InstallLocation)
-@{windows=[Environment]::OSVersion.Version.ToString();drives=$drives;cards=$cards;paths=$paths;apps=$apps;installed=$installed;path=$env:Path} | ConvertTo-Json -Depth 5 -Compress`;
+@{windows=[Environment]::OSVersion.Version.ToString();drives=$drives;cards=$cards;paths=$paths;apps=$apps;pythons=$pythons;installed=$installed;path=$env:Path} | ConvertTo-Json -Depth 5 -Compress`;
 const display={node:/^Node\.js\b/i,code:/^Microsoft Visual Studio Code\b/i,git:/^Git( version [\d.]+)?$/i,gh:/^GitHub CLI\b/i,
   aud:/^Audacity\b/i,blend:/^Blender\b/i,lms:/^LM Studio\b/i,comfy:/^ComfyUI\b/i,nsis:/^NSIS\b/i,cmake:/^CMake\b/i,
   jdk:/^Eclipse Temurin JDK (1[7-9]|[2-9]\d)/i};
 const isFile=f=>{try{return fs.statSync(f).isFile()}catch{return false}};
+// npm leaves a small text file with this name if it skipped the step that brings the real program.
+const isExe=f=>{try{const fd=fs.openSync(f,'r'),b=Buffer.alloc(2);try{fs.readSync(fd,b,0,2,0)}finally{fs.closeSync(fd)}return b.toString('latin1')==='MZ'}catch{return false}};
 const json=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch{return null}};
 async function detect(o={}) {
   const env=o.env||process.env,home=env.USERPROFILE||os.homedir();
@@ -53,16 +59,23 @@ async function detect(o={}) {
   let facts=o.inventory;
   if(!facts && (process.platform==='win32'||o.run)){
     const cmd=path.win32.join(env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-    const r=await (o.run||run)(cmd,['-NoProfile','-NonInteractive','-Command',ps],{env:{...env,PAB_NAMES:names.join(';')},signal:o.signal,timeout:35000});
-    if(r.code!==0)throw Error('Windows could not check installed programs.');
-    facts=JSON.parse(r.stdout.replace(/^\uFEFF/,''));
+    try{
+      const r=await (o.run||run)(cmd,['-NoProfile','-NonInteractive','-Command',ps],{env:{...env,PAB_NAMES:names.join(';')},timeout:90000});
+      facts=JSON.parse(r.stdout.replace(/^\uFEFF/,''));
+    }catch{throw Object.assign(Error('Windows didn\'t answer the question which programs are installed. Try again in a moment.'),{plain:true})}
   }
   facts ||= {};
   const put=(id,version,file,how)=>{if(!have[id])have[id]={version:String(version||''),path:file||'',how}};
+  const usable=v=>/^3\.1[0-4]\./.test(String(v)+'.');
   for(const t of items.values()){
     const found=facts.paths?.[t.exe];
+    if(t.id==='jdk'&&!(parseInt(found?.version,10)>=17)||t.id==='python'&&!usable(found?.version))continue;
     if(found && !(t.id==='codex'&&/cmd$/i.test(found.path)) && !(t.id==='python'&&/WindowsApps/i.test(found.path)))put(t.id,found.version,found.path,/WindowsApps/i.test(found.path)?'Store':'PATH');
   }
+  const py=[facts.pythons||[]].flat().filter(p=>usable(p.version)).sort((a,b)=>/^3\.12/.test(b.version)-/^3\.12/.test(a.version))[0];
+  if(py)put('python',py.version,py.path,'registry');
+  // The bus looks for Grok here first.
+  const grok=path.join(env.GROK_HOME||path.join(home,'.grok'),'bin/grok.exe');
   const codeShim=facts.paths?.['code.cmd']?.path;
   if(codeShim){
     const exe=path.resolve(path.dirname(codeShim),'../Code.exe');
@@ -70,7 +83,9 @@ async function detect(o={}) {
   }
   for(const id of ['claude','codex','grok','electron','bus']){
     const name=id==='bus'?'portable-ai-bus':items.get(id).how;
-    for(const dir of [env.npm_config_prefix,env.APPDATA&&path.join(env.APPDATA,'npm'),facts.paths?.['npm.cmd']&&path.dirname(facts.paths['npm.cmd'].path)].filter(Boolean)){
+    // The bus itself starts only assistants that are in this folder or have an .exe on the PATH.
+    const mine=env.APPDATA&&path.join(real(env.APPDATA),'npm');
+    for(const dir of [mine,...(id==='bus'?[facts.paths?.['npm.cmd']&&path.dirname(facts.paths['npm.cmd'].path)]:[])].filter(Boolean)){
       const pkg=path.join(dir,'node_modules',name,'package.json'),p=json(pkg);
       if(p?.name!==name)continue;
       let entry=typeof p.bin==='string'?p.bin:p.bin?.[id];
@@ -79,7 +94,7 @@ async function detect(o={}) {
         const base=path.dirname(path.dirname(pkg));
         let bin;try{bin=fs.readdirSync(base,{recursive:true}).find(f=>/^codex/i.test(f)&&path.basename(f)==='codex.exe')}catch{}
         if(bin)put(id,p.version,path.join(base,bin),'npm');
-      }else if(id==='bus'||(entry&&isFile(path.resolve(path.dirname(pkg),entry))&&isFile(path.join(dir,id+'.cmd')))){
+      }else if(id==='claude'?isExe(path.join(path.dirname(pkg),'bin/claude.exe')):id==='grok'?isExe(grok):id==='bus'||(entry&&isFile(path.resolve(path.dirname(pkg),entry))&&isFile(path.join(dir,id+'.cmd')))){
         have[id]={version:p.version,path:pkg,how:'npm'};
       }
       if(have[id])break;
@@ -115,10 +130,10 @@ async function detect(o={}) {
     const f=path.join(dir,({vcpkg:'vcpkg.exe',sdk:'cmdline-tools/latest/bin/sdkmanager.bat',sky:'include/RE/Skyrim.h'})[id]);
     if(isFile(f))put(id,'',f,'folder');
   }
-  if(have.python&&/^([012]\.|3\.[0-8]\.)/.test(have.python.version))delete have.python;
+  if(isExe(grok))put('grok','',grok,'folder');
   if(have.node&&!(parseInt(have.node.version,10)>=22))delete have.node;
   const root=folder(o),voice=path.join(root,'voice'),python=path.join(voice,'Scripts/python.exe'),models=path.join(voice,'models');
-  if(isFile(python)&&isFile(path.join(voice,'Lib/site-packages/faster_whisper/__init__.py'))){
+  if(isFile(python)&&isFile(path.join(voice,'setup-ready.txt'))&&isFile(path.join(voice,'Lib/site-packages/faster_whisper/__init__.py'))){
     have.voice={path:voice,python,models,how:'venv',version:fs.readdirSync(path.join(voice,'Lib/site-packages')).find(n=>n.startsWith('faster_whisper-'))?.slice(15).split('.dist-info')[0]||''};
     if(['model.bin','config.json','tokenizer.json','vocabulary.txt'].every(f=>isFile(path.join(models,f))))put('hear','base.en',models,'whisper');
   }
@@ -128,7 +143,11 @@ async function detect(o={}) {
   let owned;try{owned=read(o).tools.comfy?.find(r=>r.kind==='tree')?.root}catch{}
   if(owned||o.modelDir){
     const p=path.join(owned||path.join(o.modelDir,'PAB-ComfyUI'),'ComfyUI_windows_portable/ComfyUI/main.py');
-    if(isFile(p)&&isFile(path.join(path.dirname(p),'extra_model_paths.yaml')))put('comfy','0.50.0',p,'portable');
+    if(isFile(p)&&isFile(path.join(path.dirname(p),'extra_model_paths.yaml'))){
+      put('comfy','0.50.0',p,'portable');
+      const base=path.dirname(path.dirname(p)),start=fs.readdirSync(base).find(n=>/^run_(nvidia|amd|intel)_gpu\.bat$/.test(n));
+      if(start&&have.comfy.path===p)have.comfy.start=path.join(base,start);
+    }
   }
   if(have.comfy)for(const id of ['pic','vid','snd'])put(id,have.comfy.version,have.comfy.path,'workflow');
   for(const [id,parts] of Object.entries(kits))if(parts.every(k=>have[k]))put(id,'',have[parts[0]].path,'kit');
@@ -139,4 +158,4 @@ async function detect(o={}) {
   Object.defineProperty(result,'runtime',{value:{env:fresh,existingNode:!!facts.paths?.['node.exe']||(facts.installed||[]).some(a=>display.node.test(a.DisplayName)),paths:facts.paths||{}}});
   return result;
 }
-module.exports={detect,run,isFile,json};
+module.exports={detect,run,isFile,isExe,json};

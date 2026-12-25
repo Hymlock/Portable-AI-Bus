@@ -56,3 +56,4 @@ dialog::backdrop{background:#0006}dialog textarea{display:block;width:100%;heigh
 button.link{border:0;background:none;padding:0;min-height:0;color:var(--go);text-decoration:underline;text-align:left}
 .why{display:block;font-size:13.5px;color:var(--warn)}
 @media(max-width:700px){.mid{flex-direction:column}#route{width:auto;display:flex;padding:10px 16px 8px}#route li{flex:1;padding:0;font-size:0;height:20px}#route li:last-child{flex:none;width:18px}#route li::before{top:0}#route li:not(:last-child)::after{left:14px;right:-2px;top:7px;bottom:auto;width:auto;height:4px}#page{padding:18px 16px}#side{display:none}.row.k1{margin-left:18px}.row.k2{margin-left:36px}.checks li{grid-template-columns:22px 1fr}.checks li>:last-child{grid-column:2}.ex{margin-left:36px}}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:13px/1.5 Consolas,monospace}

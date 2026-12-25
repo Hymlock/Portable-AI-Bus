@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const engine=require('./index');
 test('isolated install keeps going and never trusts an assistant report',async t=>{
   const stateDir=require('fs').mkdtempSync(require('path').join(require('os').tmpdir(),'setup-'));
-  t.after(()=>require('fs').rmSync(stateDir,{recursive:true,force:true}));
+  t.after(()=>require('fs').promises.rm(stateDir,{recursive:true,force:true}));
   const inventory={windows:'10',paths:{'winget.exe':{path:'winget.exe'}}};
   const calls=[];
   const opts={stateDir,inventory,env:{USERPROFILE:__dirname},run:async(cmd,args)=>{

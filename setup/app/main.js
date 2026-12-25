@@ -3,10 +3,10 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, net, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
 const files = require('./bus-files.js');
 const engine = require('../engine/index.js');
+const { take } = require('../engine/receipts.js');
 
 const VERSION = app.getVersion();
 const packed = (name) => path.join(app.isPackaged ? process.resourcesPath : process.env.PORTABLE_AI_BUS_SETUP_ASSETS ?? '', name);
@@ -104,22 +104,13 @@ async function takeBusAway() {
 
 /** One change at a time, also with a second setup window, so that nobody works on the same files. */
 const LOCK = path.join(DATA, 'working.json');
-function lock() {
-  fs.mkdirSync(DATA, { recursive: true });
-  for (let tries = 0; ; tries++) {
-    try { fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid }), { flag: 'wx' }); return; } catch (error) { if (error.code !== 'EEXIST' || tries) throw error.code === 'EEXIST' ? new Error('Another setup window is still working. Finish there first.') : error; }
-    // A lock counts only while its window is open and Windows hasn't been restarted since.
-    let alive = false;
-    try { process.kill(JSON.parse(fs.readFileSync(LOCK, 'utf8')).pid, 0); alive = fs.statSync(LOCK).mtimeMs > Date.now() - os.uptime() * 1000; } catch (error) { alive = error.code === 'EPERM'; }
-    if (alive) throw new Error('Another setup window is still working. Finish there first.');
-    fs.rmSync(LOCK, { force: true });
-  }
-}
+const lock = () => { fs.mkdirSync(DATA, { recursive: true }); return take(LOCK, engine.run); };
 async function alone(work) {
   if (busy) throw new Error('Setup is still working on something else.');
   busy = new AbortController();
-  try { lock(); } catch (error) { busy = null; throw error; }
-  try { return await work(busy.signal); } finally { busy = null; fs.rmSync(LOCK, { force: true }); try { fs.rmdirSync(DATA); } catch { /* it holds something */ } }
+  let release;
+  try { release = await lock(); } catch (error) { busy = null; throw error; }
+  try { return await work(busy.signal); } finally { busy = null; release(); try { fs.rmdirSync(DATA); } catch { /* it holds something */ } }
 }
 const chosen = (dir) => String(dir ?? '').trim();
 /** Opens a program of its own that goes on after this window. */
@@ -303,7 +294,7 @@ const ACTIONS = {
       if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('your shared specialists');
       if (fs.existsSync(path.join(shelf, 'credentials'))) kept.push(`the bus's own keys in ${shelf}`);
       const left = await takeBusAway();
-      if (tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) if (r.status === 'removed') gone.push(r.id); else trouble.push(r); } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
+      if (tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) { if (r.status === 'removed') gone.push(r.id); else trouble.push(r); kept.push(...(r.kept ?? [])); } } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
       return { gone, kept, trouble, left };
     } catch (error) { throw new Error(`${error.message}${gone.length ? ` Already removed: ${gone.join(', ')}.` : ''}`); }
   })

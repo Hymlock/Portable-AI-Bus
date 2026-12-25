@@ -1,8 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {folder,snapshot}=require('./receipts');
+const {folder,snapshot,same}=require('./receipts');
 const {isFile}=require('./detect');
-const {directory,download}=require('./downloads');
+const {directory,download,folders}=require('./downloads');
 const {invoke,system,fail}=require('./packages');
 const hearing=[
   ['config.json',2227,'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb'],
@@ -26,12 +26,20 @@ async function checkout(pc,o,root,repo,sha){
   await run(['fetch','--depth=1','https://github.com/'+repo+'.git',sha]);
   await run(['checkout','--detach',sha]);
 }
+// Sizes and checksums as GitHub shows them for release v0.50.0.
+const editions={
+  nvidia:[1970315900,'ee186ed7678eba4ce4afde6c1d4c0ff8eff708043fa7bf926c2bdb28e7b59f1d','run_nvidia_gpu.bat'],
+  amd:[1587621825,'e225d57f159956f0625d7118ce92f6a370e01d71751b7440c55cb3ed8baf7563','run_amd_gpu.bat'],
+  intel:[1403003776,'85404bb9242ed73f56c0eef7eb67f766433632744ecd93bfbb4789f6a146bbc7','run_intel_gpu.bat']
+};
+const edition=gpu=>/\b(amd|radeon)\b/i.test(gpu?.name||'')?'amd':/\b(intel|arc)\b/i.test(gpu?.name||'')?'intel':'nvidia';
 async function comfy(root,pc,o,progress){
-  const to='ComfyUI_windows_portable_nvidia.7z',archive=path.join(root,to),bytes=1970315900;
-  await download({to,bytes,url:'https://github.com/Comfy-Org/ComfyUI/releases/download/v0.50.0/'+to,
-    sha256:'ee186ed7678eba4ce4afde6c1d4c0ff8eff708043fa7bf926c2bdb28e7b59f1d'},root,o,n=>progress(n,bytes));
+  const kind=edition(pc.gpu),[bytes,sha256]=editions[kind];
+  const to='ComfyUI_windows_portable_'+kind+'.7z',archive=path.join(root,to);
+  await download({to,bytes,sha256,url:'https://github.com/Comfy-Org/ComfyUI/releases/download/v0.50.0/'+to},root,o,n=>progress(n,bytes));
   const tar=system(pc,'tar.exe');
-  await invoke(pc,o,tar,['-xf',archive,'-C',root]);
+  try{await invoke(pc,o,tar,['-xf',archive,'-C',root])}
+  catch{fail('Windows couldn\'t unpack ComfyUI. Some versions of Windows 10 can\'t do this. Open the official page and unpack it with 7-Zip.')}
   fs.unlinkSync(archive);
   const base=path.join(root,'ComfyUI_windows_portable'),python=path.join(base,'python_embeded/python.exe');
   const app=directory(path.join(base,'ComfyUI'),false),nodes=directory(path.join(app,'custom_nodes'),false);
@@ -44,29 +52,51 @@ async function comfy(root,pc,o,progress){
     const requirements=path.join(dir,'requirements.txt');
     if(isFile(requirements))await invoke(pc,o,python,['-s','-m','pip','install','--no-input','-r',requirements]);
   }
-  const paths=['checkpoints','diffusion_models','text_encoders','vae','clip_vision','loras','audio_encoders'];
-  fs.writeFileSync(path.join(app,'extra_model_paths.yaml'),'bus:\n  base_path: '+JSON.stringify(o.modelDir)+'\n'+paths.map(p=>'  '+p+': '+p).join('\n')+'\n',{flag:'wx'});
+  fs.writeFileSync(path.join(app,'extra_model_paths.yaml'),'bus:\n  base_path: '+JSON.stringify(o.modelDir)+'\n'+folders.map(p=>'  '+p+': '+p).join('\n')+'\n',{flag:'wx'});
 }
-async function installTree(key,pc,o,progress,record){
-  let root=path.join(folder(o),key);
-  if(key==='hear'){
-    if(!pc.have.voice)fail('Install joint voice first.');
-    root=pc.have.voice.models;
-  }
+/** Whether this ComfyUI already looks for models in that folder. */
+function connected(have,modelDir){
+  if(have.how!=='portable')return false;
+  try{return fs.readFileSync(path.join(path.dirname(have.path),'extra_model_paths.yaml'),'utf8').includes(JSON.stringify(modelDir))}catch{return false}
+}
+const place=(key,o,pc)=>key==='hear'?path.join(pc.have.voice.path,'models'):key==='comfy'?path.join(directory(o.modelDir),'PAB-ComfyUI'):path.join(folder(o),key);
+/** Takes away what an unfinished install left. Only a folder that setup itself had just made. */
+async function clear(rec,o){
+  const base=folder(o),fine=rec.key==='comfy'?path.basename(rec.root)==='PAB-ComfyUI':[...['voice','sky','vcpkg'].map(k=>path.join(base,k)),path.join(base,'voice','models')].some(p=>same(p,rec.root));
+  const st=fs.lstatSync(rec.root,{throwIfNoEntry:false});
+  if(!st)return;
+  if(!fine||!st.isDirectory()||st.isSymbolicLink())fail('Setup can\'t read its own note about this tool, so it left it alone.');
+  directory(rec.root,false);
+  try{await fs.promises.rm(rec.root,{recursive:true,force:true,maxRetries:8,retryDelay:400})}
+  catch{fail('An unfinished install couldn\'t be cleaned up, because a file is in use in '+rec.root+'. Close other programs, then try again.')}
+}
+async function installTree(key,pc,o,progress,tx,id){
+  // Everything that can be known before is checked before the first file is written.
+  if(key==='hear'&&!pc.have.voice)fail('Install joint voice first.');
+  if(['comfy','sky','vcpkg'].includes(key)&&!isFile(pc.have.git?.path))fail('Install Git first.');
+  if(key==='comfy'&&process.arch!=='x64')fail('Open the official page for the edition for this computer.');
+  const root=place(key,o,pc),parent=directory(path.dirname(root));
   if(key==='comfy'){
-    if(process.arch!=='x64')fail('Use the official page for the edition for your graphics card.');
-    if(!pc.have.git)fail('Install Git for the ComfyUI add-ons first.');
-    root=path.join(directory(o.modelDir),'PAB-ComfyUI');
+    if(root.length>75)fail('This folder\'s path is too long for ComfyUI. Choose a shorter one, such as D:\\AI Models.');
+    const space=fs.statfsSync(parent);
+    if(space.bavail*space.bsize<10e9)fail('ComfyUI needs about 10 GB on drive '+root.slice(0,2)+' while it is set up. Make room or choose another drive.');
   }
-  directory(path.dirname(root),false);
-  if(fs.lstatSync(root,{throwIfNoEntry:false}))fail('The destination already exists and was left alone.');
-  fs.mkdirSync(root);
+  for(const [other,list] of Object.entries(tx.state.tools))for(const old of list.filter(r=>r.kind==='making'&&same(r.root,root))){await clear(old,o);tx.drop(other,old)}
+  if(fs.lstatSync(root,{throwIfNoEntry:false})){
+    let empty=false;try{empty=!fs.readdirSync(root).length}catch{}
+    if(!empty)fail('There are already files in '+root+', and setup leaves them alone. Move this folder away, then try again.');
+  }
+  // Noted before the folder exists, so that a power cut leaves nothing that setup doesn't know.
+  const rec=tx.record(id,{kind:'making',key,root});
   try{
+    directory(root);
     if(key==='voice'){
       await invoke(pc,o,pc.have.python.path,['-m','venv',root]);
       const python=path.join(root,'Scripts/python.exe');
       await invoke(pc,o,python,['-m','pip','install','--no-input','faster-whisper']);
       await invoke(pc,o,python,['-c','from faster_whisper import WhisperModel']);
+      // detect() counts the voice only with this file, so a broken install is never taken for a finished one.
+      fs.writeFileSync(path.join(root,'setup-ready.txt'),'Portable AI Bus Setup installed joint voice here and tried it.\n');
     }else if(key==='hear'){
       let done=0;
       const total=hearing.reduce((n,f)=>n+f[1],0);
@@ -78,8 +108,16 @@ async function installTree(key,pc,o,progress,record){
     else if(key==='sky')await checkout(pc,o,root,'CharmedBaryon/CommonLibSSE-NG','b93280e832f263dbef44e44cbe2936622a02f91a');
     else if(key==='vcpkg'){
       await checkout(pc,o,root,'microsoft/vcpkg','93b43bed9b476f9a4d0b49137cb3f419073f2dfe');
-      await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-Command',"& (Join-Path $env:PAB_DIR 'bootstrap-vcpkg.bat') -disableMetrics; exit $LASTEXITCODE"],{PAB_DIR:root});
+      // What bootstrap-vcpkg.bat does, but without a command line that trips over an & in the user's name.
+      await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'scripts/bootstrap.ps1'),'-disableMetrics']);
     }
-  }finally{record({...await snapshot(root),key})}
+    const done=await snapshot(root);
+    delete rec.kind;Object.assign(rec,done,{key});tx.save();
+  }catch(e){
+    // Half a tool is no use. The next try starts afresh.
+    rec.kind='making';
+    await clear(rec,o);tx.drop(id,rec);
+    throw e;
+  }
 }
-module.exports={installTree};
+module.exports={installTree,clear,connected,edition};

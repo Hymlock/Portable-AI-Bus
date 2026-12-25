@@ -129,6 +129,11 @@ const team = () => ALL.filter((i) => i.ai && (has(i.id) || i.own && S.state.othe
 const seatOf = (i) => (i.own ? 'helper' : i.id);
 // Which assistants take part in a call is the user's own choice, so their assistant asks and fills in the settings.
 const voiceText = () => { const v = S.pc.have.voice; return `Prepare joint voice for this project. The guide is ${S.bus}\\docs\\JOINT-VOICE.md. The setting "python" is ${v.python}, and "models" is ${v.models}. Ask me which voice assistants take part, show me the settings before you save them, and don't turn joint voice on until I say so.`; };
+/** What the user still has to know about a tool: where it is, how to open it, or that Windows wants a restart. */
+const hints = () => { const all = S.notes ?? [], models = all.find((n) => n.kind === 'models'), comfy = all.find((n) => n.kind === 'comfy'), again = all.filter((n) => n.kind === 'restart').map((n) => n.name);
+  return (again.length ? `<div class="way"><h3>Restart Windows</h3><p>${esc(both(again))} ${again.length > 1 ? 'are' : 'is'} ready after the next restart.</p></div>` : '')
+    + (comfy ? `<div class="way"><h3>Open ComfyUI</h3><p>Double-click this file. A page opens in your browser.</p><p><code>${esc(comfy.path)}</code></p></div>` : '')
+    + (models ? `<div class="way"><h3>Show your models to ComfyUI</h3><p>Your models are in ${esc(models.dir)}. Setup didn't change the ComfyUI that you already had, so tell it about this folder: in ComfyUI's own folder, open or create the file <code>extra_model_paths.yaml</code> and add this. Then restart ComfyUI.</p><pre>${esc(`ai_models:\n  base_path: ${JSON.stringify(models.dir)}\n${['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'clip_vision', 'loras', 'audio_encoders'].map((x) => `  ${x}: ${x}`).join('\n')}`)}</pre></div>` : ''); };
 const voice = () => (S.pc?.have?.voice?.python ? `<h2 style="margin:26px 0 0">Joint voice</h2>
 <div class="way"><p>Joint voice needs a few settings once in each project. When the bus runs there, paste this to your assistant:</p><blockquote id="sayvoice">${esc(voiceText())}</blockquote><p>${btn('voicecopy', 'Copy')} <span id="saidvoice" role="status" class="ok"></span></p></div>` : '');
 function ways() {
@@ -136,7 +141,7 @@ function ways() {
   const say = `Start the Portable AI Bus in this project and connect to ${own ? 'a seat of your own' : `the seat "${me.id}"`}.${bg.length ? ` Start ${names} in the background.` : ''} In the project's folder, run: node "${S.bus}\\setup\\app\\bus-tool.js" start --root . --console ${seatOf(me)} --brains ${bg.map((i) => i.id).join(',') || 'none'}. Its answer says what comes next.`;
   const cmd = `node "${S.bus}\\scripts\\bus-up.js" --root "C:\\Projects\\My project" --console ${me.id} --brains ${bg.map((i) => i.id).join(',') || 'none'}`;
   const news = S.jobs.filter((x) => S.state[x] === 'done').map(nameOf), sign = t.filter((i) => !i.own && news.includes(i.n));
-  const intro = S.look ? '<h1>How to start the bus</h1>' : `<h1>${S.basic ? 'The bus is installed' : 'Everything is installed'}</h1><p>${S.by ? 'Your assistant is finished. ' : ''}${news.length ? 'Added: ' + esc(news.join(', ')) + '.' : 'Everything you chose was already on this computer.'}</p>${sign.length ? `<h2 style="margin-top:20px">First, sign in once</h2><p style="margin-top:4px">Open a terminal and type ${sign.map((i) => `<code>${i.ai}</code>`).join(' and ')}. A page opens where you sign in with your own account.</p>` : ''}${S.state.other ? '<h2 style="margin-top:20px">First, get your other assistant ready</h2><p style="margin-top:4px">Install it and sign in, if you haven\'t yet. It has to be able to run commands on your computer.</p>' : ''}<h2 style="margin-top:20px">How to start the bus</h2>`;
+  const intro = S.look ? '<h1>How to start the bus</h1>' : `<h1>${S.basic ? 'The bus is installed' : 'Everything is installed'}</h1><p>${S.by ? 'Your assistant is finished. ' : ''}${news.length ? 'Added: ' + esc(news.join(', ')) + '.' : 'Everything you chose was already on this computer.'}</p>${sign.length ? `<h2 style="margin-top:20px">First, sign in once</h2><p style="margin-top:4px">Open a terminal and type ${sign.map((i) => `<code>${i.ai}</code>`).join(' and ')}. A page opens where you sign in with your own account.</p>` : ''}${hints() ? `<h2 style="margin:26px 0 0">Good to know</h2>${hints()}` : ''}${S.state.other ? '<h2 style="margin-top:20px">First, get your other assistant ready</h2><p style="margin-top:4px">Install it and sign in, if you haven\'t yet. It has to be able to run commands on your computer.</p>' : ''}<h2 style="margin-top:20px">How to start the bus</h2>`;
   return `${intro}<p style="margin-top:4px">You only need one of these ways. After you restart your computer, start the bus again.</p>${t.length ? '' : '<p class="warn">Add an assistant first: open this setup again and choose one. The text below uses Claude Code as an example.</p>'}
 <div class="way first"><h2>Tell your assistant <span class="tag">Easiest</span></h2><p>Open your project in ${own ? 'your assistant' : me.n} and paste this:</p><blockquote id="say">${esc(say)}</blockquote><p>${btn('saycopy', 'Copy', 'go')} <span id="said" role="status" class="ok"></span></p><p class="dim">A seat is an assistant's own place on the bus, where it gets its messages. Next time, "Start the bus and connect to your seat" is enough.</p></div>
 <div class="way"><h2>Use the small window</h2><p>${S.icon ? 'Double-click the Portable AI Bus icon on your desktop' : 'Open Portable AI Bus in the Start menu'}, choose your project and press "Start the bus". This is optional. You never need this window if you use another way.</p></div>
@@ -203,15 +208,16 @@ async function detect() {
   } catch (error) { S.note = `The check didn't work: ${error.message}`; }
   draw();
 }
-async function install(basic = false) {
+async function install(basic = false, notes = null) {
   if (basic) { S.on = []; S.basic = true; if (!S.pc) await detect(); if (!S.pc) { S.step = 1; draw(1); return; } }
   const l = picks(); if (l.some((i) => i.id === 'other')) S.state.other = true;
-  S.jobs = l.filter((i) => !i.own).map((i) => i.id); S.state = { other: S.state.other }; S.results = null; S.progress = null; S.stopping = false; S.asst = false; S.step = 4; draw(1);
+  S.jobs = l.filter((i) => !i.own).map((i) => i.id); S.state = { other: S.state.other }; S.results = null; S.notes = notes; S.progress = null; S.stopping = false; S.asst = false; S.step = 4; draw(1);
   let results = [];
   try { if (S.jobs.length) results = await call('install', { ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: Boolean(S.state.other) }); } catch (error) { results = S.jobs.map((id) => ({ id, status: 'failed', reason: error.message })); }
   await finish(results);
 }
 async function finish(results) {
+  S.notes = [...(S.notes ?? []), ...results.flatMap((r) => r.notes ?? [])];
   for (const r of results) S.state[r.id] = r.status === 'installed' || r.status === 'already' ? 'done' : 'failed';
   const b = await call('begin'); S.installed = Boolean(b.state.bus); S.installedVersion = b.installed ?? ''; if (b.state.bus) S.bus = b.state.bus;
   S.pc = await call('detect').catch(() => S.pc);
@@ -283,7 +289,7 @@ async function openPanel() {
 const A = {
   next() { S.step++; draw(1); if (S.step === 1 && !S.pc) detect(); }, back() { S.step--; draw(1); }, recheck: detect,
   install: () => install(), skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js (free, MIT license) if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
-  retry() { S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.by = false; if (S.on.includes('sky')) S.on.push('cpp'); install(); }, goon: end,
+  retry() { const notes = S.notes; S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.by = false; if (S.on.includes('sky')) S.on.push('cpp'); return install(false, notes); }, goon: end,
   all() { for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.on = []; draw(); },
   text: textDialog, check() { ask('Has your assistant finished?', 'Setup now looks for each tool. Anything that is missing is listed, and you can let setup install it.', 'Check now', check, 'Not yet'); },
   async back2() { clearInterval(timer); S.asst = false; await call('handBack'); S.step = 2; draw(1); },

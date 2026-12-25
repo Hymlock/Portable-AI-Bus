@@ -4,11 +4,11 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cryp
 const api=require('./index'),{locked}=require('./receipts'),dl=require('./downloads');
 function fixture(t){
   const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),'bus Käse & 茶-'));
-  t.after(()=>fs.rmSync(stateDir,{recursive:true,force:true}));
+  t.after(()=>fs.promises.rm(stateDir,{recursive:true,force:true}));
   return {stateDir,modelDir:path.join(stateDir,'models'),env:{USERPROFILE:stateDir,APPDATA:stateDir,Path:'old'},
-    inventory:{paths:{'winget.exe':{path:'winget.exe'}}},run:async()=>({code:0})};
+    inventory:{paths:{'winget.exe':{path:'winget.exe'}}},run:async()=>({code:0}),pause:0,tries:2};
 }
-function file(p){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,'fixture');return p}
+function file(p,text='fixture'){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);return p}
 test('code zero is not proof and a GUI is not a command',async t=>{
   const o=fixture(t);
   o.inventory.apps=[{Name:'OpenAI.Codex',InstallLocation:o.stateDir}];
@@ -25,7 +25,8 @@ test('existing tools and changed installs are preserved',async t=>{
   o.run=async()=>{count++;p['gh.exe']={path:file(path.join(o.stateDir,'gh.exe')),version:'1'};return {code:0}};
   await api.install(['git','gh'],o);
   assert.deepEqual(api.ours(o),['gh']);
-  p['gh.exe'].version='2';
+  // Another copy in another place is the user's.
+  p['gh.exe']={path:file(path.join(o.stateDir,'mine/gh.exe')),version:'1'};
   assert.deepEqual((await api.uninstall(['git','gh'],o)).map(x=>x.status),['skipped','failed']);
   assert.equal(count,1);
 });
@@ -34,14 +35,17 @@ test('new Node is used immediately with the roaming npm prefix',async t=>{
   o.run=async(cmd,args,{env})=>{
     if(cmd==='winget.exe'){
       paths['node.exe']={path:file(path.join(o.stateDir,'Program Files/node.exe')),version:'22.0.0'};
+      file(path.join(o.stateDir,'Program Files/node_modules/npm/bin/npm-cli.js'));
+      file(path.join(o.stateDir,'Program Files/node_modules/npm/package.json'),'{"version":"12.0.0"}');
       o.inventory.path='new';
     }else{
       assert.equal(cmd,paths['node.exe'].path);assert.equal(env.PATH,'new');assert.equal(env.Path,undefined);
       const prefix=args[args.indexOf('--prefix')+1];
       assert.equal(prefix,path.join(o.stateDir,'npm'));
       const name=args.at(-1),dir=path.join(prefix,'node_modules',name);
-      file(path.join(dir,'cli.js'));file(path.join(prefix,'claude.cmd'));
-      fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version:'1',bin:{claude:'cli.js'}}));
+      assert.ok(args.includes('--allow-scripts='+name));
+      file(path.join(dir,'bin/claude.exe'),'MZ');file(path.join(prefix,'claude.cmd'));
+      fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version:'1'}));
     }
     return {code:0};
   };
@@ -52,7 +56,7 @@ test('new Node is used immediately with the roaming npm prefix',async t=>{
       removed.push('node');delete paths['node.exe'];
     }else{
       removed.push('claude');
-      fs.unlinkSync(path.join(o.stateDir,'npm/claude.cmd'));
+      fs.unlinkSync(path.join(o.stateDir,'npm/claude.cmd'));fs.renameSync(path.join(o.stateDir,'npm/node_modules/@anthropic-ai'),path.join(o.stateDir,'old'));
     }
     return {code:0};
   };
@@ -70,7 +74,7 @@ test('disallow foreign hosts, path escapes and junctions',async t=>{
   const invalid=JSON.parse(JSON.stringify(list).replaceAll('huggingface.co/','huggingface.co.evil/'));
   assert.equal((await api.models({fetch:async()=>Response.json(invalid)})).from,'built-in');
   fs.symlinkSync(o.stateDir,o.modelDir,'junction');
-  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/redirected/);
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/leads to another place/);
 });
 test('short, broken, wrong, cancelled and oversized transfers leave no partial file',async t=>{
   const o=fixture(t);
@@ -79,7 +83,10 @@ test('short, broken, wrong, cancelled and oversized transfers leave no partial f
     o.signal=c.signal;
     o.fetch=async()=>new Response(data==='broken'?require('stream').Readable.from((async function*(){yield Buffer.from('a');throw Error('offline')})()):data);
     await assert.rejects(dl.download(f,o.modelDir,o,()=>{if(data==='abc')c.abort()}));
-    assert.deepEqual(fs.readdirSync(path.join(o.modelDir,'checkpoints')),[]);
+    // Only a broken connection keeps what it has, so that the next try can go on.
+    const left=fs.readdirSync(path.join(o.modelDir,'checkpoints'));
+    assert.equal(left.length,data==='ab'||data==='broken'?1:0,data);
+    for(const n of left)fs.unlinkSync(path.join(o.modelDir,'checkpoints',n));
   }
   await assert.rejects(dl.download({...f,bytes:Number.MAX_SAFE_INTEGER},o.modelDir,o,()=>{}),/space/);
 });
@@ -112,7 +119,8 @@ test('voice and hearing are independent, removal preserves new personal files',a
 });
 test('VS Code command shim resolves to the actual program',async t=>{
   const o=fixture(t),exe=file(path.join(o.stateDir,'Code.exe')),vsix=file(path.join(o.stateDir,'extension.vsix'));
-  o.inventory.paths['code.cmd']={path:file(path.join(o.stateDir,'bin/code.cmd'))};
+  o.inventory.paths['code.cmd']={path:file(path.join(o.stateDir,'bin/code.cmd'),'"%~dp0..\\Code.exe" "%~dp0..\\5333c1dd67\\resources\\app\\out\\cli.js" %*')};
+  const cli=file(path.join(o.stateDir,'5333c1dd67/resources/app/out/cli.js'));
   o.assets={vsix};
   let launch;
   o.run=async(cmd,args,{env})=>{
@@ -121,7 +129,7 @@ test('VS Code command shim resolves to the actual program',async t=>{
     return {code:0};
   };
   assert.equal((await api.install(['ext'],o))[0].status,'installed');
-  assert.deepEqual(launch,[exe,[path.join(o.stateDir,'resources/app/out/cli.js'),'--install-extension',vsix,'--force'],'1']);
+  assert.deepEqual(launch,[exe,[cli,'--install-extension',vsix,'--force'],'1']);
 });
 test('old Node is not replaced and a corrupt fallback MSI is never run',async t=>{
   const o=fixture(t);o.inventory.paths={'node.exe':{path:__filename,version:'18.0.0'}};
@@ -132,10 +140,10 @@ test('old Node is not replaced and a corrupt fallback MSI is never run',async t=
   assert.equal(downloads,0);
   o.inventory.paths={};
   assert.equal((await api.install(['node'],o))[0].status,'failed');
-  assert.equal(downloads,1);
+  assert.equal(downloads,2);
   assert.equal(commands,0);
 });
-test('cancelled voice setup can be removed without taking personal data',async t=>{
+test('a cancelled or failed voice setup leaves nothing, and the next try works',async t=>{
   const o=fixture(t),c=new AbortController();
   o.signal=c.signal;
   o.inventory.paths['python.exe']={version:'3.12.0',path:__filename};
@@ -145,10 +153,78 @@ test('cancelled voice setup can be removed without taking personal data',async t
     return {code:0};
   };
   assert.deepEqual((await api.install(['voice','git'],o)).map(r=>r.status),['skipped','skipped']);
-  assert.deepEqual(api.ours(o),['voice']);
-  const user=file(path.join(o.stateDir,'voice/new-user-file.txt'));
-  delete o.signal;
-  assert.equal((await api.uninstall(['voice'],o))[0].status,'removed');
-  assert.equal(fs.readFileSync(user,'utf8'),'fixture');
   assert.deepEqual(api.ours(o),[]);
+  assert.equal(fs.existsSync(path.join(o.stateDir,'voice')),false);
+  delete o.signal;
+  let broken=true;
+  o.run=async(cmd,args)=>{
+    if(args.includes('venv'))file(path.join(o.stateDir,'voice/Scripts/python.exe'));
+    if(args.includes('pip'))file(path.join(o.stateDir,'voice/Lib/site-packages/faster_whisper/__init__.py'));
+    return {code:broken&&args.includes('-c')?1:0};
+  };
+  assert.equal((await api.install(['voice'],o))[0].status,'failed');
+  assert.equal((await api.verify(['voice'],o))[0].status,'failed');
+  broken=false;
+  // A power cut leaves the note and the folder. The next try clears both.
+  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{voice:[{kind:'making',key:'voice',root:path.join(o.stateDir,'voice')}]}}));
+  file(path.join(o.stateDir,'voice/half.txt'));
+  assert.equal((await api.install(['voice'],o))[0].status,'installed');
+  assert.equal(fs.existsSync(path.join(o.stateDir,'voice/half.txt')),false);
+});
+test('a broken download goes on where it stopped, also in the next start',async t=>{
+  const o=fixture(t),asked=[],body=Buffer.from('abc');
+  const broken=(from,to)=>new Response(require('stream').Readable.from((async function*(){yield body.subarray(from,to);await new Promise(r=>setTimeout(r,50));throw Error('offline')})()),{status:from?206:200,headers:from?{'content-range':'bytes '+from+'-2/3'}:{}});
+  o.tries=1;
+  o.fetch=async(_,{headers})=>{asked.push(headers?.range);return broken(0,1)};
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/continues where it stopped/);
+  o.fetch=async(_,{headers})=>{asked.push(headers?.range);return new Response(body.subarray(1),{status:206,headers:{'content-range':'bytes 1-2/3'}})};
+  assert.equal(await dl.download(f,o.modelDir,o,()=>{}),true);
+  assert.deepEqual(asked,[undefined,'bytes=1-']);
+  assert.equal(fs.readFileSync(path.join(o.modelDir,f.to),'utf8'),'abc');
+});
+test('a silent server ends the download, a slow one does not',async t=>{
+  const o=fixture(t);o.quiet=300;o.tries=1;
+  o.fetch=async(_,{signal})=>new Response(require('stream').Readable.from((async function*(){yield Buffer.from('a');await new Promise((_,no)=>signal.addEventListener('abort',()=>no(Error('stall'))))})()));
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/connection broke/);
+  o.fetch=async()=>new Response(require('stream').Readable.from((async function*(){for(const c of 'abc'){await new Promise(r=>setTimeout(r,200));yield Buffer.from(c)}})()));
+  assert.equal(await dl.download(f,o.modelDir,o,()=>{}),true);
+});
+test('a lock of a program that is gone is taken over',async t=>{
+  const o=fixture(t),lock=path.join(o.stateDir,'engine.lock');
+  const child=require('child_process').spawnSync(process.execPath,['-e','console.log(process.pid)'],{encoding:'utf8',windowsHide:true});
+  fs.writeFileSync(lock,JSON.stringify({pid:Number(child.stdout)}));
+  assert.equal((await api.install(['pic'],o))[0].status,'skipped');
+  assert.equal(fs.existsSync(lock),false);
+});
+test('winget results become sentences, and what was there before is not setup\'s',async t=>{
+  const o=fixture(t),p=o.inventory.paths;
+  o.run=async()=>({code:0x8A15010C});
+  assert.match((await api.install(['ff'],o))[0].reason,/cancelled/);
+  o.run=async()=>{p['gh.exe']={path:file(path.join(o.stateDir,'gh.exe')),version:'1'};return {code:0x8A150061}};
+  assert.equal((await api.install(['gh'],o))[0].status,'already');
+  o.run=async()=>{p['git.exe']={path:file(path.join(o.stateDir,'git.exe')),version:'1'};return {code:0x8A150109}};
+  const git=(await api.install(['git'],o))[0];
+  assert.equal(git.status,'installed');assert.equal(git.notes[0].kind,'restart');
+  assert.deepEqual(api.ours(o),['git']);
+});
+test('a removal survives missing files, keeps changed ones and Python, and Git waits for its users',async t=>{
+  const o=fixture(t),base=path.join(o.stateDir,'voice'),p=o.inventory.paths;
+  o.run=async(cmd,args)=>{
+    if(args.includes('Python.Python.3.12'))p['python.exe']={version:'3.12.0',path:file(path.join(o.stateDir,'python.exe'))};
+    if(args.includes('venv')){file(path.join(base,'Scripts/python.exe'));fs.mkdirSync(path.join(base,'Include'))}
+    if(args.includes('pip')){file(path.join(base,'Lib/site-packages/faster_whisper/__init__.py'));file(path.join(base,'a.cfg'));file(path.join(base,'b.cfg'))}
+    return {code:0};
+  };
+  assert.equal((await api.install(['voice'],o))[0].status,'installed');
+  fs.unlinkSync(path.join(base,'a.cfg'));fs.writeFileSync(path.join(base,'b.cfg'),'mine');file(path.join(base,'Lib/site-packages/faster_whisper/__pycache__/x.pyc'));
+  const gone=(await api.uninstall(['voice'],o))[0];
+  assert.equal(gone.status,'removed');
+  assert.match(gone.kept.join(),/voice.*Python/);
+  assert.ok(p['python.exe']);
+  assert.deepEqual(fs.readdirSync(base),['b.cfg']);
+  assert.deepEqual(api.ours(o),[]);
+  p['git.exe']={path:file(path.join(o.stateDir,'git.exe')),version:'1'};
+  p['vcpkg.exe']={path:__filename};
+  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{git:[{kind:'package',key:'git',method:'winget',path:p['git.exe'].path,version:'1',how:'PATH'}]}}));
+  assert.match((await api.uninstall(['git'],o))[0].reason,/vcpkg/);
 });

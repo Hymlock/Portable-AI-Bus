@@ -13,14 +13,18 @@ function readReport(text){
   }
   return {finished:lines.at(-1)==='finished',items};
 }
-const {models,lookup,directory,download,checkedFile}=require('./downloads');
-const {locked,ours,identity,removeFiles}=require('./receipts');
+const {models,lookup,directory,download,checkedFile,partOf}=require('./downloads');
+const {locked,ours,removeFiles,same}=require('./receipts');
 const {change,fail}=require('./packages');
+const {installTree,clear,connected}=require('./private');
+const nameOf=id=>items.get(id)?.name||lookup(id)?.name||id;
 function errorResult(id,e,o){
   if(e.skip)return result(id,'skipped',e.message);
-  if(o.signal?.aborted)return result(id,'skipped','Cancelled.');
-  const safe=e.plain||/^(A different file|There is not enough|Download size|Folder is missing|Model changed|The installation changed)/.test(e.message);
-  return result(id,'failed',e.code==='ENOSPC'?'There is not enough free space.':safe?e.message:'Setup could not complete this step safely.');
+  if(o.signal?.aborted)return result(id,'skipped','You stopped the install.');
+  if(e.plain)return result(id,'failed',e.message);
+  const code={ENOSPC:'The drive is full.',EPERM:'Windows didn\'t allow a change. A file may be in use, or a virus scanner may have stopped it.',EBUSY:'A file is in use. Close other programs, then try again.'};
+  code.EACCES=code.EPERM;
+  return result(id,'failed',code[e.code]||'Setup could not complete this step ('+String(e.message).split('\n')[0].slice(0,160)+').');
 }
 async function verify(ids,o={}){
   const {have}=await detect(o);
@@ -37,7 +41,7 @@ async function verify(ids,o={}){
         }
       }
     }catch{ok=false}
-    return result(id,ok?'already':'failed',ok?'Found on this computer.':'Not detected.');
+    return result(id,ok?'already':'failed',ok?'Found on this computer.':'It wasn\'t found on this computer.');
   }));
 }
 async function batch(ids,o,action){
@@ -47,6 +51,7 @@ async function batch(ids,o,action){
       const report=(phase,done=0,total=1)=>o.on?.({id,phase,done,total});
       try{
         report('starting');
+        // Cancel counts between two tools. A tool that has started is finished.
         o.signal?.throwIfAborted();
         out.push(await action(id,tx,(n,t)=>report('downloading',n,t)));
       }catch(e){out.push(errorResult(id,e,o))}
@@ -55,88 +60,120 @@ async function batch(ids,o,action){
     return out;
   });
 }
+const all=tx=>Object.values(tx.state.tools).flat();
+async function installModel(id,model,tx,o,progress){
+  const root=directory(o.modelDir),total=model.files.reduce((s,f)=>s+f.bytes,0);
+  let done=0,added=false;
+  for(const f of model.files){
+    const file=path.join(root,f.to),mine=()=>tx.state.tools[id]?.some(r=>r.file&&same(r.file,file)&&r.kind!=='part');
+    // Noted first, so that a part that a power cut leaves behind is found again and can be removed.
+    const part=fs.existsSync(file)?null:tx.record(id,{kind:'part',file:partOf(directory(path.dirname(file)),f.sha256)});
+    try{
+      if(await download(f,root,o,n=>progress(done+n,total))){
+        tx.record(id,{kind:'model',file,bytes:f.bytes,sha256:f.sha256});added=true;
+      }else if(!mine()&&all(tx).some(r=>r.kind==='model'&&same(r.file,file))){
+        tx.record(id,{kind:'reference',file});added=true;
+      }
+    }finally{
+      // The same part may be noted from an earlier try.
+      if(part)for(const r of (tx.state.tools[id]||[]).filter(r=>r.kind==='part'&&same(r.file,part.file)&&(r!==part||!fs.existsSync(r.file))))tx.drop(id,r);
+    }
+    done+=f.bytes;
+  }
+  return added;
+}
 async function install(ids,o={}){
   return batch(ids,o,async(id,tx,progress)=>{
     const model=lookup(id),item=items.get(id);
-    let pc=await detect(o),added=false;
+    let pc=await detect(o),added=false,restart=false;
+    const notes=[];
     if(model){
-      const root=directory(o.modelDir);
-      let done=0;
-      const total=model.files.reduce((s,f)=>s+f.bytes,0);
-      for(const f of model.files){
-        const file=path.join(root,f.to);
-        if(await download(f,root,o,n=>progress(done+n,total))){
-          tx.record(id,{kind:'model',file,identity:identity(file),bytes:f.bytes,sha256:f.sha256});
-          added=true;
-        }else if(Object.values(tx.state.tools).some(list=>list.some(r=>r.kind==='model'&&r.file===file))&&
-          !tx.state.tools[id]?.some(r=>r.file===file)){
-          tx.record(id,{kind:'reference',file});added=true;
-        }
-        done+=f.bytes;
-      }
+      added=await installModel(id,model,tx,o,progress);
+      if(pc.have.comfy&&!connected(pc.have.comfy,o.modelDir))notes.push({kind:'models',dir:directory(o.modelDir)});
     }else{
-      if(!item||item.how==='manual'||item.how==='bundled')return result(id,'skipped','Use the separate setup for this item.');
+      if(!item||item.how==='manual'||item.how==='bundled')return result(id,'skipped','Install this one yourself.');
       if(item.how==='workflow'&&!pc.have.comfy)return result(id,'skipped','Install ComfyUI first.');
       async function part(key){
         if(pc.have[key])return;
         const tool=items.get(key);
-        if(key==='node'&&pc.runtime.existingNode)fail('Update the existing Node.js installation to version 22 or later first.');
-        if(key==='voice'&&!pc.have.python&&pc.runtime.paths['python.exe']&&!/WindowsApps/i.test(pc.runtime.paths['python.exe'].path))fail('Update the existing Python installation first.');
-        if(tool.how==='manual')throw Object.assign(Error('Google asks you to accept its license yourself. Open the official page and get the command line tools there.'),{skip:true});
-        if(key==='voice'&&!pc.have.python)await part('python');
+        if(key==='node'&&pc.runtime.existingNode)fail('This computer has an older Node.js. Update it to version 22 or newer from its official page, then try again.');
+        if(tool.how==='manual')throw Object.assign(Error((added?'Java is ready. ':'')+'Google asks you to accept its license yourself. Open the official page and get the command line tools there.'),{skip:true});
+        if(key==='voice')await part('python');
+        o.signal?.throwIfAborted();
         if(['voice','hear','vcpkg','sky','comfy'].includes(key)){
-          await require('./private').installTree(key,pc,o,progress,rec=>tx.record(id,rec));
+          await installTree(key,pc,o,progress,tx,id);
           pc=await detect(o);
         }else{
           const method=await change(key,pc,o,false,progress);
           pc=await detect(o);
+          restart||=/restart/.test(method);
           const fresh=pc.have[key];
-          if(!fresh)fail('The command finished but setup could not find the program.');
-          const stamp=fresh.path&&fs.existsSync(fresh.path)?identity(fresh.path):null;
-          tx.record(id,{kind:'package',key,method,...fresh,stamp});
+          if(!fresh)fail(restart?'Restart Windows, then open setup again. The new program is ready after that.':method==='present'?'Windows says that '+tool.name+' is already installed, but setup can\'t find it. Restart Windows, then try again.':'The install finished, but setup can\'t find '+tool.name+'. Restart Windows, then try again.');
+          // What was there before stays the user's own.
+          if(method==='present')return;
+          tx.record(id,{kind:'package',key,method:method.split(',')[0],path:fresh.path,version:fresh.version,how:fresh.how});
         }
-        if(!pc.have[key])fail('The new program could not be verified.');
+        if(!pc.have[key])fail(tool.name+' was installed, but it doesn\'t start. Try again.');
         added=true;
       }
       for(const key of Object.hasOwn(kits,id)?kits[id]:[id])await part(key);
+      if(id==='comfy'&&added)notes.push({kind:'comfy',path:pc.have.comfy.start||pc.have.comfy.path});
     }
-    return result(id,added?'installed':'already',added?'Installed and verified.':'Already present.');
+    if(restart)notes.push({kind:'restart',name:nameOf(id)});
+    return {...result(id,added?'installed':'already',added?'Installed and checked.':'Already present.'),...(notes.length?{notes}:{})};
   });
 }
+const users={git:['comfy','sky','vcpkg'],node:['claude','codex','grok','electron'],code:['ext']};
+/** Why another tool still needs this one, or ''. */
+function needed(key,pc){
+  const by=(users[key]||[]).filter(k=>pc.have[k]&&(key!=='node'||pc.have[k].how==='npm'));
+  if(by.length)return by.map(nameOf).join(', ');
+  if(key!=='node')return '';
+  const root=path.join(require('./packages').npmPath(pc),'node_modules'),list=dir=>{try{return fs.readdirSync(dir)}catch{return []}};
+  const other=list(root).flatMap(n=>n.startsWith('@')?list(path.join(root,n)).map(x=>n+'/'+x):[n]).filter(n=>!n.startsWith('.')&&!['npm','corepack'].includes(n));
+  return other.join(', ');
+}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function uninstall(ids,o={}){
-  // Keep Node, the editor and voice available until their dependants have been removed.
-  const priority=id=>['node','code','voice','git','cpp'].includes(id)?1:0;
+  // What other tools need goes last.
+  const priority=id=>['node','code','git'].includes(id)?2:['voice','cpp'].includes(id)?1:0;
   const ordered=ids.map((id,i)=>({id,i})).sort((a,b)=>priority(a.id)-priority(b.id));
   const rows=await batch(ordered.map(x=>x.id),o,async(id,tx,progress)=>{
-    if(!Object.hasOwn(tx.state.tools,id))return result(id,'skipped','No setup receipt was found.');
-    if(id==='voice'&&tx.state.tools.hear)fail('Remove the hearing model first.');
-    const list=tx.state.tools[id];
+    if(!Object.hasOwn(tx.state.tools,id))return result(id,'skipped','Setup didn\'t install this one.');
+    if(id==='voice'&&tx.state.tools.hear)fail('Remove the speech model first.');
+    const list=tx.state.tools[id],kept=[];
     while(list.length){
       const rec=list.at(-1);
       if(rec.kind==='package'){
-        if(!items.has(id)||!(Object.hasOwn(kits,id)?kits[id]:[id,...(id==='voice'?['python']:[])]).includes(rec.key)||!items.has(rec.key))fail('Unrecognized receipt.');
-        const pc=await detect(o),now=pc.have[rec.key];
-        if(!rec.stamp||!now||now.path!==rec.path||now.version!==rec.version||now.how!==rec.how||identity(now.path)!==rec.stamp)
-          fail('The program has changed or cannot be identified safely.');
-        if(rec.method==='npm'){
-          const base=directory(path.join(require('./packages').npmPath(pc),'node_modules'),false);
-          const expected=path.join(base,items.get(rec.key).how,'package.json');
-          directory(path.dirname(expected),false);
-          if(rec.key==='codex'? !now.path.startsWith(path.join(base,'@openai','codex')):now.path!==expected)fail('The npm folder has changed.');
+        if(!items.has(id)||!(Object.hasOwn(kits,id)?kits[id]:[id,...(id==='voice'?['python']:[])]).includes(rec.key)||!items.has(rec.key))fail('Setup can\'t read its own note about this tool, so it left it alone.');
+        const pc=await detect(o),now=pc.have[rec.key],tool=items.get(rec.key).name;
+        if(rec.key==='python'&&id==='voice')kept.push('Python, because other programs may use it');
+        else if(now){
+          // The bus window for VS Code gets a new folder with every version.
+          if(rec.key!=='ext'&&(!same(now.path||'.',rec.path||'.')||(rec.method==='npm')!==(now.how==='npm'))){
+            // If setup's own copy is gone, there is nothing left to note.
+            if(rec.path&&!fs.existsSync(rec.path))tx.drop(id,rec);
+            fail(tool+' has changed since setup installed it, so setup left it alone. You can remove it in the Windows settings under Apps.');
+          }
+          const by=needed(rec.key,pc);
+          if(by)fail(tool+' stays, because this still needs it: '+by+'.');
+          await change(rec.key,pc,o,true,progress,rec.method);
+          // Some uninstallers go on for a moment after they reported back.
+          for(let n=0;n<10&&rec.path&&fs.existsSync(rec.path);n++)await wait(o.pause??1500);
+          const after=(await detect(o)).have[rec.key];
+          if(after&&(rec.key==='ext'||same(after.path||'.',rec.path||'.')))fail(tool+' is still there. Its own uninstaller stopped.');
         }
-        if(rec.key==='node'&&['claude','codex','grok','electron'].some(k=>pc.have[k]?.how==='npm'))fail('Keep Node.js until the commands using it have been removed.');
-        await change(rec.key,pc,o,true,progress,rec.method);
-        if((await detect(o)).have[rec.key])fail('The program is still present.');
       }else if(rec.kind==='tree'||rec.kind==='model'){
-        const ref=rec.kind==='model'&&Object.values(tx.state.tools).flat().find(r=>r.kind==='reference'&&r.file===rec.file);
+        const ref=rec.kind==='model'&&all(tx).find(r=>r.kind==='reference'&&same(r.file,rec.file));
         if(ref)Object.assign(ref,rec);
-        else await removeFiles(rec);
-      }else if(rec.kind!=='reference')fail('Unrecognized receipt.');
-      list.pop();
-      if(!list.length)delete tx.state.tools[id];
-      tx.save();
+        else for(const file of await removeFiles(rec))kept.push(file+', because it holds files that setup didn\'t put there');
+      }else if(rec.kind==='making')await clear(rec,o);
+      else if(rec.kind==='part'){
+        if(/^\.pab-[0-9a-f]{32}\.part$/.test(path.basename(rec.file))&&fs.lstatSync(rec.file,{throwIfNoEntry:false})?.isFile())fs.unlinkSync(rec.file);
+      }else if(rec.kind!=='reference')fail('Setup can\'t read its own note about this tool, so it left it alone.');
+      tx.drop(id,rec);
     }
-    return result(id,'removed','Setup removed its own files.');
+    return {...result(id,'removed','Removed.'),...(kept.length?{kept}:{})};
   });
   const results=[];
   ordered.forEach(({i},n)=>{results[i]=rows[n]});

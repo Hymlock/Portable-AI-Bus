@@ -45,7 +45,8 @@ const measured={
   node:[36802560,'26.15.1'],git:[75244576,'2.56.1.2'],gh:[15667200,'2.108.0'],
   code:[261851472,'1.151.1'],ff:[264268459,'9.1'],aud:[49823744,'4.0.2'],
   blend:[383569920,'5.3.1'],lms:[674773008,'0.4.32-3'],
-  comfy:[1970315900,'0.50.0'],hear:[147769510,'3d3d5dee'],
+  // Unpacked, with its add-ons and the downloaded package beside it.
+  comfy:[10e9,'0.50.0'],hear:[147769510,'3d3d5dee'],
   // npm registry dist.unpackedSize of the launcher and matching win32-x64 package.
   claude:[328541401+212717,'2.1.358'],codex:[515129975+13706,'0.180.0'],grok:[56736117+31371,'1.0.116']
 };
