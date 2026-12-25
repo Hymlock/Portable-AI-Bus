@@ -126,6 +126,8 @@ async function run() {
     await fs.access(path.join(first, relative));
   }
   let manifest = JSON.parse(await fs.readFile(path.join(first, '.ai-bus', 'install-state.json'), 'utf8'));
+  assert.equal(manifest.extensionVersion, require('../package.json').version);
+  assert.match(await new WorkspaceBus({extension:{packageJSON:{version:'next'}}}).upgradeNotice(first), /Stop its workers/);
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(await fs.readFile(path.join(first, 'CLAUDE.md'), 'utf8'), 'project-owned claude instructions\n');
   assert.equal(await fs.readFile(path.join(first, 'docs', 'ai-plan.md'), 'utf8'), 'project-owned plan\n');

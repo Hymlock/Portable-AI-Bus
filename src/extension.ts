@@ -32,6 +32,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const reminderTracker = new ReminderTracker();
   let reminderTimer: NodeJS.Timeout | undefined;
   let reminderPollActive = false;
+  const checkedVersions = new Set<string>();
   let workflowSync = Promise.resolve();
 
   const refreshStatusBar = async () => {
@@ -43,6 +44,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
     try {
       const root = await bus.getWorkspaceRoot();
+      if (!checkedVersions.has(root) && await bus.isInitialized(root)) {
+        checkedVersions.add(root);
+        const notice = await bus.upgradeNotice(root);
+        if (notice) void vscode.window.showWarningMessage(notice);
+      }
       if (!(await bus.isInitialized(root))) {
         statusBar.text = bus.phaseLabel();
         statusBar.tooltip = 'Portable AI Bus is not initialized in this workspace.';

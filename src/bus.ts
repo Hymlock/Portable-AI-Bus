@@ -38,6 +38,7 @@ type ProvidersConfig = {
 };
 
 type Manifest = {
+  extensionVersion?: string;
   schemaVersion?: 1 | 2;
   installedAt: string;
   installedFiles: string[];
@@ -281,6 +282,7 @@ export class WorkspaceBus {
     await this.updateExcludeFile(paths, [...BASE_EXCLUDE_ENTRIES, ...installedFiles]);
 
     const manifest: Manifest = {
+      extensionVersion: this.context.extension?.packageJSON.version,
       schemaVersion: 2,
       installedAt: new Date().toISOString(),
       installedFiles: Array.from(new Set(installedFiles)).sort(),
@@ -1358,6 +1360,14 @@ export class WorkspaceBus {
       throw new Error(`Missing section: ${heading}`);
     }
     return markdown.replace(pattern, () => block);
+  }
+
+  async upgradeNotice(root: string) {
+    const manifest = await this.readManifest(this.getPaths(root).manifestPath);
+    const installed = manifest?.extensionVersion;
+    if (!manifest || installed === this.context.extension.packageJSON.version) return;
+    return installed ? 'This project uses bus version ' + installed + '. Stop its workers and run Initialize Workspace.'
+      : 'This project has no recorded bus version. Stop its workers and run Initialize Workspace.';
   }
 
   private async readManifest(manifestPath: string) {
