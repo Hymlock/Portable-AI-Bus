@@ -1,3 +1,4 @@
+import { MailboxStore } from './mailbox';
 import { isSeatName } from './seat-name';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -152,6 +153,7 @@ export class ProjectSpecialists{
   const subject='specialist:'+input.id+':artifact:sha256:'+input.artifactSha256+':revision:'+input.revisionSha256;
   const expectedStatement='review:'+input.source+':'+input.recommendation;
   requireValue(e.workId===input.workId&&e.subject===subject&&e.statement===expectedStatement&&e.recordedBy===input.recordedBy&&!e.supersededBy&&!e.invalidateReason&&['verified','untrusted'].includes(e.trust),'evidence_not_current_or_not_bound_to_review');
+  await new MailboxStore(this.root).assertIndependentReviewer(input.workId,input.recordedBy);
   const d:Decision={schemaVersion:1,workspace:this.workspace,specialistId:input.id,revisionSha256:input.revisionSha256,artifactSha256:input.artifactSha256,workId:input.workId,evidenceId:e.id,recordedBy:e.recordedBy,evidenceTrust:e.trust,source:input.source,recommendation:input.recommendation,recordedAt:new Date().toISOString(),authority:'recommendation-only'};
   const dir=directory(this.specialist(input.id)!, 'reviews',true)!;
   const filename=hash(JSON.stringify([d.revisionSha256,d.artifactSha256,d.evidenceId]))+'.json';

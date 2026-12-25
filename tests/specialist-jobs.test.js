@@ -149,3 +149,31 @@ test('shared exact-case seat names: dotted authenticated reviewer actually settl
  }finally{await server.stop();}
  assert.equal(profiles.reviews('critic')[0].recordedBy,'helper.2');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
 });
+
+test('shared independence excludes every indexed maker, including former maker, across review/reward/correction',async t=>{
+ const f=await fixture(t);await f.bus.registerAgents(['former-maker']);
+ const job=await f.jobs.hire({...f.hire,localReviewers:['lead','reviewer','former-maker']});
+ // A synthetic historic assignment/index models actual immutable work provenance;
+ // no stand-in command or producer action is invented by this fixture.
+ const former=await f.bus.send({from:'lead',to:'former-maker',kind:'task',subject:'Earlier task fixture',body:'Earlier assignment'});
+ const dir=path.join(f.root,'.ai-bus','runtime','specialist-jobs');
+ fs.writeFileSync(path.join(dir,'work-'+former.seq+'.job.json'),JSON.stringify({id:'job-a'}));
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha,['former-maker','reviewer']);
+ assert.equal(d.reviewer,'reviewer');
+ assert.deepEqual(new Set(await f.bus.reviewMakerSeats(job.workId)),new Set(['host','former-maker']));
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'host'),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'former-maker'),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.jobs.reassign('job-a','former-maker',true),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'former-maker'}),/only_selected_independent_reviewer/);
+ const e=await f.bus.recordEvidence({agent:'former-maker',workId:job.workId,subject:'specialist:critic:artifact:sha256:'+f.artifactSha+':revision:'+job.revision,statement:'review:relayed-ai:accept'});
+ const {ProjectSpecialists}=require('../dist/project-specialists'),profiles=new ProjectSpecialists(f.root);
+ await assert.rejects(profiles.recordReview({id:'critic',revisionSha256:job.revision,artifactPath:'clip.txt',artifactSha256:f.artifactSha,workId:job.workId,evidenceId:e.id,recordedBy:'former-maker',source:'relayed-ai',recommendation:'accept',confirm:true}),/self_review_or_former_maker_refused/);
+ const assessment={account:'specialist:critic',reviewer:'former-maker',workId:job.workId,evidenceId:e.id,specialistRevision:job.revision,artifactProofId:d.proofId,disposition:'accepted',rubric:f.report.rubric,reason:f.report.reason,lesson:f.report.lesson};
+ await assert.rejects(f.rewards.assess(assessment),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.rewards.award({...assessment,confirm:true}),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.rewards.demerit({...assessment,demeritPoints:5,negativeEvidenceId:crypto.randomUUID()}),/self_review_or_former_maker_refused/);
+ const settled=await f.jobs.review(f.report);assert.equal(settled.status,'settled');
+ await assert.rejects(f.rewards.correct({awardSha256:settled.result.sha256,reviewer:'former-maker',reason:'Fixture correction',confirm:true}),/self_review_or_former_maker_refused/);
+ fs.writeFileSync(path.join(dir,'work-999.job.json'),JSON.stringify({id:'job-a'}));
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'reviewer'),/message #999 does not exist/);
+});

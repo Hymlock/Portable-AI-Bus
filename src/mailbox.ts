@@ -1159,6 +1159,7 @@ export class MailboxStore {
       const work=messagePath?await this.readTolerant(messagePath):undefined;
       if(!work || work.supersededBy || !['task','handoff'].includes(work.kind) || work.to!==record.recordedBy ||
          !(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,work.from,record) || input.agent===record.recordedBy) throw new EvidencePromotionError('artifact requires current assignment and independent issuing reviewer');
+      await this.assertIndependentReviewer(record.workId,input.agent);
       const observation=await observeArtifactDigest(this.paths.root,record,input.agent);
       const currentState=await this.loadState();
       this.assertSeated(currentState,input.agent,'artifact reviewer');
@@ -1167,6 +1168,7 @@ export class MailboxStore {
       const current=latest?await this.readTolerant(latest):undefined;
       if(!current||current.supersededBy||current.from!==work.from||current.to!==work.to||current.kind!==work.kind||!(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,current.from,record))
         throw new EvidencePromotionError('artifact assignment changed during observation');
+      await this.assertIndependentReviewer(record.workId,input.agent);
       return this.evidence.promote(record.id,observation);
     }
     const verifier = await this.observeVerifier(record, input);
@@ -2911,6 +2913,34 @@ export class MailboxStore {
   private async throwIfArchivedUnsafe(seq: number) {
     const index = await this.liveArchiveIndex();
     if (index.has(seq)) throw new Error(`message #${seq} is archived; run "mailbox.js unarchive ${seq}"`);
+  }
+
+  /** A review cannot be independent if the reviewer made any part of this job.
+   * The ordinary task recipient is always included; named jobs additionally bind
+   * their immutable host and every indexed assignment, including archived ones.
+   * A missing or malformed linked work record fails closed. */
+  async reviewMakerSeats(workId:number):Promise<string[]> {
+    if(!Number.isSafeInteger(workId)||workId<1)throw new Error('review_work_required');
+    const work=await this.show(workId);
+    if(work.seq!==workId||!['task','handoff'].includes(work.kind)||!isSeatName(work.to))throw new Error('review_work_required');
+    const makers=new Set([work.to]);
+    const job=(require('./specialist-jobs') as typeof import('./specialist-jobs')).jobMakerProvenance(this.paths.root,workId);
+    if(job){
+      makers.add(job.host);
+      for(const seq of job.workIds){
+        const assignment=seq===workId?work:await this.show(seq);
+        if(assignment.seq!==seq||!['task','handoff'].includes(assignment.kind)||assignment.from!==job.issuer||!isSeatName(assignment.to))
+          throw new Error('invalid_job_maker_provenance');
+        makers.add(assignment.to);
+      }
+    }
+    return [...makers];
+  }
+
+  async assertIndependentReviewer(workId:number,reviewer:string):Promise<void>{
+    const state=await this.loadState();
+    this.assertSeated(state,reviewer,'reviewer');
+    if((await this.reviewMakerSeats(workId)).includes(reviewer))throw new Error('self_review_or_former_maker_refused');
   }
 
   async show(seq: number): Promise<BusMessage & { archivedIn?: string }> {

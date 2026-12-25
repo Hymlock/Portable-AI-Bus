@@ -231,6 +231,7 @@ export class RewardAccounts{
    req(matches.length===1,'current_unarchived_work_required');read(path.join(inbox,matches[0]),4*1024*1024);
    const work=await new MailboxStore(this.root).show(a.workId);
    req(work.seq===a.workId&&['task','handoff'].includes(work.kind)&&!work.archivedIn&&!work.supersededBy&&!work.expiredAt&&roster.seats.includes(work.to)&&work.to!==a.reviewer,'work_not_current_or_independent');
+   await new MailboxStore(this.root).assertIndependentReviewer(a.workId,a.reviewer);
    a.workerSeat=work.to;
    read(path.join(mailbox,'evidence.json'),8*1024*1024);
    const store=new EvidenceStore(this.root),e=await store.get(a.evidenceId),current=await store.current(a.workId,e.subject);
@@ -291,6 +292,7 @@ export class RewardAccounts{
    if(proofSubject){const proof=await store.current(a.workId,proofSubject);req(proof&&proof.id===a.artifactProofId&&proof.trust==='verified'&&!proof.supersededBy&&!proof.invalidateReason,'artifact_proof_changed_before_award');}
    if(negativeSubject&&a.type==='demerit'){const negative=await store.current(a.workId,negativeSubject);req(negative&&negative.id===a.negativeEvidenceId&&negative.trust==='untrusted'&&!negative.invalidateReason&&!negative.supersededBy,'negative_assessment_changed_before_settlement');}
    if(policySha256){const p=this.policies().at(-1);req(p?.sha256===policySha256&&p.policy.active&&(a.type!=='demerit'||p.policy.demeritsEnabled===true),'automatic_reward_policy_changed');}
+   await new MailboxStore(this.root).assertIndependentReviewer(a.workId,a.reviewer);
    return this.append(a,rows);
   });
   return this.afterCommit(result);
@@ -301,6 +303,7 @@ export class RewardAccounts{
    const roster=await this.roster();req(roster.seats.includes(input.reviewer),'registered_reviewer_required');
    const rows=this.entries(),old=rows.find(r=>r.sha256===input.awardSha256)?.entry.event;
    req(old&&old.type!=='correction'&&old.account!=='seat:'+input.reviewer&&old.workerSeat!==input.reviewer&&!rows.some(r=>r.entry.event.type==='correction'&&r.entry.event.reverses===input.awardSha256),'invalid_or_duplicate_correction');
+   await new MailboxStore(this.root).assertIndependentReviewer(old.workId,input.reviewer);
    return this.append({type:'correction',account:old.account,reviewer:input.reviewer,reverses:input.awardSha256,points:-old.points,reason:input.reason},rows);
   });
   return this.afterCommit(result);

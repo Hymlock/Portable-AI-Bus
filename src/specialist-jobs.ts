@@ -77,6 +77,38 @@ export function delegatedArtifactReviewer(root:string,workId:number,reviewer:str
   claim.subject==='artifact:'+d.artifactPath&&claim.statement==='sha256:'+d.artifactSha256&&
   (!specialist||specialist.id===job.profileId&&specialist.revision===job.revision));
 }
+/** Read immutable job work indexes, never infer identity from a message subject.
+ * Current code creates one index; future stand-in operations must append another.
+ * Reject malformed or missing linked provenance rather than forget an earlier maker. */
+export function jobMakerProvenance(root:string,workId:number):{host:string;issuer:string;workIds:number[]}|undefined{
+ const dir=directory(root);if(!dir)return undefined;
+ const index=read<{id:string}>(path.join(dir,'work-'+workId+'.job.json'));
+ if(!index){
+  const tasks=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.task\.json$/.test(n));
+  requireJob(tasks.length<=10000,'job_maker_index_limit');
+  for(const name of tasks){
+   const task=read<{workId:number}>(path.join(dir,name));
+   requireJob(task&&Number.isSafeInteger(task.workId)&&task.workId>0,'invalid_job_maker_provenance');
+   requireJob(task.workId!==workId,'incomplete_job_maker_provenance');
+  }
+  return undefined;
+ }
+ requireJob(Object.keys(index).length===1&&jobKey(index.id),'invalid_job_maker_index');
+ const job=read<Job>(path.join(dir,index.id+'.job.json')),task=read<{workId:number}>(path.join(dir,index.id+'.task.json'));
+ requireJob(job&&job.id===index.id&&seat(job.host)&&seat(job.issuer)&&task&&Number.isSafeInteger(task.workId)&&task.workId>0,'invalid_job_maker_provenance');
+ const names=fs.readdirSync(dir).filter(n=>n.startsWith('work-')&&n.endsWith('.job.json'));
+ requireJob(names.length<=10000,'job_maker_index_limit');
+ const workIds:number[]=[];
+ for(const name of names){
+  const match=/^work-([1-9]\d*)\.job\.json$/.exec(name);
+  requireJob(match&&Number.isSafeInteger(Number(match[1])),'invalid_job_maker_index');
+  const row=read<{id:string}>(path.join(dir,name));
+  requireJob(row&&Object.keys(row).length===1&&jobKey(row.id),'invalid_job_maker_index');
+  if(row.id===job.id)workIds.push(Number(match[1]));
+ }
+ requireJob(workIds.includes(workId)&&workIds.includes(task.workId),'incomplete_job_maker_provenance');
+ return {host:job.host,issuer:job.issuer,workIds};
+}
 export function artifactReviewerAuthorized(root:string,workId:number,reviewer:string,issuer:string,claim:{id:string;subject:string;statement:string;recordedBy:string},specialist?:{id:string;revision:string}):boolean{
  const dir=directory(root);
  if(dir&&read(path.join(dir,'work-'+workId+'.job.json')))return delegatedArtifactReviewer(root,workId,reviewer,claim,specialist);
@@ -147,10 +179,12 @@ export class SpecialistJobs{
    if(existing)return {...existing,status:'review-requested'};
    requireJob(!read(path.join(dir,id+'.review-reserved.json')),'review_send_indeterminate_reconcile');
    const p=new RewardAccounts(this.root).policyStatus().policy;
-   const eligible=state.agents.filter(s=>eligibleReviewer(this.root,s,actor,state.agents,job.localReviewers??builtinLocal,p));
+   const makers=await this.bus.reviewMakerSeats(task.workId);
+   const eligible=state.agents.filter(s=>!makers.includes(s)&&eligibleReviewer(this.root,s,actor,state.agents,job.localReviewers??builtinLocal,p));
    // A baton is decision ownership, not proof of a live worker. No claim of availability.
    const reviewer=eligible.sort((a,b)=>Number(liveSeats.includes(b))-Number(liveSeats.includes(a))||(a===job.issuer?-1:b===job.issuer?1:a.localeCompare(b)))[0];
    if(!reviewer)return {jobId:id,workId:task.workId,status:'pending-independent-reviewer',diagnosis:'no eligible owner-approved local reviewer'};
+   await this.bus.assertIndependentReviewer(task.workId,reviewer);
    write(path.join(dir,id+'.review-reserved.json'),{reviewer,proofId:artifact.proofId});
    const m=await this.bus.send({from:actor,to:reviewer,kind:'note',preserveBaton:true,subject:'Independent specialist review '+id,body:'Review exact artifact '+artifactPath+' SHA256 '+artifactSha256+'. Submit specialist_job_review for job '+id+' with substantive scores, reason and educational lesson. No automatic model starts.'});
    const d:Delegation={jobId:id,workId:task.workId,issuer:job.issuer,host:actor,reviewer,profileId:job.profileId,revision:job.revision,...artifact,reviewRequest:m.seq,reviewerKnownAwake:liveSeats.includes(reviewer)};
@@ -166,6 +200,7 @@ export class SpecialistJobs{
    const proof=await new EvidenceStore(this.root).get(d.proofId);requireJob(proof.trust==='untrusted'&&!proof.verifier,'review_proof_already_observed');
    const state=await this.bus.snapshot(),policy=new RewardAccounts(this.root).policyStatus().policy;
    requireJob(reviewer!==d.reviewer&&eligibleReviewer(this.root,reviewer,d.host,state.agents,job.localReviewers??builtinLocal,policy),'invalid_replacement_reviewer');
+   await this.bus.assertIndependentReviewer(d.workId,reviewer);
    const work=await this.bus.show(d.workId);requireJob(!work.supersededBy&&!work.expiredAt&&!work.archivedIn&&work.from===d.issuer&&work.to===d.host,'current_job_assignment_required');
    const prefix='work-'+d.workId+'-review-',n=fs.readdirSync(dir).filter(n=>n.startsWith(prefix)&&/\d{4}\.json$/.test(n)).length+1;
    requireJob(n<=100,'review_reassignment_limit');
@@ -182,6 +217,7 @@ export class SpecialistJobs{
    const task=read<{workId:number}>(path.join(dir,i.id+'.task.json'));requireJob(task,'job_task_required');
    const d=currentDelegation(dir,task.workId),job=read<Job>(path.join(dir,i.id+'.job.json'));requireJob(d&&job&&d.reviewer===i.reviewer&&i.reviewer!==d.host,'only_selected_independent_reviewer');
    const state=await this.bus.snapshot();requireJob(eligibleReviewer(this.root,i.reviewer,d.host,state.agents,job.localReviewers??builtinLocal,new RewardAccounts(this.root).policyStatus().policy)&&state.agents.includes(d.host),'registered_review_required');
+   await this.bus.assertIndependentReviewer(d.workId,i.reviewer);
    requireJob((await hashProjectArtifact(this.root,d.artifactPath)).sha256===d.artifactSha256,'artifact_changed_before_review');
    const proof=await new EvidenceStore(this.root).get(d.proofId);requireJob(delegatedArtifactReviewer(this.root,d.workId,i.reviewer,proof,{id:d.profileId,revision:d.revision}),'review_delegation_mismatch');
    const policy=new RewardAccounts(this.root).policyStatus().policy;
