@@ -77,7 +77,7 @@ Existing output directories or existing project board policy are never overwritt
 
 ## Pause/revoke
 
-**Both end the activation, and neither can be switched on again.** For a break, stop the connection program and start it again later. New tasks wait. An answer to a task that is older than 24 hours is no longer fetched. Neither one takes back the App's access: see "End it for good" in the [guide](../HUMAN_GUIDE.md).
+**Both end the activation, and neither can be switched on again.** For a break, stop the connection program and start it again later. New tasks wait. The host fetches answers for at most 24 hours after it has accepted a task, even while it is stopped. It also stops after 288 looks, and it can hold a task earlier. Neither one takes back the App's access: see "End it for good" in the [guide](../HUMAN_GUIDE.md).
 
     node dist/relay-activate.js pause --manifest "/private/example-activation/activation.json" --activation-sha256 <current-raw-SHA> --confirm
     node dist/relay-activate.js revoke --manifest "/private/example-activation/activation.json" --activation-sha256 <current-raw-SHA> --confirm

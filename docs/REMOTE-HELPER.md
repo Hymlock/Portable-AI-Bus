@@ -38,8 +38,8 @@ PAB-RELAY/1
 
 kind is one of these:
 - progress: as many as you need, also for the first parts of a long answer, or for "I am waiting for the owner: ..."
-- result: exactly one, as the last. Nothing after it is read.
-- blocked: only if you can't do the task at all. After it, the bus stops looking.
+- result: exactly one, as the last. Send nothing more for this task after it.
+- blocked: only if you can't do the task at all. Send it instead of a result, and nothing more after it.
 
 Limits: 15,000 bytes for each comment. Plain letters and signs are safest. Never edit a comment: post a new one before the result. No passwords or keys. Leave out folders and mail addresses too.
 
@@ -79,7 +79,7 @@ The key is a small file with which your computer proves that it is the bus. Trea
 
 1. Go back to the app's page (**Settings**, **Developer settings**, **GitHub Apps**, **Edit**).
 2. Open **Credentials**, then **Key pairs**, and press **New key**. If you don't see that, look for **Private keys** and **Generate a private key**.
-3. Ask your assistant: "Make a new folder outside all my projects that only my account can open. Move the file from my downloads that ends in .pem into it. Don't open the file, and don't show me what is in it."
+3. Ask your assistant: "Make a new folder outside all my projects that only my account can open. Move the file FILE NAME from my downloads into it. Don't open the file, and don't show me what is in it." For FILE NAME, use the name of the file that you have just downloaded. It ends in `.pem`.
 
 **You see:** the file is gone from your downloads. Never send it to anybody, and keep it out of folders that are copied to the cloud.
 
@@ -133,8 +133,8 @@ An answer is a report, not a fact. Let someone in your project check it.
 
 ## Every day
 
-- **After a restart of the computer,** don't start the bus with the usual command, because that takes the helper's seat away. Ask: "Start the bus again with the remote helper's seat, as OPERATOR.md describes under Known faults. Then give me the line for the connection program."
-- **For a break,** press Ctrl+C in the connection program's window, and start it again later. New tasks wait. An answer to a task that is older than 24 hours is no longer fetched. Don't use the command `pause`: it can't be undone.
+- **After a restart of the computer,** start the bus as usual. The helper keeps its seat. The connection program doesn't start by itself. Ask: "Start the bus again, and check that the remote helper's seat is still listed. Then give me the line for the connection program, as OPERATOR.md describes under The connection to a remote helper."
+- **For a break,** press Ctrl+C in the connection program's window, and start it again later. New tasks wait. The bus fetches answers for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use the command `pause`: it can't be undone.
 
 ## Is it on?
 
@@ -149,7 +149,7 @@ It says whether the helper is on, how many tasks were sent and are waiting, what
 ## End it for good
 
 1. **Take the bus's access away.** On GitHub: your picture, **Settings**, **Applications**, **Installed GitHub Apps**. Beside your bus's app, press **Configure**, then **Uninstall**. If another project uses the same app, don't uninstall it. Under **Repository access**, take out only `helper-mailbox`.
-2. **Close the private page.** Then nothing goes in or out there any more.
+2. **Close the private page.** Then the bus sends nothing there and fetches nothing from it. People and apps that still have access can go on reading and writing there, so do steps 1 and 3 as well.
 3. **End the helper itself.** Stop it in its own program, so that it no longer watches the page. Then remove `helper-mailbox` from the helper's app, or remove its account from the repository. Delete the rule in the helper's program. In Claude Duet: **Settings**, then **Rules**.
 4. **End it on your computer.** Press Ctrl+C in the connection program's window, and type this in the project's folder. Do it before you delete `.ai-bus`.
 
@@ -157,6 +157,6 @@ It says whether the helper is on, how many tasks were sent and are waiting, what
 node .ai-bus/bin/relay-activate.js revoke --root . --confirm
 ```
 
-**Has it ended?** The app can no longer open the repository, the page says **Closed**, and the command under "Is it on?" says that the activation has ended. What you sent before stays where it is: on the page, in the notification mails, and with the helper's company. Deleting the repository removes the page, but no copies.
+**Has it ended?** The app can no longer open the repository, the page says **Closed**, and the command under "Is it on?" says that the activation has ended. What you sent before stays where it is: on the page, in any notification mails that GitHub sent, and with the helper's company. Deleting the repository removes the page, but no copies.
 
 For assistants and developers: [activation](RELAY-ACTIVATE.md), [mailbox](REMOTE-RELAY.md), [app and key](REMOTE-RELAY-TOKEN.md), [tasks](RELAY-DISPATCH.md), [connection program](REMOTE-HOST.md).
