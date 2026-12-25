@@ -77,3 +77,37 @@ test('operator replacement revokes first unanswered reviewer; new reviewer settl
  await assert.rejects(f.jobs.review({...f.report,reviewer:'lead'}),/only_selected_independent_reviewer/);
  assert.equal((await f.jobs.review(f.report)).status,'settled');await assert.rejects(f.jobs.reassign('job-a','lead',true),/review_already_answered/);
 });
+
+test('hand-enrolled linked account may be hired with new role, balance and revoked link retained',async t=>{
+ const f=await fixture(t,['reviewer']);const {ProjectSpecialists}=require('../dist/project-specialists');
+ const specialists=new ProjectSpecialists(f.root);
+ const original=specialists.enrollMemoryless({id:'critic',name:'Cinema Critic',role:'Original project review role.',authority:'review-recommendation'},true);
+ const work=await f.bus.send({from:'reviewer',to:'host',kind:'task',subject:'Manual work',body:'Review the original fixture.'});
+ const proof=await f.bus.recordEvidence({agent:'host',workId:work.seq,subject:'artifact:clip.txt',statement:'sha256:'+f.artifactSha});
+ await new Promise(r=>setTimeout(r,10));
+ await f.bus.promoteEvidence({agent:'reviewer',id:proof.id,kind:'artifact-digest'});
+ const e=await f.bus.recordEvidence({agent:'reviewer',workId:work.seq,subject:'specialist:critic:artifact:sha256:'+f.artifactSha+':revision:'+original.sha256,statement:'review:relayed-ai:accept'});
+ await f.rewards.assess({account:'specialist:critic',reviewer:'reviewer',workId:work.seq,evidenceId:e.id,specialistRevision:original.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:f.report.rubric,reason:f.report.reason,lesson:f.report.lesson});
+ assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+ await f.talent.linkProject('cinema-critic',f.root,'critic',true);
+ const first=await f.jobs.hire(f.hire);assert.notEqual(first.revision,original.sha256);assert.equal(first.talentLinkStatus,'already-linked');
+ assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+ f.talent.revokeProjectLink(f.root,'critic',true);
+ const second=await f.jobs.hire({...f.hire,id:'job-b',role:'Next scene timing review.'});
+ assert.equal(second.talentLinkStatus,'revoked-preserved');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+});
+test('unlinked roles and reserved IDs refuse; linked memory/restart snapshot retained without disk reread',async t=>{
+ const f=await fixture(t);const {ProjectSpecialists}=require('../dist/project-specialists');const specialists=new ProjectSpecialists(f.root);
+ specialists.enrollMemoryless({id:'critic',name:'Cinema Critic',role:'Original hand-enrolled role.',authority:'review-recommendation'},true);
+ await assert.rejects(f.jobs.hire(f.hire),/existing_specialist_profile_conflict/);
+ await assert.rejects(f.jobs.hire({...f.hire,id:'work-1'}),/invalid_job_id/);
+ const memory='original approved private snapshot';fs.writeFileSync(path.join(f.root,'memory.txt'),memory);
+ const raw=JSON.stringify({id:'memory-critic',name:'Cinema Critic',role:'Protected existing role.',authority:'review-recommendation',restartTemplate:'Use original context.',memory:{path:'memory.txt',sha256:hash(memory)}});
+ fs.writeFileSync(path.join(f.root,'profile.json'),raw);specialists.enroll('profile.json',hash(raw),null,true);
+ await f.talent.linkProject('cinema-critic',f.root,'memory-critic',true);
+ fs.writeFileSync(path.join(f.root,'memory.txt'),'changed on disk - not approved');
+ const job=await f.jobs.hire({...f.hire,id:'job-memory',profileId:'memory-critic'});
+ const snap=specialists.rehydrate('memory-critic',job.revision);assert.equal(snap.restartTemplate,'Use original context.');assert.equal(snap.memory,memory);
+ assert.deepEqual(specialists.show('memory-critic').memory,{path:'memory.txt',sha256:hash(memory)});
+ const mail=await f.bus.show(job.workId);assert.ok(!mail.body.includes(memory)&&!mail.body.includes('Use original context.')&&!mail.body.includes('memory.txt'));
+});

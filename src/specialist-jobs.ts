@@ -34,6 +34,7 @@ function write(file:string,val:unknown){
  const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(val)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
 function same(a:unknown,b:unknown){return digest(a)===digest(b);}
+const jobKey=(x:unknown):x is string=>key(x)&&!/^work-\d+$/.test(x);
 // Review delegation is append-only. A reservation holds after uncertain mail delivery.
 function currentDelegation(dir:string,workId:number):Delegation|undefined{
  let current=read<Delegation>(path.join(dir,'work-'+workId+'.json'));if(!current)return undefined;
@@ -65,7 +66,7 @@ function eligibleReviewer(root:string,reviewer:string,host:string,agents:string[
 export function delegatedArtifactReviewer(root:string,workId:number,reviewer:string,claim:{id:string;subject:string;statement:string;recordedBy:string},specialist?:{id:string;revision:string}):boolean{
  const dir=directory(root);if(!dir)return false;
  const d=currentDelegation(dir,workId);if(!d)return false;
- requireJob(key(d.jobId),'invalid_specialist_job_receipt');
+ requireJob(jobKey(d.jobId),'invalid_specialist_job_receipt');
  const job=read<Job>(path.join(dir,d.jobId+'.job.json'));
  const task=read<{workId:number}>(path.join(dir,d.jobId+'.task.json'));
  const handoff=read<{artifactPath:string;artifactSha256:string;proofId:string}>(path.join(dir,d.jobId+'.artifact.json'));
@@ -83,7 +84,7 @@ export function artifactReviewerAuthorized(root:string,workId:number,reviewer:st
 export class SpecialistJobs{
  readonly root:string;private bus:MailboxStore;
  constructor(root:string,private talent=new TalentDirectory()){this.root=fs.realpathSync(root);this.bus=new MailboxStore(this.root);}
- private async locked<T>(id:string,fn:(dir:string)=>Promise<T>){requireJob(key(id),'invalid_job_id');const dir=directory(this.root,true)!;
+ private async locked<T>(id:string,fn:(dir:string)=>Promise<T>){requireJob(jobKey(id),'invalid_job_id');const dir=directory(this.root,true)!;
   const lock=path.join(dir,id+'.lock');write(lock,{pid:process.pid});try{return await fn(dir);}finally{fs.unlinkSync(lock);}
  }
  async hire(i:{id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];confirm:boolean}){
@@ -105,11 +106,11 @@ export class SpecialistJobs{
    if(job){requireJob(job.talentId===i.talentId&&job.profileId===i.profileId&&job.issuer===i.issuer&&job.host===i.host&&job.role===i.role&&(i.localReviewers===undefined||same(job.localReviewers??locals,locals)),'job_hire_conflict');}
    else{
     let revision=existing?specialists.show(i.profileId):specialists.enrollMemoryless(profile,true);
-    if(!same(revision.record.profile,profile)){
+    if(existing){
      const paths=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.job\.json$/.test(n)&&!/^work-\d+\.job\.json$/.test(n));requireJob(paths.length<=10000,'job_history_limit');
      const prior=paths.map(n=>read<Job>(path.join(dir,n))).find(j=>j?.profileId===i.profileId&&j.talentId===i.talentId&&j.revision===revision.sha256);
-     requireJob(prior&&!revision.record.profile.memory&&!revision.record.profile.restartTemplate,'existing_specialist_profile_conflict');
-     revision=specialists.enrollMemoryless(profile,true,revision.sha256);
+     requireJob(prior||this.talent.projectLinkMatches(i.talentId,this.root,i.profileId),'existing_specialist_profile_conflict');
+     revision=specialists.reviseJobRole(i.profileId,revision.sha256,profile.role,true);
     }
     const accounts=new RewardAccounts(this.root);
     let policy=accounts.policyStatus();

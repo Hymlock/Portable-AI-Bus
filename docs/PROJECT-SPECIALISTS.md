@@ -86,3 +86,12 @@ remains after a process stops, verify process death and review current
 reservation, mailbox messages, proof and settlement receipts manually;
 do not auto-remove locks or replay ambiguous sends. A missing send receipt
 requires operator reconciliation rather than duplicate dispatch.
+
+Existing hand-enrolled profiles may be hired and revised only if
+their exact project account is already linked to the same owner-local talent
+(active or revoked) or a prior job pins the existing revision and talent.
+Existing credit balance and revoked link state remain intact. An unlinked
+existing profile is not silently adopted. Only role text changes. The existing verified memory snapshot (path, hash,
+and stored content) and restart template are copied exactly, without re-reading
+the live memory file or placing either in job mail. Existing authority remains
+unchanged; advisory-only profiles cannot become reviewers through a job hire. Job IDs work-<number> are reserved for work index receipts.

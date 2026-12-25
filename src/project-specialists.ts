@@ -104,6 +104,19 @@ export class ProjectSpecialists{
   requireValue(!p.memory&&!p.restartTemplate,'memoryless_profile_required');
   return this.enrollValidated(p,hash(Buffer.from(JSON.stringify(p))),previousSha256);
  }
+ /** Role-only revision for an owner-approved job. Copy the already verified
+  * stored snapshot, never re-read its mutable source file or expose contents. */
+ reviseJobRole(id:string,expectedSha256:string,role:string,confirm:boolean){
+  requireValue(confirm===true&&digest(expectedSha256),'operator_approval_required');
+  const rows=this.revisions(id),prior=rows.at(-1);
+  requireValue(prior&&prior.sha256===expectedSha256&&rows.length<MAX_REVISIONS,'specialist_revision_changed');
+  requireValue(prior.record.profile.authority==='review-recommendation','review_authority_not_approved');
+  const profile=parseProfile({...prior.record.profile,role});
+  if(profile.role===prior.record.profile.role)return this.show(id);
+  const record:Revision={schemaVersion:1,workspace:this.workspace,revision:rows.length+1,previousSha256:prior.sha256,approvedAt:new Date().toISOString(),profileSha256:hash(Buffer.from(JSON.stringify(profile))),profile,...(prior.record.memory?{memory:{...prior.record.memory}}:{})};
+  emit(path.join(this.specialist(id,true)!,'revision-'+String(record.revision).padStart(4,'0')+'.json'),record);
+  return this.show(id);
+ }
  private enrollValidated(p:Profile,profileSha256:string,previousSha256:string|null){
   const rows=this.revisions(p.id);requireValue((rows.at(-1)?.sha256??null)===previousSha256&&rows.length<MAX_REVISIONS,'specialist_revision_changed');
   let memory:Revision['memory'];

@@ -190,9 +190,16 @@ export class TalentDirectory{
    const record:Source={key,talentId,...reputation};
    if(prior){
     need(prior.talentId===talentId,'talent_project_account_already_linked');
-    need(prior.ledgerGenerationSha256===record.ledgerGenerationSha256||(prior.ledgerSequence===0&&record.ledgerSequence>0),'talent_source_generation_changed_reconcile');
+    // A linked zero-credit profile can predate the first policy/ledger initialization.
+    // Accept only the exact workspace-specific uninitialized sentinel to the first
+    // empty ledger generation, with no invented assessments or changed aggregates.
+    const sentinel=hash('uninitialized:'+credentialWorkspaceKey(root));
+    const firstEmpty=prior.ledgerSequence===0&&record.ledgerSequence===0&&prior.ledgerGenerationSha256===sentinel&&record.ledgerGenerationSha256!==sentinel&&
+      prior.ledgerSha256===hash('empty:'+sentinel)&&record.ledgerSha256===hash('empty:'+record.ledgerGenerationSha256)&&
+      same({...prior,ledgerGenerationSha256:record.ledgerGenerationSha256,ledgerSha256:record.ledgerSha256},record);
+    need(prior.ledgerGenerationSha256===record.ledgerGenerationSha256||(prior.ledgerSequence===0&&record.ledgerSequence>0)||firstEmpty,'talent_source_generation_changed_reconcile');
     need(record.ledgerSequence>=prior.ledgerSequence,'talent_source_rollback_detected');
-    if(record.ledgerSequence===prior.ledgerSequence){
+    if(record.ledgerSequence===prior.ledgerSequence&&!firstEmpty){
      need(same(prior,record),'talent_source_receipt_conflict');
      return{status:'unchanged',...aggregate(this.find(db,talentId),db.sources)};
     }
@@ -225,6 +232,18 @@ export class TalentDirectory{
   const bytes=read(file,4096),value=obj(JSON.parse(bytes.toString('utf8')));
   need(exact(value,['version','workspace','profileId','talentId','activationId'])&&value.version===1&&value.workspace===credentialWorkspaceKey(root)&&value.profileId===profileId&&slug(value.talentId)&&typeof value.activationId==='string'&&/^[a-f0-9-]{36}$/.test(value.activationId),'talent_link_invalid_policy');
   return{value:value as ProjectLink,sha:hash(bytes)};
+ }
+ /** Read-only identity check; revoked links retain the original account binding. */
+ projectLinkMatches(talentId:string,projectRoot:string,profileId:string):boolean{
+  need(path.isAbsolute(projectRoot)&&slug(profileId)&&slug(talentId),'talent_link_invalid_profile');
+  const root=realDir(projectRoot),key=this.accountKey(root,profileId);
+  return this.transact(db=>{
+   this.find(db,talentId);
+   const pin=db.links?.find(x=>x.key===key),local=this.readLink(root,profileId);
+   if(!pin&&!local)return false;
+   need(pin&&local&&local.sha===pin.policySha256&&local.value.talentId===pin.talentId,'talent_link_policy_conflict');
+   return pin.talentId===talentId;
+  });
  }
  /** Owner approves a single exact project/account link; later verified payouts reuse it. */
  async linkProject(talentId:string,projectRoot:string,profileId:string,confirmed:boolean,preserveRevoked=false){
