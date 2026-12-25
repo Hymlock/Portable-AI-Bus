@@ -29,7 +29,9 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said.
 
-Then name the seat that may start it, in `.ai-bus/capabilities.json`:
+Until a seat is named, nobody can turn it on from this bus; `off` and `status` work for every seat.
+To name one, put it in `allowedSeats` of `joint-voice.on` in `.ai-bus/capabilities.json`. Name
+exactly one, and on one bus only if several buses share a PC:
 
 ```json
 "id": "joint-voice.on",

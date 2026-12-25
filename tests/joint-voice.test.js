@@ -16,7 +16,13 @@ fs.mkdirSync(state, { recursive: true });
 fs.appendFileSync(path.join(state, 'calls.txt'), command + '\\n');
 const mode = fs.existsSync(path.join(state, 'mode')) ? fs.readFileSync(path.join(state, 'mode'), 'utf8') : '';
 if (command === 'on' && mode === 'hang') setInterval(() => {}, 1000);
-else if (command === 'on') {
+else if (command === 'on' && mode === 'slow') {
+  const busy = path.join(state, 'starting'), cancel = path.join(state, 'cancel'); fs.writeFileSync(busy, '');
+  setInterval(() => { if (fs.existsSync(cancel)) { fs.rmSync(busy); console.log('Turned off while starting.'); process.exit(1); } }, 20);
+} else if (command !== 'on' && fs.existsSync(path.join(state, 'starting'))) {
+  if (command === 'status') { console.log('Starting.'); process.exit(1); }
+  setInterval(() => { if (!fs.existsSync(path.join(state, 'starting'))) { console.log('Off. All sound is back.'); process.exit(0); } }, 20);
+} else if (command === 'on') {
   if (fs.existsSync(mark)) { console.log('It is already on.'); process.exit(1); }
   // Keeps the output pipes, as a careless helper might.
   const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { detached: true, stdio: 'inherit' });
@@ -114,13 +120,35 @@ test('wrong settings are explained and start nothing', async (t) => {
 });
 
 test('off still reaches the helper when the settings file is gone', async (t) => {
-  const { root, helper, state, ask } = await setup(t);
-  await fs.writeFile(path.join(helper, 'helper', 'bridge.mjs'),
-    "import fs from 'node:fs'; const a = process.argv, dir = a[a.indexOf('--dir') + 1]; fs.writeFileSync(dir + '/bridge.txt', a[2]); try { process.kill(Number(fs.readFileSync(dir + '/on', 'utf8'))); } catch {} console.log('Off. All sound is back.');");
+  const { root, ask, calls } = await setup(t);
   await ask('on');
   await fs.rm(path.join(root, '.ai-bus', 'joint-voice.json'));
+  assert.equal((await ask('status')).text, 'On.');
   assert.deepEqual(await ask('off'), { code: 0, text: 'Off. All sound is back.' });
-  assert.equal(await fs.readFile(path.join(state, 'bridge.txt'), 'utf8'), 'off');
+  assert.deepEqual(await calls(), ['on', 'status', 'off']);
+});
+
+test('off from another bus, without settings, stops a start that is still under way', async (t) => {
+  const { root, state, ask, calls } = await setup(t);
+  await fs.mkdir(state);
+  await fs.writeFile(path.join(state, 'mode'), 'slow');
+  const other = path.join(root, 'other-bus');
+  await fs.mkdir(path.join(other, '.ai-bus'), { recursive: true });
+  const starting = ask('on');
+  while ((await calls()).length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await ask('status', { root: other })).text, 'Starting.');
+  assert.match((await ask('off', { root: other })).text, /off\. All sound is back/i);
+  assert.deepEqual(await starting, { code: 1, text: 'Turned off while starting.' });
+});
+
+test('off says that it is not sure when the program it must ask is gone', async (t) => {
+  const { root, state, ask } = await setup(t, null);
+  await fs.mkdir(state);
+  await fs.writeFile(path.join(state, 'python.json'), JSON.stringify({ python: path.join(root, 'gone.exe') }));
+  const off = await ask('off');
+  assert.equal(off.code, 1);
+  assert.match(off.text, /asked to stop.*could not be checked/);
+  assert.ok((await fs.readdir(state)).includes('cancel'));
 });
 
 test('other systems and a bus without the files say so instead of failing', async (t) => {

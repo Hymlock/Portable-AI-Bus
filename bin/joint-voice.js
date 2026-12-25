@@ -16,6 +16,7 @@ const { spawn } = require('node:child_process');
 
 const LIMIT_MS = { on: 130_000, off: 75_000, status: 40_000 };
 const MAX_OUTPUT = 16 * 1024;
+const PYTHON = 'python.json'; // in the state folder: which Python the last "on" used
 
 const say = (code, text) => ({ code, text });
 
@@ -98,30 +99,56 @@ async function jointVoice(command, options = {}) {
   if (!isFile(entry)) {
     return command === 'on' ? say(1, 'Not started. The joint voice files are not installed.') : say(0, 'Off. The joint voice files are not installed.');
   }
+  // Asked before anything that can fail, and for every bus: a start that is still under way sees it too.
+  if (command === 'off') signalStop(state);
   const file = path.join(root, '.ai-bus', 'joint-voice.json');
   const settings = readSettings(file);
-  if (!settings.value) {
-    if (command === 'on') {
+  if (command === 'on') {
+    if (!settings.value) {
       return say(1, 'Not started. ' + (settings.missing
         ? 'Joint voice is off by default. The owner turns it on by writing .ai-bus/joint-voice.json; see docs/JOINT-VOICE.md.'
         : settings.problem));
     }
-    // The settings may have been moved while the helper runs. Off must work all the same.
-    const bridge = path.join(helper, 'helper', 'bridge.mjs');
-    if (!isDirectory(state)) return say(0, 'Off. It has not been used on this PC.');
-    const result = await run(process.execPath, [bridge, command, '--dir', state], helper, limits[command]);
-    return report(command, result);
+    try { rememberPython(state, settings.value.python); } catch (error) {
+      return say(1, `Not started. Its folder can't be written (${error.code}).`);
+    }
   }
-
-  const args = [entry, command, '--config', file, '--dir', state];
-  const result = await run(settings.value.python, args, helper, limits[command]);
+  // "off" and "status" must work from a bus without settings, or after they were moved. Only the
+  // voice program itself knows about a start that is still under way, so it is always the one asked.
+  const python = settings.value?.python ?? rememberedPython(state);
+  if (!python) {
+    if (!fs.existsSync(path.join(state, PYTHON))) return say(0, 'Off. It has not been used on this PC.');
+    return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python is gone. Please check the Windows volume mixer.`);
+  }
+  const ask = (what) => run(python, [entry, what, '--config', file, '--dir', state], helper, limits[what]);
+  const result = await ask(command);
   if (command === 'on' && (result.timedOut || result.failed)) {
     // Never leave a half-started helper behind.
-    const undo = result.timedOut ? await run(settings.value.python, [entry, 'off', '--config', file, '--dir', state], helper, limits.off) : null;
+    const undo = result.timedOut ? await ask('off') : null;
     const reason = result.timedOut ? 'It did not say it was on in time.' : `Python could not be started (${result.failed}).`;
     return say(1, ['Not started.', reason, undo ? `Turning it off again: ${undo.output || 'no answer; check the Windows volume mixer.'}` : ''].filter(Boolean).join(' '));
   }
   return report(command, result);
+}
+
+// The voice program ends, or doesn't finish starting, as soon as it sees these two files.
+function signalStop(state) {
+  if (!isDirectory(state)) return;
+  for (const name of ['cancel', 'stop']) try { fs.writeFileSync(path.join(state, name), ''); } catch { /* it is asked directly as well */ }
+}
+
+function rememberPython(state, python) {
+  fs.mkdirSync(state, { recursive: true });
+  const file = path.join(state, PYTHON);
+  fs.writeFileSync(file + '.new', JSON.stringify({ python }));
+  fs.renameSync(file + '.new', file);
+}
+
+function rememberedPython(state) {
+  try {
+    const { python } = JSON.parse(fs.readFileSync(path.join(state, PYTHON), 'utf8'));
+    return typeof python === 'string' && path.isAbsolute(python) && isFile(python) ? python : null;
+  } catch { return null; }
 }
 
 function report(command, result) {
