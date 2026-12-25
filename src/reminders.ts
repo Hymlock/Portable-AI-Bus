@@ -20,13 +20,12 @@ export class ReminderTracker {
     };
     const prior = this.previous.get(workspaceRoot);
     this.previous.set(workspaceRoot, normalized);
-    if (!prior) return { unreadAgents: [], staleSeats: [] };
     return {
       unreadAgents: Object.entries(normalized.unread)
-        .filter(([agent, count]) => count > 0 && (normalized.newestUnreadSeq[agent] ?? 0) > (prior.newestUnreadSeq[agent] ?? 0))
+        .filter(([agent, count]) => count > 0 && (normalized.newestUnreadSeq[agent] ?? 0) > (prior?.newestUnreadSeq[agent] ?? 0))   // the first look reports mail that was already waiting
         .map(([agent, count]) => ({ agent, count }))
         .sort((left, right) => left.agent.localeCompare(right.agent)),
-      staleSeats: normalized.staleSeats.filter((seat) => !prior.staleSeats.includes(seat))
+      staleSeats: normalized.staleSeats.filter((seat) => prior && !prior.staleSeats.includes(seat))
     };
   }
 

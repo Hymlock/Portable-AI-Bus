@@ -62,7 +62,9 @@ node .ai-bus/bin/mailbox.js complete-goal --agent operator --summary "Export wor
 node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
 ```
 
-This prints one line. The parts that matter most:
+This prints one line. You don't have to learn it. If it contains `HALTED`, `SPENT-SEAT` or `DEAD-SEAT`, something may need you, and "When something seems stuck" below says what to do. Otherwise you can leave the assistants alone. Two words come up often: a "seat" is one assistant's place on the bus, and the "baton" shows whose turn it is.
+
+The parts that matter most:
 
 | You see | It means |
 |---|---|
@@ -97,7 +99,11 @@ node .ai-bus/bin/mailbox.js resume
 
 **End for today:** pause first, wait until nobody is in the middle of something, then shut down your computer as usual. Programs that an assistant started itself may still be running, so ask about them too. Goals, messages and reservations are saved.
 
-**Stop at once:** a pause is not enough if a worker is doing something you don't want. End the bus's supervisor first, because it would start the worker again. Then end that worker and the assistant's program that it started. Your assistant can find exactly these programs for this project. Don't end every Node program on the computer, because others may belong to something else. **Stop Harness** in VS Code ends only a server that this window started, not the workers. If you can't find the right program, save your other work and restart the computer. A remote helper works somewhere else, so none of this stops it. Its connection on your computer is a program of its own that you end separately.
+**Stop at once:** if an assistant is doing something that you don't want, save your own open work and restart the computer. That ends everything the bus was running here.
+
+If you have a little more time, tell the assistant in your chat window: "End the bus for this project now. First the supervisor, which is the program that restarts the workers. Then the workers and everything they started. Leave all other programs alone, and tell me when it is done." A pause is not enough for this, and **Stop Harness** in VS Code ends only a server that this window started, not the workers.
+
+A remote helper works on another computer, so neither of these stops it. Its connection on your computer is a program of its own. Ask your assistant to end that one too.
 
 **Remove the bus from a project:** this deletes things for good, so check that you are in the right project folder and do it in this order.
 

@@ -26,7 +26,9 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 
 ### With VS Code
 
-Take the `.vsix` file from this repository's Releases page if there is one, or build it from a copy of this repository:
+Look on this project's GitHub page under "Releases" for a file whose name ends in `.vsix`. That file is the extension. Download it, open the Extensions view in VS Code, choose "Install from VSIX" in the menu with the three dots, and pick the file.
+
+If there is no such file, press the green "Code" button on the same page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type these three lines:
 
 ```bash
 npm ci
@@ -36,9 +38,11 @@ code --install-extension portable-ai-bus-0.8.2.vsix
 
 Open your project in VS Code, trust the folder, and run **Portable AI Bus: Initialize Workspace** from the Command Palette. This creates a `.ai-bus` folder and instruction files for the assistants. Instruction files that you wrote yourself are kept. Files that the bus made, and that nobody changed, can be updated.
 
+Your project is now ready, but no assistant is working yet. The section "Start, restart and pause" below starts them with one command.
+
 ### Without VS Code
 
-First add `.ai-bus/` to your project's `.gitignore`, because that folder holds private messages. Then, in a copy of this repository:
+First add `.ai-bus/` to your project's `.gitignore`, because that folder holds private messages. Then get a copy of this repository: press the green "Code" button on its GitHub page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type:
 
 ```bash
 npm ci
@@ -48,7 +52,7 @@ node scripts/bus-up.js --root "path/to/your/project" --console claude
 
 This prepares the project and starts the bus in one step. It doesn't create the instruction files, so tell the assistant in your chat window to use the bus in this project.
 
-In this setup, the commands below that start with `.ai-bus/scripts` run from this repository's `scripts` folder instead, with your project after `--root`. Those under `.ai-bus/bin` stay the same.
+If you installed without VS Code, type the later commands in the folder where you unpacked the bus, and change two things: leave out `.ai-bus/` in front of `scripts`, and write your project's folder instead of the dot after `--root`. For example, `node .ai-bus/scripts/bus-restart.js --root . --console claude` becomes `node scripts/bus-restart.js --root "path/to/your/project" --console claude`. Commands that contain `.ai-bus/bin` stay as they are, and you type those in your project's folder.
 
 ## Start, restart and pause
 
