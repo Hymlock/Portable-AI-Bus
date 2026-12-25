@@ -2,7 +2,7 @@
 
 Thank you for helping. You don't need Claude, Codex, Grok or any other paid assistant, and nothing here costs money. The names "claude" and "codex" below are only names. A small test program answers in their place.
 
-Everything happens in one new folder, `bus-test`, in your home folder. At the end you delete it. The bus also makes a folder `.portable-ai-bus` beside it for its keys. If you already use the bus, leave that folder alone.
+Everything happens in a uniquely named disposable folder in your home folder. Keep the same terminal open: its `test_dir` variable identifies this run only. If you already use the bus, leave your shared `.portable-ai-bus` folder alone. Cleanup is optional.
 
 **What you need**
 
@@ -23,10 +23,10 @@ You should see `v22` or a higher number.
 **2. Make the test folder and go there**
 
 ```bash
-mkdir ~/bus-test && mkdir ~/"bus-test/my project" && cd ~/bus-test
+test_dir=$(mktemp -d "$HOME/bus-test.XXXXXXXX") && mkdir "$test_dir/my project" && cd "$test_dir" && printf 'Test folder: %s\n' "$test_dir"
 ```
 
-Nothing appears. Stay in this folder for all steps. If you see "File exists", you already have a folder with this name. Then stop, because the last step deletes `bus-test`. Give your own folder another name first.
+The command prints the new folder. Stay in that folder and terminal for all steps. If creation fails, stop; do not reuse a folder that already exists. If you close this terminal, do not run the process-check commands until you have identified the exact folder used for this test.
 
 **3. Get the bus**
 
@@ -84,27 +84,28 @@ node bus/scripts/bus-restart.js --root "my project" --console claude --brains co
 
 You should see a line that begins with `restart      verified`. Then do steps 6 and 7 once more. The old answer is still there, and a new one has come.
 
-**10. Let it crash, and start it again**
-
-```bash
-pkill -KILL -f "bus-test/my project"
-```
-
-Nothing appears. Then do step 5 once more. You should see the same three lines with `started`, and no line with "FAILED".
-
-**11. End it**
+**10. End it normally**
 
 ```bash
 node bus/scripts/bus-restart.js --root "my project" --stop-only
 ```
 
-**12. Check that nothing is left**
+**11. Check that nothing is left**
 
 ```bash
-ps -ww -eo args= | grep -c "[b]us-test/my project"
+if [ -n "${test_dir:-}" ] && [ "$PWD" = "$test_dir" ]; then
+  ps_snapshot=$(ps -ww -eo pid=,args=)
+  printf '%s\n' "$ps_snapshot" | grep -F -- "$test_dir/my project"
+else
+  printf 'Stop: return to the original test folder and terminal.\n'
+fi
 ```
 
-You should see `0`.
+No matching process line is expected. This check takes a snapshot before filtering so the filter itself is not counted. If anything is listed, examine the exact command lines; do not proceed to cleanup until you know the test's programs have ended.
+
+## Optional: deliberate crash recovery
+
+This is separate from the ordinary start/restart/stop test. Only do it in the disposable test project while no other work is running there. Start the bus again using step 5. Use step 11's process listing to identify the test's supervisor, worker and server by their exact test folder and process IDs. If you are comfortable with process management, stop only those verified test processes (supervisor first) using each exact numeric PID. Never use a broad process-name match. Then do step 5 again and check that it restarts and retains its messages. End it using step 10 and confirm step 11 has no matches. If you're uncertain about any process, skip this optional test.
 
 ## Report
 
@@ -122,10 +123,14 @@ Open a new issue at https://github.com/Hymlock/Portable-AI-Bus/issues, choose "T
 
 ## Clean up
 
-After step 12 shows `0`:
+After step 11 shows no matching process lines, keep the report if you want it. You may leave the test folder in place. To remove it, print its exact path:
 
 ```bash
-rm -rf ~/bus-test
+if [ -n "${test_dir:-}" ] && [ "$PWD" = "$test_dir" ]; then
+  printf 'Disposable folder for manual removal: %s\n' "$test_dir"
+else
+  printf 'Stop: identify the exact original test folder first.\n'
+fi
 ```
 
-If it doesn't show `0`, restart the computer first.
+Leave the folder, then use your file manager to remove only that printed disposable folder after checking its contents. Do not delete another test folder or the shared `.portable-ai-bus` directory. If any test process remains, resolve that first and leave the files in place.
