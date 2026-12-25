@@ -340,7 +340,7 @@ async function stopExactProcesses(processes, timeoutMs = 15_000, { platform = pr
   for (const item of owned) {
     if (platform === 'win32') {
       const stopped = spawnSync('taskkill', ['/PID', String(item.pid), '/T', '/F'], {
-        encoding: 'utf8', windowsHide: true
+        encoding: 'utf8', windowsHide: true, timeout: 20_000
       });
       if (stopped.status !== 0 && !/not found|no running instance/i.test(`${stopped.stdout}\n${stopped.stderr}`)) {
         throw new Error(`Failed to stop exact Bus process tree ${item.pid}: ${(stopped.stderr || stopped.stdout).trim()}`);

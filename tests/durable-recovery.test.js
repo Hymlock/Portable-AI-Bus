@@ -77,13 +77,13 @@ test('crash boundary: a restart does not repeat an action whose durable receipt 
     }; }
   };
 
-  await runBrain({ seat: 'codex', bus: client, brain: createAgentBrain({ seat: 'codex', provider: planProvider(), maxRounds: 1 }), maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', bus: client, brain: createAgentBrain({ seat: 'codex', provider: planProvider(), maxRounds: 1 }), maxWakes: 1 });
   const checkpoint = await store.openRecoveryFor('codex');
   assert.equal(checkpoint.workId, source.seq);
   assert.equal(checkpoint.actionReceipts.length, 1);
   assert.equal(effects, 1);
 
-  await runBrain({ seat: 'codex', bus: client, brain: createAgentBrain({ seat: 'codex', provider: planProvider(), maxRounds: 1 }), maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', bus: client, brain: createAgentBrain({ seat: 'codex', provider: planProvider(), maxRounds: 1 }), maxWakes: 1 });
   assert.equal(effects, 1, 'the restarted provider replay must be suppressed by the mailbox receipt');
 });
 
@@ -124,14 +124,14 @@ test('restart after done:false recovers the exact note without resending the bri
   const client = recoveryClient(store);
   const note = 'resume from the durable verification boundary';
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async () => ({ done: false, note })),
     maxWakes: 1
   });
 
   let recovered;
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async (context) => {
       recovered = context;
@@ -154,12 +154,12 @@ test('completion remains closed through two later runner restarts', async (t) =>
   const client = recoveryClient(store);
   await store.send({ from: 'claude', to: 'codex', kind: 'task', subject: 'done', body: 'reach a terminal state' });
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async () => ({ done: false, note: 'unfinished before done' })),
     maxWakes: 1
   });
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async () => ({ done: true })),
     maxWakes: 1
@@ -168,7 +168,7 @@ test('completion remains closed through two later runner restarts', async (t) =>
 
   const restartContexts = [];
   for (let restart = 0; restart < 2; restart += 1) {
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'codex', bus: client,
       brain: scriptedBrain(async (context) => {
         restartContexts.push(context);
@@ -197,12 +197,12 @@ test('exhaustion retains the checkpoint so credits returning can resume', async 
     subject: 'exhausted', body: 'reach a terminal state'
   });
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async () => ({ done: false, note: 'unfinished before exhausted' })),
     maxWakes: 1
   });
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: scriptedBrain(async () => ({
       done: false,
@@ -245,7 +245,7 @@ test('hostile checkpoint text cannot bypass the parsed action boundary', async (
     async runCapability() { effects.capability += 1; return {}; }
   });
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: client,
     brain: createAgentBrain({ seat: 'codex', provider, maxRounds: 1 }),
     maxWakes: 1

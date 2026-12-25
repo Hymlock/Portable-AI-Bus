@@ -75,7 +75,7 @@ test('a current open runner stall differs from quota spent and historical stalls
   f.write('stalls/managed.json', { version: 1, seat: 'managed', open: [
     { source: 'runner', seat: 'managed', startedAtMs: now - 10000 }] });
   assert.equal(f.health().managed.status, 'stalled');
-  f.write('spent-seats.json', { seats: [{ seat: 'managed', detail: 'quota' }] });
+  f.write('spent-seats.json', { seats: [{ seat: 'managed', detail: 'quota', since: iso(now - 60_000) }] });
   assert.equal(f.health().managed.status, 'spent');
   assert.equal(f.health([]).managed.canRestart, false);
 });

@@ -89,11 +89,12 @@ test('specialist settlement separates actual verified artifact proof from subjec
  assert.equal(JSON.stringify(value).includes(e.id),false);assert.equal(JSON.stringify(value).includes(f.root),false);
  // A prior identical review can survive a blocked payout. The next authenticated
  // assessment must revalidate it and settle once without appending a duplicate.
+ fs.writeFileSync(path.join(f.root,'artifact.txt'),'artifact two');const sha2=hash('artifact two');
  const task2=await f.bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Review follow-up',body:'Review updated artifact'});
- const proof2=await f.bus.recordEvidence({agent:'worker',workId:task2.seq,subject:'artifact:artifact.txt',statement:'sha256:'+artifactSha256});
+ const proof2=await f.bus.recordEvidence({agent:'worker',workId:task2.seq,subject:'artifact:artifact.txt',statement:'sha256:'+sha2});
  await delay();await f.bus.promoteEvidence({agent:'reviewer',id:proof2.id,kind:'artifact-digest'});
- const e2=await f.bus.recordEvidence({agent:'reviewer',workId:task2.seq,subject:'specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256,statement:'review:relayed-ai:accept'});
- await specialists.recordReview({id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256,workId:task2.seq,evidenceId:e2.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
+ const e2=await f.bus.recordEvidence({agent:'reviewer',workId:task2.seq,subject:'specialist:critic:artifact:sha256:'+sha2+':revision:'+rev.sha256,statement:'review:relayed-ai:accept'});
+ await specialists.recordReview({id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256:sha2,workId:task2.seq,evidenceId:e2.id,recordedBy:'reviewer',source:'relayed-ai',recommendation:'accept',confirm:true});
  fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
  const {HarnessServer}=require('../dist/harness');const server=new HarnessServer(f.root,{token:'owner-specialist',seatTokens:{lead:'lead-specialist',worker:'worker-specialist',reviewer:'reviewer-specialist',remote:'remote-specialist'},credentialsDir:path.join(f.root,'.credentials')});
  const endpoint=await server.start(0);
@@ -179,7 +180,7 @@ test('named specialist avoidable performance demerit under standing policy; inde
  const reason='Missed a clearly specified continuity requirement despite available evidence.';
  const lesson='Compare the end frame against the approved next-shot start before accepting.';
  async function assignment(recommendation,points=10){
-  const name='artifact-'+crypto.randomUUID()+'.txt',content='actual independently checked result';
+  const name='artifact-'+crypto.randomUUID()+'.txt',content='actual independently checked result '+name;
   fs.writeFileSync(path.join(f.root,name),content);const artifactSha256=hash(content);
   const task=await f.bus.send({from:'reviewer',to:'worker',kind:'task',subject:'Assess specialist work',body:'Inspect exact specialist result'});
   const proof=await f.bus.recordEvidence({agent:'worker',workId:task.seq,subject:'artifact:'+name,statement:'sha256:'+artifactSha256});

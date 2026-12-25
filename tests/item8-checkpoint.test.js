@@ -55,7 +55,7 @@ test('ITEM 8 RED: an ack-only wake leaves the checkpoint open', async (t) => {
       subject: 'implement item 12', body: 'do the dead wire'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -84,7 +84,7 @@ test('ITEM 8 RED: an ack-plus-note wake leaves the checkpoint open', async (t) =
       subject: 'implement item 19', body: 'transcript metadata'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'codex',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -119,7 +119,7 @@ test('ITEM 8 GREEN: a wake that reports completed gates still closes', async (t)
       subject: 'implement item 12', body: 'do the dead wire'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -151,7 +151,7 @@ test('ITEM 8 RED: a broken mid-assignment wake leaves the checkpoint open', asyn
       subject: 'work', body: 'transport failed'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -181,7 +181,7 @@ test('ITEM 8 RED: an exhausted wake with no successor leaves the checkpoint open
       subject: 'work', body: 'cannot think'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -211,7 +211,7 @@ test('ITEM 8 GREEN: exhausted with a successor still inherits', async (t) => {
       subject: 'work', body: 'cannot think'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {
@@ -254,7 +254,7 @@ test('ITEM 8 GREEN: a later completing report still closes after a broken wake',
       subject: 'work', body: 'transport failed then recovered'
     });
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async () => ({
@@ -267,7 +267,7 @@ test('ITEM 8 GREEN: a later completing report still closes after a broken wake',
     });
     assert.ok(await store.openRecoveryFor('grok'), 'broken wake must leave the row for the next attempt');
 
-    await runBrain({
+    await runBrain({ providerRetryMs: [0],
       seat: 'grok',
       bus: client,
       brain: scriptedBrain(async (context) => {

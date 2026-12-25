@@ -146,7 +146,7 @@ node .ai-bus/bin/mailbox.js list-evidence --work-id 41
 | Kind | The bus looks for |
 |---|---|
 | `commit-diff` | a commit after the statement that changed the file in `--subject` |
-| `runner-result` | a passed check after the statement; name it with `--invocation` |
+| `runner-result` | a passed check that began after the statement. `--subject` must be `capability:ID` |
 | `lifecycle-transition` | a recorded goal or step; name it with `--transition` |
 | `artifact-digest` | a file's fingerprint, see [file evidence](docs/ARTIFACT-EVIDENCE.md) |
 

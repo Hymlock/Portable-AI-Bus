@@ -51,6 +51,19 @@ function read<T>(file:string):T|undefined{
 function write(file:string,val:unknown){
  writeWhole(file,JSON.stringify(val)+'\n');
 }
+/** The tasks of jobs whose review isn't settled. They have to stay in the inbox. */
+export function openJobWork(root:string,now=Date.now()):number[]{
+ const dir=directory(root);if(!dir)return [];
+ const names=new Set(fs.readdirSync(dir)),open:number[]=[];
+ for(const name of names){
+  if(!name.endsWith('.task.json'))continue;
+  const id=name.slice(0,-'.task.json'.length);if(names.has(id+'.settled.json'))continue;
+  // With credits switched off, a recorded review is the end. A month is left to book it after all.
+  if(names.has(id+'.review.json')&&now-fs.statSync(path.join(dir,id+'.review.json')).mtimeMs>30*86_400_000)continue;
+  const task=read<{workId:number}>(path.join(dir,name));if(task&&Number.isSafeInteger(task.workId))open.push(task.workId);
+ }
+ return open;
+}
 function originText(o:Origin):string{
  if(o.kind==='own')return 'written here from your own words.';
  if(o.kind==='import')return 'a file from another computer. '+(o.claims?'It says: '+originText(o.claims)+' This computer has not checked that.':'It does not say where the role came from.');
@@ -313,14 +326,20 @@ export class SpecialistJobs{
    if(proof.trust!=='verified')await this.bus.promoteEvidence({agent:i.reviewer,id:proof.id,kind:'artifact-digest'});
    const e=receipt??{inputSha256,evidenceId:(await this.bus.recordEvidence({agent:i.reviewer,workId:d.workId,subject:'specialist:'+d.profileId+':artifact:sha256:'+d.artifactSha256+':revision:'+d.revision,statement:'review:relayed-ai:'+(i.disposition==='accepted'?'accept':i.disposition==='valid-hold'?'hold':'reject')})).id};
    if(!receipt)write(rf,e);
-   if(!policy.active||i.disposition==='needs-improvement'&&!policy.demeritsEnabled){
+   const accounts=new RewardAccounts(this.root,{syncTalent:(root,id)=>this.talent.syncLinkedProject(root,id)});
+   const account=('specialist:'+d.profileId) as `specialist:${string}`;
+   // The program ended after booking and before this note. The ledger knows, so nothing is booked twice.
+   const booked=receipt&&accounts.bookedReview(account,d.workId,e.evidenceId);
+   if(booked){write(path.join(dir,i.id+'.settled.json'),{result:booked});return {status:'settled',result:booked};}
+   const sameFile=policy.active&&i.disposition!=='needs-improvement'&&accounts.earnedWith(account,d.artifactSha256);
+   if(!policy.active||sameFile||i.disposition==='needs-improvement'&&!policy.demeritsEnabled){
     const specialists=new ProjectSpecialists(this.root);
     try{await specialists.recordReview({id:d.profileId,revisionSha256:d.revision,artifactPath:d.artifactPath,artifactSha256:d.artifactSha256,workId:d.workId,evidenceId:e.evidenceId,recordedBy:i.reviewer,source:'relayed-ai',recommendation:i.disposition==='accepted'?'accept':i.disposition==='valid-hold'?'hold':'reject',confirm:true});}
     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    if(sameFile){const result={status:'review-recorded-not-booked',evidenceId:e.evidenceId,bookingStatus:'the-same-unchanged-file-earned-before'};write(path.join(dir,i.id+'.settled.json'),{result});return result;}
     return {status:!policy.active?'review-recorded-booking-off':'review-recorded-demerits-off',evidenceId:e.evidenceId,bookingStatus:!policy.active?'explicit-credits-off-preserved':'explicit-demerits-off-preserved'};
    }
-   const accounts=new RewardAccounts(this.root,{syncTalent:(root,id)=>this.talent.syncLinkedProject(root,id)});
-   const common={account:'specialist:'+d.profileId,reviewer:i.reviewer,workId:d.workId,evidenceId:e.evidenceId,specialistRevision:d.revision,artifactProofId:d.proofId,reason:i.reason,lesson:i.lesson};
+   const common={account,reviewer:i.reviewer,workId:d.workId,evidenceId:e.evidenceId,specialistRevision:d.revision,artifactProofId:d.proofId,reason:i.reason,lesson:i.lesson};
    let result;
    if(i.disposition==='needs-improvement'){
     if(!policy.demeritsEnabled)return {status:'review-recorded-demerits-off',evidenceId:e.evidenceId,bookingStatus:'explicit-demerits-off-preserved'};

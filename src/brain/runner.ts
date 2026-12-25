@@ -114,6 +114,11 @@ export type RunnerOptions = {
   stopSignal?: Promise<void>;
   /** The pause before a failed message is tried again. After a computer slept, its network needs a moment. */
   retryBackoffMs?: number;
+  /**
+   * The pauses while the assistant is out of credit or can't be reached, the last one again and again.
+   * No message is at fault then, so none loses a try.
+   */
+  providerRetryMs?: number[];
 };
 
 export type RunnerSummary = {
@@ -163,6 +168,28 @@ async function reportParked(
   }
 }
 
+/** The assistant can't answer at all. The task isn't touched, and whoever gave it out hears that once. */
+async function reportProviderDown(
+  bus: BusClient, seat: string, work: BrainMessage, note: string | undefined,
+  log: (event: string, data?: Record<string, unknown>) => void
+): Promise<void> {
+  if (work.from === seat || COURTESY_SEND_KINDS.has(String(work.kind ?? '').toLowerCase())) return;
+  try {
+    const sent = await bus.tools(seat).send({
+      to: work.from,
+      kind: 'note',
+      subject: `WAITING: #${work.seq} ${work.subject}`.slice(0, 200),
+      body: `${seat} can't work on message #${work.seq} now, because its assistant is out of credit or can't be reached.\n`
+        + `The reason: ${(note ?? 'unknown').slice(0, 600)}\n`
+        + `The message stays in ${seat}'s inbox. ${seat} tries again at least every half hour, so there is nothing to send again.`,
+      preserveBaton: true
+    }) as { refused?: unknown } | undefined;
+    if (sent?.refused) log('waiting-report-failed', { seat, seq: work.seq, to: work.from, error: `refused: ${String(sent.refused)}` });
+  } catch (error) {
+    log('waiting-report-failed', { seat, seq: work.seq, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 /** The worker stops asking its assistant and waits for mail. Whoever gave out the work hears that once. */
 async function reportWaiting(
   bus: BusClient, seat: string, work: BrainMessage | undefined, turns: number, note: string | undefined,
@@ -185,6 +212,7 @@ async function reportWaiting(
   }
 }
 const DEFAULT_MAX_QUIET_TURNS = 10;
+const DEFAULT_PROVIDER_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
 /** Two minutes. After that the worker ends, and the supervisor starts it again with a new connection. */
 const MAX_LOOKS = 24;
 const DEFAULT_MAX_MESSAGE_ATTEMPTS = 3;
@@ -204,6 +232,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     maxBlockedAttempts = DEFAULT_MAX_BLOCKED_ATTEMPTS,
     blockedBackoffMs = 30_000,
     retryBackoffMs = 0,
+    providerRetryMs = DEFAULT_PROVIDER_RETRY_MS,
     providerStallMs = DEFAULT_PROVIDER_STALL_MS,
     stallLedger,
     onProgress,
@@ -333,6 +362,9 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
   /** The task that the open work belongs to, and whether its sender knows that this worker waits. */
   let work: BrainMessage | undefined;
   const toldWaiting = new Set<number>();
+  /** Turns in a row in which the assistant couldn't answer at all. */
+  let providerDownTurns = 0;
+  const toldProviderDown = new Set<number>();
   /** The last unfinished wake's own description of what the next wake must continue. */
   let openWork: string | undefined;
   let recovery = await bus.loadRecovery?.(seat);
@@ -751,6 +783,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // that paid for that wake stays unread and the next wake sees it again. Commit only after
       // the brain says it obtained a usable plan. Legacy BusClient implementations without the
       // peek/acknowledge pair retain their historical destructive-read behaviour.
+      const providerDown = Boolean(result.exhausted || result.broken || result.unavailable);
       let blockedEscalated = false;
       /** Set aside means that nobody works on it now, so there is nothing to go on with either. */
       let setAside = false;
@@ -792,7 +825,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
             });
           }
         }
-      } else if (messages.length > 0 && transactional) {
+      } else if (messages.length > 0 && transactional && !providerDown) {
         for (const message of messages) {
           blockedAttempts.delete(message.seq);
           const attempts = (failedAttempts.get(message.seq) ?? 0) + 1;
@@ -839,8 +872,13 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         if (workId) await bus.closeRecovery?.(seat, workId, 'the task was taken back or corrected');
         recovery = undefined;
       }
-      hasOpenWork = result.done === false && !result.exhausted && !blockedEscalated && !setAside && !takenBack;
-      if (messages.length > 0) {
+      // While the assistant can't answer, the open work stays as it is and goes on after the pause.
+      hasOpenWork = providerDown
+        ? !takenBack && messages.length === 0 && (Boolean(recovery) || result.done === false)
+        : result.done === false && !blockedEscalated && !setAside && !takenBack;
+      if (providerDown) {
+        // Not a turn that led to nothing.
+      } else if (messages.length > 0) {
         quietTurns = 0;
         quietFailures = 0;
       } else {
@@ -863,7 +901,9 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         !blockedEscalated &&
         !setAside &&
         !takenBack;
-      if (hasOpenWork || keepUnfinished) {
+      if (providerDown) {
+        // The note tells about the provider, not about the work, so it must not replace the last one.
+      } else if (hasOpenWork || keepUnfinished) {
         const nextOpenWork = result.note?.trim();
         // A later partial step may omit its note. Retain the last useful summary rather than
         // erasing the only durable context the next model session has.
@@ -923,6 +963,19 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       if (result.blocked && !blockedEscalated && !waitsForMail && blockedBackoffMs > 0 && !stopped) {
         log('wake-blocked-backoff', { seat, milliseconds: blockedBackoffMs, note: result.note });
         await sleep(blockedBackoffMs);
+      }
+      if (providerDown && !stopped) {
+        const pause = providerRetryMs[Math.min(providerDownTurns, providerRetryMs.length - 1)] ?? 0;
+        providerDownTurns += 1;
+        // A short fault isn't worth a message.
+        if (providerDownTurns === 2 && work && !takenBack && !toldProviderDown.has(work.seq)) {
+          toldProviderDown.add(work.seq);
+          await reportProviderDown(bus, seat, work, result.note, log);
+        }
+        log('provider-down-backoff', { seat, workId, milliseconds: pause, turns: providerDownTurns });
+        for (let left = pause; left > 0 && !stopped; left -= 1_000) await sleep(Math.min(left, 1_000));
+      } else if (!providerDown) {
+        providerDownTurns = 0;
       }
       if (!result.blocked && retryBackoffMs > 0 && messages.some((message) => failedAttempts.has(message.seq))) {
         log('wake-retry-backoff', { seat, milliseconds: retryBackoffMs });

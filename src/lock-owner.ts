@@ -128,6 +128,35 @@ function startedAt(pid: number): number | undefined {
   return births.get(pid);
 }
 
+/**
+ * A lock that a program keeps for as long as it runs, for days perhaps. Many programs are ended by force,
+ * and then its number soon belongs to another one. So the start time of the program decides, too.
+ * The answer is the way to give it back, or the number of the program that has it.
+ */
+export function takeLongLock(lock: string): (() => void) | { heldBy: number | undefined } {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const release = tryLock(lock);
+    if (release) return release;
+    let text: string, owner: LockOwner;
+    try { text = readFileSync(lock, 'utf8'); owner = JSON.parse(text) as LockOwner; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return { heldBy: undefined };
+    }
+    const pid = owner.pid as number;
+    if (!Number.isSafeInteger(pid) || pid < 1) return { heldBy: undefined };
+    if (lockOwnerAlive(owner)) {
+      const made = typeof owner.at === 'string' ? Date.parse(owner.at) : NaN;
+      const began = pid === process.pid ? undefined : startedAt(pid);
+      if (began === undefined || !Number.isFinite(made) || began <= made + 60_000) return { heldBy: pid };
+    }
+    births.delete(pid);
+    try { if (readFileSync(lock, 'utf8') === text) fs.unlinkSync(lock); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { heldBy: pid };
+    }
+  }
+  return { heldBy: undefined };
+}
+
 /** False only when the program that made the lock is certainly gone. */
 export function lockOwnerAlive(owner: LockOwner, now = Date.now(), boot = bootId(), started = startedAt): boolean {
   if (!Number.isSafeInteger(owner.pid) || (owner.pid as number) < 1) return true;

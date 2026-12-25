@@ -59,6 +59,8 @@ const MAX_POLL_MS = 25_000;
  * Any listen that fails must cost real time before it can be retried.
  */
 const LISTEN_ERROR_BACKOFF_MS = 5_000;
+/** A check may take a day, see MAX_TIMEOUT_MS in capabilities.ts. */
+const CAPABILITY_REQUEST_MS = 24 * 60 * 60_000 + 60_000;
 
 export class ListenTerminalError extends Error {
   constructor(message: string, readonly causeValue: unknown) {
@@ -361,8 +363,11 @@ export function cliBusClient(options: CliBusOptions): BusClient {
           return tool(seat, 'mailbox_release', { agent: seat, ...(list.length ? { paths: list } : {}) });
         },
 
-        async runCapability(id, timeoutMs = 60_000) {
-          return tool(seat, 'capability_run', { id, timeoutMs }, timeoutMs + 10_000);
+        async runCapability(id, timeoutMs) {
+          // The registered time decides unless the assistant asks for less. The connection waits
+          // longer than any check may take, so a slow check isn't reported as a broken bus.
+          return tool(seat, 'capability_run', { id, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
+            timeoutMs === undefined ? CAPABILITY_REQUEST_MS : timeoutMs + 60_000);
         },
 
         async recordEvidence(input) {

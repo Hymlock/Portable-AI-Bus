@@ -253,6 +253,10 @@ export class RewardAccounts{
       const observed=obj(e.verifier.observed),snapshot=await new MailboxStore(this.root).snapshot();
       req(snapshot.completions.some(c=>c.id===observed.eventId&&c.actor===work.to&&c.evidence.includes('#'+a.workId)),'lifecycle_evidence_not_bound_to_work');
     }
+    if(e.verifier.kind==='runner-result'){
+      const id=(e.verifier.observed as {capabilityId?:unknown}).capabilityId;
+      req(typeof id==='string'&&id&&`${work.subject}\n${work.body}`.split(/[^A-Za-z0-9._:-]+/).some(word=>word===id||word.replace(/[.:]+$/,'')===id),'check_not_named_in_the_task');
+    }
     req(a.account==='seat:'+work.to&&roster.seats.includes(a.account.slice(5))&&e.statement.startsWith('reward:'+a.disposition+':'),'seat_work_or_disposition_not_bound');
    }else{
     const id=a.account.slice(11),s=roster.specialists.find(x=>x.id===id);
@@ -261,6 +265,7 @@ export class RewardAccounts{
     const proof=await store.get(input.artifactProofId),latestProof=await store.current(a.workId,proof.subject),v=proof.verifier;
     req(proof.workId===a.workId&&proof.recordedBy===work.to&&proof.trust==='verified'&&!proof.supersededBy&&!proof.invalidateReason&&latestProof?.id===proof.id&&v&&String(v.kind)==='artifact-digest','current_verified_artifact_proof_required');
     const observed=obj(v.observed);
+    if(a.type==='award')req(!this.earnedWith(a.account,String(observed.sha256),rows),'duplicate_artifact');
     req(s.sha256===a.specialistRevision||(require('./specialist-jobs') as typeof import('./specialist-jobs')).delegatedArtifactReviewer(this.root,a.workId,a.reviewer,proof,{id,revision:a.specialistRevision!}),'current_approved_specialist_revision_required');
     req(observed.recordId===proof.id&&observed.workId===a.workId&&observed.reviewer===a.reviewer&&(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.root,a.workId,a.reviewer,work.from,proof,{id,revision:a.specialistRevision!})&&typeof observed.relativePath==='string'&&hex(observed.sha256)&&typeof observed.bytes==='number'&&Number.isSafeInteger(observed.bytes)&&observed.bytes>=0&&date(observed.observedAt)&&proof.subject==='artifact:'+observed.relativePath&&proof.statement==='sha256:'+observed.sha256,'artifact_proof_not_bound_to_work_reviewer_or_hash');
     // Re-observe the exact bytes now. Stored proof is point-in-time and cannot stand in for current artifact identity.
@@ -303,6 +308,15 @@ export class RewardAccounts{
    return this.append(a,rows);
   });
   return this.afterCommit(result);
+ }
+ /** The entry of one review, when it was booked already. A program that ended right after booking finds it here. */
+ bookedReview(id:Account,workId:number,evidenceId:string):Stored|undefined{
+  return this.entries().find(r=>r.entry.event.type!=='correction'&&r.entry.event.account===id&&r.entry.event.workId===workId&&r.entry.event.evidenceId===evidenceId);
+ }
+ /** One unchanged file earns once for an account, however many tasks deliver it. A corrected award doesn't count. */
+ earnedWith(id:Account,artifactSha256:string,rows=this.entries()):boolean{
+  const reversed=new Set(rows.map(r=>r.entry.event.type==='correction'?r.entry.event.reverses:undefined));
+  return rows.some(r=>r.entry.event.type==='award'&&r.entry.event.account===id&&r.entry.event.artifactSha256===artifactSha256&&!reversed.has(r.sha256));
  }
  async correct(input:{awardSha256:string;reviewer:string;reason:string;confirm:boolean}){
   req(input.confirm===true&&hex(input.awardSha256)&&seat(input.reviewer)&&text(input.reason),'operator_confirmation_required');

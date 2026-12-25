@@ -156,3 +156,27 @@ test('a worker that cannot look into its inbox does not take that for no mail', 
   harness.mailbox.inbox = async () => { throw new Error('the disk is busy'); };
   await assert.rejects(bus.peek('codex'), /disk is busy/);
 });
+
+test('a message file that holds another message counts as damaged, and the other one stays unread once', async (t) => {
+  const { store, inbox, send } = await box(t);
+  await send('codex', 'first'); await send('codex', 'second');
+  const [one, two] = (await fs.readdir(inbox)).sort();
+  await fs.copyFile(path.join(inbox, two), path.join(inbox, one));
+  assert.deepEqual((await store.inbox('codex')).map((message) => message.seq), [2]);
+  assert.match((await store.status()).damagedWarning, /000001/);
+});
+
+test('a full disk right after the delivery does not make the sender send it twice', async (t) => {
+  const { store, send } = await box(t);
+  const real = store.writeStateUnsafe.bind(store);
+  let full = true;
+  store.writeStateUnsafe = async (state) => {
+    if (full && state.seq === 1) { full = false; throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); }
+    return real(state);
+  };
+  const first = await send('codex', 'once');
+  assert.equal(first.seq, 1);
+  assert.match(first.deliveryWarning, /delivered, don't send it again/);
+  assert.equal((await send('codex', 'next')).seq, 2);
+  assert.deepEqual((await store.inbox('codex')).map((message) => message.seq), [1, 2]);
+});

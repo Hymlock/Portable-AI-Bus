@@ -40,6 +40,8 @@ export type CapabilityReceipt = {
   timedOut: boolean;
   cancelled: boolean;
   workspaceCommit: { sha: string; dirty: boolean } | null;
+  /** A tracked file or the commit changed while it ran, so nobody can say what was checked. */
+  changedDuringRun?: boolean;
   stdout: CapturedOutput;
   stderr: CapturedOutput;
 };
@@ -109,9 +111,12 @@ export class CapabilityRunner {
     const executable = this.expand(definition.command);
     const args = (definition.args ?? []).map((value) => this.expand(value));
     const cwd = await this.resolveWorkingDirectory(definition.cwd ?? '.', definition.allowOutsideWorkspace === true);
-    const timeoutMs = clampTimeout(options.timeoutMs ?? definition.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    // The registered time is the upper limit. A caller may only ask for less.
+    const registeredMs = clampTimeout(definition.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timeoutMs = Math.min(registeredMs, clampTimeout(options.timeoutMs ?? registeredMs));
     const maxOutputBytes = Math.max(4_096, options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES);
     await this.ensureSafeReceiptsDirectory();
+    const before = await gitStamp(this.workspaceRoot);
     const started = Date.now();
     const startedAt = new Date(started).toISOString();
     const runId = `${startedAt.replace(/[-:.TZ]/g, '')}-${randomUUID().slice(0, 8)}`;
@@ -204,6 +209,7 @@ export class CapabilityRunner {
     });
 
     const finished = Date.now();
+    const after = await gitStamp(this.workspaceRoot);
     const receipt: CapabilityReceipt = {
       schemaVersion: 1,
       runId,
@@ -231,7 +237,8 @@ export class CapabilityRunner {
       signal: result.signal,
       timedOut,
       cancelled,
-      workspaceCommit: await gitStamp(this.workspaceRoot),
+      workspaceCommit: before && { sha: before.sha, dirty: before.dirty },
+      changedDuringRun: before?.fingerprint !== after?.fingerprint,
       stdout: stdout.result(),
       stderr: launchError ? OutputCapture.fromText(launchError.message, maxOutputBytes) : stderr.result()
     };
@@ -491,7 +498,7 @@ function clampTimeout(value: number) {
   return value;
 }
 
-async function gitStamp(root: string): Promise<{ sha: string; dirty: boolean } | null> {
+async function gitStamp(root: string): Promise<{ sha: string; dirty: boolean; fingerprint: string } | null> {
   const run = (args: string[]) =>
     new Promise<{ code: number | null; text: string }>((resolve) => {
       const child = spawn('git', args, { cwd: root, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -518,9 +525,19 @@ async function gitStamp(root: string): Promise<{ sha: string; dirty: boolean } |
   if (head.code !== 0 || !/^[0-9a-f]{40}$/i.test(head.text)) {
     return null;
   }
-  const status = await run(['status', '--porcelain']);
-  if (status.code !== 0) return null;
-  return { sha: head.text, dirty: status.text.length > 0 };
+  const [status, tracked, top] = await Promise.all([
+    run(['--no-optional-locks', 'status', '--porcelain']),
+    run(['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=no']),
+    run(['rev-parse', '--show-toplevel'])
+  ]);
+  if (status.code !== 0 || tracked.code !== 0 || top.code !== 0) return null;
+  // Git names the changed files, and size and time tell whether one of them changed again.
+  const fingerprint = createHash('sha256').update(head.text).update(tracked.text);
+  for (const entry of tracked.text.split('\0').slice(0, 5_000)) {
+    const stat = await fs.lstat(path.join(top.text, entry.replace(/^.{1,2} /, ''))).catch(() => undefined);
+    fingerprint.update(`\0${stat ? `${stat.size}:${stat.mtimeMs}` : '-'}`);
+  }
+  return { sha: head.text, dirty: status.text.length > 0, fingerprint: fingerprint.digest('hex') };
 }
 
 async function atomicWriteJson(destination: string, value: unknown) {

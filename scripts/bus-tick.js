@@ -142,11 +142,11 @@ function noticeLines(coordinationRoot, live = liveBrains()) {
     // More credit doesn't help somebody who isn't signed in.
     const signedOut = spent.seats.filter((item) => failureKind(item.detail) === 'auth');
     const empty = spent.seats.filter((item) => !signedOut.includes(item));
-    if (signedOut.length > 0) lines.push(`NOT-SIGNED-IN ${signedOut.map(fmt).join(',')} - alive, but its program is not signed in. Sign in there; it goes on by itself with the next message`);
+    if (signedOut.length > 0) lines.push(`NOT-SIGNED-IN ${signedOut.map(fmt).join(',')} - alive, but its program is not signed in. Sign in there; it goes on by itself within half an hour`);
     if (empty.length > 0) {
       lines.push(
         `SPENT-SEAT ${empty.map(fmt).join(',')} - alive but out of providers. `
-        + 'It will ACK mail and action none. Do not queue work here; top it up or reassign'
+        + 'Its tasks wait in its inbox. It tries again at least every half hour and goes on by itself when there is credit. Give urgent work to another seat'
       );
     }
   }

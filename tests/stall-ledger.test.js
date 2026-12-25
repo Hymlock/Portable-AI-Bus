@@ -62,7 +62,7 @@ test('GATE A: a stall that resolves emits both edges and is not reported as exha
   const fixture = transactionalBus(task);
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  const running = runBrain({
+  const running = runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: { name: 'slow-ok', async takeTurn() { await gate; return { done: true, note: 'recovered' }; } },
     bus: fixture.client,
@@ -121,7 +121,7 @@ test('GATE C RED: genuine chain exhaustion still reports as exhaustion, not as a
   const events = [];
   const ledger = createStallLedger({ seat: 'codex', filePath: tmp.filePath });
   const fixture = transactionalBus(task);
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: {
       name: 'spent-fast',
@@ -152,7 +152,7 @@ test('GATE C green: a stall that later exhausts still reports both measurements'
   const events = [];
   const ledger = createStallLedger({ seat: 'codex', filePath: tmp.filePath });
   const fixture = transactionalBus(task);
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: {
       name: 'slow-spent',
@@ -205,7 +205,7 @@ test('GATE D runner: a resolved stall in one process is still resolved in the ne
   const tmp = tmpLedger('codex');
   const fixture = transactionalBus(task);
   const firstLedger = createStallLedger({ seat: 'codex', filePath: tmp.filePath });
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: { name: 'stalled', async takeTurn() { return { done: true }; } },
     bus: fixture.client,
@@ -229,7 +229,7 @@ test('GATE D in-flight: an unresolved runner stall stays open across a new ledge
   const fixture = transactionalBus(task);
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  const running = runBrain({
+  const running = runBrain({ providerRetryMs: [0],
     seat: 'grok',
     brain: { name: 'hangs', async takeTurn() { await gate; return { done: true }; } },
     bus: fixture.client,
@@ -278,7 +278,7 @@ test('ITEM 12 RED: a new runner reaps orphan source=runner stalls left by a dead
   const host = prior.start({ seat: 'grok', source: 'process-host', thresholdMs: 30_000 });
   const events = [];
   const fixture = transactionalBus(task);
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'grok',
     brain: { name: 'fast', async takeTurn() { return { done: true }; } },
     bus: fixture.client,

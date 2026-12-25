@@ -7,6 +7,7 @@
  * report, which is the whole reason this exists (`docs/LOOP_ARCHITECTURE.md`).
  */
 
+import { takeLongLock } from '../lock-owner';
 import * as fs from 'node:fs/promises';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
@@ -270,6 +271,16 @@ export async function main(argv: string[]): Promise<number> {
 
   const log = (event: string, data?: unknown) =>
     console.log(JSON.stringify({ ts: new Date().toISOString(), seat, event, ...(data as object) }));
+
+  // Two workers of one seat would both do each task, and both would cost credit.
+  const runtime = path.join(resolvedRoot, '.ai-bus', 'runtime');
+  fsSync.mkdirSync(runtime, { recursive: true });
+  const lock = takeLongLock(path.join(runtime, `brain-${seat}.lock`));
+  if (typeof lock !== 'function') {
+    console.error(`${seat} already has a worker${lock.heldBy ? `, program ${lock.heldBy}` : ''}. This one ends. If no such program runs, remove ${path.join(runtime, `brain-${seat}.lock`)}.`);
+    return 3;
+  }
+  process.once('exit', lock);
 
   const brain = await loadBrain(option(argv, '--brain'), seat, resolvedRoot, workdir);
   log('brain-loaded', { brain: brain.name, workdir });

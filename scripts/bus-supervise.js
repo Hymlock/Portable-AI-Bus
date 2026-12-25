@@ -377,6 +377,7 @@ function optionalObservation(file) {
  * operator tick may see other seats; a missing Node process for them is "opaque", not dead.
  * A conflicting same-root process is never replaced (even under another workdir/brain).
  */
+const SPENT_RETRY_MS = 30 * 60_000;
 function inspectSeatHealth(coordinationRoot, options = {}) {
   const now = options.now ?? Date.now();
   const processes = options.processes ?? observeLocalProcesses(coordinationRoot);
@@ -385,7 +386,13 @@ function inspectSeatHealth(coordinationRoot, options = {}) {
   const runtime = path.join(coordinationRoot, '.ai-bus', 'runtime');
   const spentObs = optionalObservation(path.join(runtime, 'spent-seats.json'));
   const spentKnown = spentObs.missing || (spentObs.known && Array.isArray(spentObs.value?.seats));
-  const spent = new Set(spentKnown ? (spentObs.value?.seats ?? []).map((item) => item?.seat) : []);
+  const spentNotes = new Map(spentKnown ? (spentObs.value?.seats ?? []).map((item) => [item?.seat, item]) : []);
+  // A worker that has ended can't notice new credit. After half an hour it is started again, and it writes
+  // a new note if there is still none. So an empty account costs one try each half hour.
+  const spentLately = (seat) => {
+    const age = now - Date.parse(spentNotes.get(seat)?.since ?? '');
+    return age >= 0 && age < SPENT_RETRY_MS;
+  };
   const all = new Set([...(mailbox.state?.agents ?? []), ...(options.managedSeats ?? [])]);
   const managed = new Set(options.managedSeats ?? []);
   const staleMs = options.staleMs ?? PROGRESS_STALE_MS;
@@ -424,8 +431,8 @@ function inspectSeatHealth(coordinationRoot, options = {}) {
       status = 'unknown'; reason = 'mailbox, process or quota observation incomplete';
     } else if (mailbox.state.halted) {
       status = 'halted'; reason = 'bus is halted';
-    } else if (spent.has(seat)) {
-      status = 'spent'; reason = 'provider exhaustion recorded; do not restart or dispatch';
+    } else if (exact ? spentNotes.has(seat) : spentLately(seat)) {
+      status = 'spent'; reason = exact ? 'provider exhaustion recorded; the worker tries again by itself' : 'provider exhaustion recorded less than half an hour ago; no restart yet';
     } else if (rows.length > 0 && !exact) {
       status = 'ownership-conflict'; reason = 'multiple or differently configured local brains; do not restart';
     } else if (!exact) {
@@ -490,12 +497,13 @@ function loadRestartBudget() {
   const known = new Set();
   for (const item of obs.value.seats) {
     if (!validSeat(item?.seat) || known.has(item.seat) || !Number.isSafeInteger(item.restarts)
-        || item.restarts < 0 || (item.exhaustedAt !== undefined && (!Number.isFinite(item.exhaustedAt) || item.exhaustedAt > Date.now()))) return false;
+        || item.restarts < 0 || (item.exhaustedAt !== undefined && !Number.isFinite(item.exhaustedAt))) return false;
     known.add(item.seat);
     if (!seats.includes(item.seat)) continue;
     restarts.set(item.seat, item.restarts);
     if (item.exhaustedAt === undefined) budgetExhaustedAt.delete(item.seat);
-    else budgetExhaustedAt.set(item.seat, item.exhaustedAt);
+    // After the clock was set back, a time in the future counts as now.
+    else budgetExhaustedAt.set(item.seat, Math.min(item.exhaustedAt, Date.now()));
   }
   return true;
 }

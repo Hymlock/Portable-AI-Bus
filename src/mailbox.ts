@@ -88,8 +88,12 @@ const GIT_STAMP_TIMEOUT_MS = 2_000;
 const EVIDENCE_HOLD_DAYS = 30;
 const PARKED_HOLD_DAYS = 90;
 const MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024;
-const isReadableMessage = (message: BusMessage | undefined): message is BusMessage =>
-  typeof message === 'object' && message !== null && Number.isSafeInteger(message.seq);
+/** A message is what its file name says. Valid JSON with another number would hide or overwrite a second message. */
+const isReadableMessage = (message: BusMessage | undefined, name: string): message is BusMessage =>
+  typeof message === 'object' && message !== null && Number.isSafeInteger(message.seq) &&
+  typeof message.from === 'string' && typeof message.to === 'string' &&
+  typeof message.subject === 'string' && typeof message.body === 'string' &&
+  messageFileName(message.seq, message.from, message.to) === name;
 const damagedText = (names: string[]) =>
   `${names.length === 1 ? 'Message file' : 'Message files'} ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} ${names.length === 1 ? 'is' : 'are'} damaged and left out. The other messages are not affected.`;
 const READ_BATCH = 64;
@@ -138,6 +142,8 @@ export type BusMessage = {
    */
   superseded?: boolean;
   supersedeOutcome?: string;
+  /** Only in the answer to the sender: the message is there, but the bus couldn't write everything else. */
+  deliveryWarning?: string;
   recoveryCheckpoints?: RecoveryCheckpoint[];
   /** Set by the explicit `expire` verb. Expired mail is read mail; `requeue` restores it. */
   expiredAt?: string;
@@ -926,7 +932,12 @@ export class MailboxStore {
       else await this.atomicJson(messagePath, message);
       // The correction is written first. If the disk is full or the program ends in between, both tasks
       // are there. The other way round the old one was gone with nothing in its place.
-      await retract();
+      // From here on the message is delivered, whatever else fails. An error would make the sender send it again.
+      const incomplete: string[] = [];
+      await retract().catch((error: Error) => {
+        supersededTarget = undefined;
+        incomplete.push(`#${input.supersedes} could not be taken back, so ${message.to} has both (${error.message})`);
+      });
       state.seq = seq;
       state.round = round;
       state.agents = knownAgents;
@@ -973,10 +984,19 @@ export class MailboxStore {
         state.halted = true;
         state.stopReason = `designated round checkpoint (${round}) reached`;
       }
-      await this.writeStateUnsafe(state);
-      // The message is delivered. A transcript that can't be written must not make the sender send it again.
+      await this.writeStateUnsafe(state).catch((error: Error) => {
+        incomplete.push(`the baton and the counters are as before (${error.message})`);
+      });
+      // A transcript that can't be written must not make the sender send it again.
       await this.appendTranscriptUnsafe(message).catch(() => { this.metrics.transcriptFailures += 1; });
-      if(opFile&&opReceipt)await this.operationWriteUnsafe(opFile+'.done.json',opReceipt);
+      // Without this note the same operation finds its message again by its number.
+      if(opFile&&opReceipt)await this.operationWriteUnsafe(opFile+'.done.json',opReceipt).catch((error: Error) => {
+        incomplete.push(`the note about this operation is missing (${error.message})`);
+      });
+      if (incomplete.length > 0) {
+        return { ...message, ...(input.supersedes !== undefined && !supersededTarget ? { superseded: false } : {}),
+          deliveryWarning: `Message #${seq} is delivered, don't send it again. But ${incomplete.join('; ')}. Is the disk full?` };
+      }
       return message;
     });
   }
@@ -2829,6 +2849,9 @@ export class MailboxStore {
         const age = this.clock() - Date.parse(record.createdAt);
         if (!(age > holdMs)) pin(record.workId, 'evidence');
       }
+      // A specialist's job needs its task in the inbox until the review is settled, however long that takes.
+      const { openJobWork } = require('./specialist-jobs') as typeof import('./specialist-jobs');
+      for (const seq of openJobWork(this.paths.root, this.clock())) pin(seq, 'evidence');
     } catch {
       // Unreadable evidence: fail safe by pinning every hot seq that evidence could reference.
       for (const message of messages) pin(message.seq, 'evidence');
@@ -3508,7 +3531,7 @@ export class MailboxStore {
         names.slice(index, index + READ_BATCH).map((name) => this.readTolerant(path.join(this.paths.inboxDir, name)))
       );
       for (const [offset, item] of batch.entries()) {
-        if (isReadableMessage(item)) messages.push(item);
+        if (isReadableMessage(item, names[index + offset])) messages.push(item);
         else {
           skipped += 1;
           suspects.push(names[index + offset]);
@@ -3522,7 +3545,7 @@ export class MailboxStore {
     for (const name of suspects) {
       const text = await fs.readFile(path.join(this.paths.inboxDir, name), 'utf8').catch(() => undefined);
       if (text === undefined) continue;
-      try { if (isReadableMessage(JSON.parse(text))) continue; } catch { /* damaged */ }
+      try { if (isReadableMessage(JSON.parse(text), name)) continue; } catch { /* damaged */ }
       damaged.push(name);
     }
     return { messages: messages.sort((left, right) => left.seq - right.seq), skipped, damaged };
@@ -3581,7 +3604,7 @@ export class MailboxStore {
   private async readMessageUnsafe(filePath: string): Promise<BusMessage | undefined> {
     try {
       const message = await this.readJson<BusMessage>(filePath);
-      return isReadableMessage(message) ? message : undefined;
+      return isReadableMessage(message, path.basename(filePath)) ? message : undefined;
     } catch (error) {
       if (error instanceof SyntaxError) return undefined;
       throw error;

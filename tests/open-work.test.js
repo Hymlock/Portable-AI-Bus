@@ -46,7 +46,7 @@ test('a seat that says done:false gets another turn without waiting for mail', a
   // Bounded to exactly the three turns the work needs, so every listen counted here would be
   // one taken BETWEEN the seat's own steps. Allowing extra wakes would also count the ordinary
   // listens a finished seat makes while waiting for new mail, which are correct.
-  await runBrain({ seat: 'grok', brain, bus: bus.client, maxWakes: 3, listenSeconds: 300 });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus: bus.client, maxWakes: 3, listenSeconds: 300 });
 
   assert.equal(turns, 3, 'the brain must be able to finish work that spans several turns');
   assert.equal(bus.calls.listen, 0,
@@ -65,7 +65,7 @@ test('a continuation wake receives the note that described its open work', async
     }
   };
 
-  await runBrain({ seat: 'grok', brain, bus: bus.client, maxWakes: 2, listenSeconds: 300 });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus: bus.client, maxWakes: 2, listenSeconds: 300 });
 
   assert.equal(contexts[1].openWork, 'investigate DELTA D continuation memory');
 });
@@ -93,7 +93,7 @@ test('completed work is not attached to a later unrelated wake', async () => {
     }
   };
 
-  await runBrain({ seat: 'grok', brain, bus, maxWakes: 3, listenSeconds: 300 });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus, maxWakes: 3, listenSeconds: 300 });
 
   assert.equal(contexts[1].openWork, 'old task detail');
   assert.equal(contexts[2].messages[0].subject, 'later');
@@ -107,7 +107,7 @@ test('CONTROL: without done:false the same seat stops after one turn', async () 
   let turns = 0;
   const brain = { async takeTurn() { turns += 1; return { done: true }; } };
 
-  await runBrain({ seat: 'grok', brain, bus: bus.client, maxWakes: 8, listenSeconds: 300 });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus: bus.client, maxWakes: 8, listenSeconds: 300 });
 
   assert.equal(turns, 1, 'a finished seat must not keep thinking - that is what costs money');
 });
@@ -121,7 +121,7 @@ test('open work does NOT survive an exhausted chain', async () => {
     async takeTurn() { turns += 1; return { done: false, exhausted: true, note: 'no providers' }; }
   };
 
-  await runBrain({ seat: 'grok', brain, bus: bus.client, maxWakes: 6, listenSeconds: 300, onExhausted: async () => {} });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus: bus.client, maxWakes: 6, listenSeconds: 300, onExhausted: async () => {} });
 
   assert.equal(turns, 1, 'exhaustion ends the continuation, whatever `done` says');
 });
@@ -139,7 +139,7 @@ test('a RUNNER budget breach does not earn another turn', async () => {
     }
   };
 
-  await runBrain({ seat: 'grok', brain, bus: bus.client, maxWakes: 6, listenSeconds: 300, budgetPerWake: 3 });
+  await runBrain({ providerRetryMs: [0], seat: 'grok', brain, bus: bus.client, maxWakes: 6, listenSeconds: 300, budgetPerWake: 3 });
 
   assert.equal(turns, 1, 'a budget breach must not immediately earn another wake');
 });
@@ -159,7 +159,7 @@ test('a BRAIN that ran out of its own rounds DOES continue', async () => {
     }
   };
 
-  await runBrain({ seat: 'worker', brain, bus: bus.client, maxWakes: 3, listenSeconds: 300 });
+  await runBrain({ providerRetryMs: [0], seat: 'worker', brain, bus: bus.client, maxWakes: 3, listenSeconds: 300 });
 
   assert.equal(turns, 3, 'running out of rounds bounds a WAKE, not the work');
   assert.equal(bus.calls.listen, 0, 'and it must not wait for mail to resume');
@@ -171,7 +171,7 @@ test('the log says whether a seat is continuing, so a watcher can tell work from
   let turns = 0;
   const brain = { async takeTurn() { turns += 1; return { done: turns >= 2 }; } };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'grok', brain, bus: bus.client, maxWakes: 6, listenSeconds: 300,
     log: (event, data) => events.push({ event, data })
   });

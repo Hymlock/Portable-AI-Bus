@@ -55,7 +55,7 @@ test('a brain reporting done does NOT end the runner', async () => {
   // call per listen window forever. That optimisation is orthogonal to what this test guards,
   // so it is switched off rather than allowed to weaken the assertion: the alarm must still
   // ring on three brain invocations, not on two.
-  const summary = await runBrain({ seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: true });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: true });
   assert.equal(summary.stoppedBy, 'maxWakes', 'runner must survive done:true');
   assert.equal(turns, 3, 'brain should have been woken three times despite reporting done');
   assert.equal(sent.length, 3, 'each wake reported without ending the process');
@@ -67,7 +67,7 @@ test('mail is drained before listening, so the loop cannot spin', async () => {
   // reporting success - the exact failure that took this project down twice.
   const { bus, calls } = makeBus({ script: [[msg(1, 'waiting')]] });
   const brain = { name: 'drainer', async takeTurn() { return { done: true }; } };
-  await runBrain({ seat: 'claude', brain, bus, maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 1 });
   assert.equal(calls.read >= 1, true, 'must read before deciding to wait');
   assert.equal(calls.listen, 0, 'must not listen while mail is already unread');
 });
@@ -83,7 +83,7 @@ test('a throwing brain does not kill the process', async () => {
       return { done: true };
     }
   };
-  const summary = await runBrain({ seat: 'claude', brain, bus, maxWakes: 2 });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 2 });
   assert.equal(summary.errors, 1);
   assert.equal(turns, 2, 'the seat stays attended and the next wake gets a fresh chance');
 });
@@ -94,7 +94,7 @@ test('DELTA H: an exhausted listener escapes the runner so the process exits non
   const brain = { name: 'idle', async takeTurn() { return { done: true }; } };
 
   await assert.rejects(
-    runBrain({ seat: 'claude', brain, bus, maxWakes: 2 }),
+    runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 2 }),
     /listen recovery exhausted/,
     'the runner must not translate deafness into an ordinary timeout or successful exit'
   );
@@ -111,7 +111,7 @@ test('the per-wake budget caps a runaway brain without ending it', async () => {
       return { done: true };
     }
   };
-  const summary = await runBrain({ seat: 'claude', brain, bus, budgetPerWake: 5, maxWakes: 2 });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, budgetPerWake: 5, maxWakes: 2 });
   assert.equal(summary.cappedWakes, 2, 'both wakes should cap');
   assert.equal(sent.length, 10, 'exactly the budget per wake, no more');
   assert.equal(summary.stoppedBy, 'maxWakes', 'capping must not end the runner');
@@ -127,7 +127,7 @@ test('a stop signal ends the runner gracefully and calls stop()', async () => {
     async takeTurn() { resolveStop(); await new Promise((r) => setTimeout(r, 5)); return { done: true }; },
     async stop() { stopCalled = true; }
   };
-  const summary = await runBrain({ seat: 'claude', brain, bus, stopSignal });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, stopSignal });
   assert.equal(summary.stoppedBy, 'signal');
   assert.equal(stopCalled, true, 'brains get a chance to clean up');
 });
@@ -145,7 +145,7 @@ test('a spent chain hands the baton off instead of going quiet', async () => {
       return { done: true, exhausted: true, note: 'cli: quota, api: quota, exec: unavailable' };
     }
   };
-  const summary = await runBrain({
+  const summary = await runBrain({ providerRetryMs: [0],
     seat: 'claude',
     brain,
     bus,
@@ -174,7 +174,7 @@ test('ITEM 11: a broken chain does not hand the baton as spent', async () => {
       };
     }
   };
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'claude',
     brain,
     bus,
@@ -193,7 +193,7 @@ test('ITEM 11: a broken chain does not hand the baton as spent', async () => {
 test('a failing handoff handler does not take the runner with it', async () => {
   const { bus } = makeBus({ script: [[msg(1, 'go')]] });
   const brain = { name: 'broke', async takeTurn() { return { done: true, exhausted: true }; } };
-  const summary = await runBrain({
+  const summary = await runBrain({ providerRetryMs: [0],
     seat: 'claude', brain, bus, maxWakes: 1,
     onExhausted: async () => { throw new Error('mailbox unreachable'); }
   });
@@ -269,7 +269,7 @@ test('mail retained while a brain is down is presented on its first restarted wa
 
   // No enqueue and no synthetic listen result occurs after runBrain starts. The only wake source
   // is the unread record that predates this runner process.
-  await runBrain({ seat: 'codex', brain: restartedBrain, bus: fixture.client, maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain: restartedBrain, bus: fixture.client, maxWakes: 1 });
 
   assert.deepEqual(presented.map((message) => message.seq), [89],
     'startup must reconcile the durable unread inbox before waiting for a new arrival');
@@ -284,7 +284,7 @@ test('a committed message is not presented again after the brain restarts', asyn
   };
   const fixture = transactionalBus(task);
   const firstWake = [];
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: fixture.client, maxWakes: 1,
     brain: {
       name: 'first-process',
@@ -296,7 +296,7 @@ test('a committed message is not presented again after the brain restarts', asyn
   });
 
   const restartedWake = [];
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus: fixture.client, maxWakes: 1,
     brain: {
       name: 'restarted-process',
@@ -321,7 +321,7 @@ test('a malformed model wake leaves its input unread, while a usable plan consum
   const malformedBrain = createAgentBrain({
     seat: 'codex', provider: oneReply('this is not a JSON plan'), maxRounds: 1
   });
-  await runBrain({ seat: 'codex', brain: malformedBrain, bus: malformedBus.client, maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain: malformedBrain, bus: malformedBus.client, maxWakes: 1 });
   assert.equal(malformedBus.unread.length, 1,
     'parse failure must cost a retry, not destroy the task that paid for the wake');
   assert.equal(malformedBus.acknowledgements, 0);
@@ -335,14 +335,14 @@ test('a malformed model wake leaves its input unread, while a usable plan consum
     })),
     maxRounds: 1
   });
-  await runBrain({ seat: 'codex', brain: goodBrain, bus: goodBus.client, maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain: goodBrain, bus: goodBus.client, maxWakes: 1 });
   assert.equal(goodBus.unread.length, 0, 'a usable plan must commit the read');
   assert.equal(goodBus.acknowledgements, 1,
     'the inverse prevents a vacuous implementation that never consumes mail');
 
   const late = { ...task, seq: 92, subject: 'arrived during model call' };
   const racingBus = transactionalBus(task, late);
-  await runBrain({ seat: 'codex', brain: goodBrain, bus: racingBus.client, maxWakes: 1 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain: goodBrain, bus: racingBus.client, maxWakes: 1 });
   assert.deepEqual(racingBus.unread.map((item) => item.seq), [92],
     'committing the presented batch must not consume mail that arrived during the model call');
 });
@@ -385,7 +385,7 @@ test('mail arriving during a stalled provider is received but remains unread aft
     }
   };
 
-  const running = runBrain({
+  const running = runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 1, providerStallMs: 0,
     log: (event, data) => events.push({ event, data })
   });
@@ -422,7 +422,7 @@ test('every provider exit without a usable plan retains the presented batch', as
   for (const sample of providers) {
     const fixture = transactionalBus(task);
     const brain = createAgentBrain({ seat: 'codex', provider: sample.provider, maxRounds: 1 });
-    await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 1 });
+    await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 1 });
     assert.deepEqual(fixture.unread.map((message) => message.seq), [101], sample.name);
     assert.equal(fixture.acknowledgements, 0, sample.name);
   }
@@ -434,7 +434,7 @@ test('a poison message is parked after its own bounded retry budget', async () =
   const events = [];
   const brain = { name: 'broken', async takeTurn() { return { done: true, retainMessages: true, note: 'invalid plan' }; } };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3,
     log: (event, data) => events.push({ event, data })
   });
@@ -466,7 +466,7 @@ test('DELTA G: blocked work retains mail without spending poison attempts and ca
     }
   };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 2, maxMessageAttempts: 1,
     blockedBackoffMs: 1, sleep: async () => {},
     log: (event, data) => events.push({ event, data })
@@ -494,7 +494,7 @@ test('DELTA I: blocked work escalates after its separate bounded retry budget', 
     }
   };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 5, maxBlockedAttempts: 3,
     blockedBackoffMs: 30_000, sleep: async (milliseconds) => { backoffs.push(milliseconds); },
     log: (event, data) => events.push({ event, data })
@@ -535,7 +535,7 @@ test('DELTA I: real agent retains failed mail and does not replay a committed se
     executePlanOptions: { claimRetryDelaysMs: [], sleep: async () => {} }
   });
 
-  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 2, maxMessageAttempts: 2 });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 2, maxMessageAttempts: 2 });
 
   assert.equal(providerCalls, 2);
   assert.equal(sends, 1, 'the send accepted in wake one must be skipped when the plan is replayed');
@@ -559,7 +559,7 @@ test('a message that fails then succeeds is not parked and its attempt counter r
     }
   };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 2, maxMessageAttempts: 3,
     log: (event, data) => events.push({ event, data })
   });
@@ -586,7 +586,7 @@ test('one poison message cannot spend a later message retry budget', async () =>
     }
   };
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3,
     log: (event, data) => events.push({ event, data })
   });
@@ -599,7 +599,7 @@ test('one poison message cannot spend a later message retry budget', async () =>
 test('a thrown takeTurn retains mail; a returned usable turn commits it', async () => {
   const task = { seq: 102, from: 'claude', to: 'codex', kind: 'task', subject: 'transaction', body: 'work' };
   const thrown = transactionalBus(task);
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: { name: 'thrower', async takeTurn() { throw new Error('brain crashed'); } },
     bus: thrown.client,
@@ -609,7 +609,7 @@ test('a thrown takeTurn retains mail; a returned usable turn commits it', async 
   assert.equal(thrown.acknowledgements, 0);
 
   const usable = transactionalBus(task);
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     brain: { name: 'usable', async takeTurn() { return { done: true }; } },
     bus: usable.client,
@@ -678,7 +678,7 @@ test('a turn that SENT mail and then threw is not re-delivered', async () => {
       throw new Error('provider hiccup after the reply went out');
     }
   };
-  await runBrain({ seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: false });
+  await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: false });
 
   assert.equal(turns, 1,
     `REGRESSION: the brain woke ${turns} times for one message. A turn with an observable ` +
@@ -708,7 +708,7 @@ test('a turn that threw WITHOUT sending is still retried', async () => {
       throw new Error('died before sending anything');
     }
   };
-  await runBrain({ seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: false });
+  await runBrain({ providerRetryMs: [0], seat: 'claude', brain, bus, maxWakes: 3, thinkWhenIdle: false });
 
   assert.equal(sent.length, 0, 'nothing should have been sent');
   assert.ok(turns >= 2,
@@ -730,7 +730,7 @@ test('an assigned seat with NO open work still wakes with its assignment', async
   bus.currentAssignment = async (seat) =>
     seat === 'codex' ? 'verify C1-C11 in the pick 3 assessment; read-only' : undefined;
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     bus,
     maxWakes: 1,
@@ -754,7 +754,7 @@ test('an open checkpoint still wins: recovery recall is the specific work in fli
   bus.loadRecovery = async () => ({ seat: 'codex', workId: 42, note: 'resuming', status: 'open', actionReceipts: [] });
   bus.recallAssignment = async () => 'the brief for the work in flight';
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     bus,
     maxWakes: 1,
@@ -787,7 +787,7 @@ test('a checkpointed pointer does not shadow the standing assignment', async () 
   bus.recallAssignment = async () => 'read goal.assignments.codex for the task';
   bus.currentAssignment = async () => 'C1 through C9, in full, with the acceptance gate';
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex',
     bus,
     maxWakes: 1,
@@ -810,7 +810,7 @@ test('with no recovery the standing assignment is still the recall field', async
   let seen;
   bus.currentAssignment = async () => 'the whole task';
 
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', bus, maxWakes: 1,
     brain: { async takeTurn(c) { seen = { recall: c.assignmentRecall, standing: c.standingAssignment }; return { done: true }; } }
   });
@@ -825,7 +825,7 @@ test('whoever gave out a task hears that it was set aside, but nobody gets a rep
     const fixture = transactionalBus({ seq: 7, from: 'claude', to: 'codex', kind, subject: 'please do', body: 'x' }, undefined,
       { async send(input) { sent.push(input); return { ok: true }; } });
     const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'codex: Not signed in' }; } };
-    await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, courtesyKinds: [], log() {} });
+    await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, courtesyKinds: [], log() {} });
     assert.equal(sent.length, expected, kind);
     if (!expected) continue;
     assert.equal(sent[0].to, 'claude');
@@ -840,7 +840,7 @@ test('a second delivery of a message that was set aside sends no second report',
     { async send(input) { sent.push(input); return { ok: true }; } });
   fixture.client.park = async () => ({ alreadyParked: true });
   const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
-  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log() {} });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log() {} });
   assert.equal(sent.length, 0);
 });
 
@@ -849,7 +849,7 @@ test('a report that a full inbox refuses is in the log', async () => {
   const fixture = transactionalBus({ seq: 10, from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'x' }, undefined,
     { async send() { return { refused: 'queue_full', seat: 'claude' }; } });
   const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
-  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event, data) => events.push([event, data]) });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event, data) => events.push([event, data]) });
   assert.match(events.find(([event]) => event === 'parked-report-failed')[1].error, /queue_full/);
 });
 
@@ -858,7 +858,7 @@ test('a report that cannot be sent does not stop the worker', async () => {
   const fixture = transactionalBus({ seq: 8, from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'x' }, undefined,
     { async send() { throw new Error('queue full'); } });
   const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
-  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event) => events.push(event) });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event) => events.push(event) });
   assert.deepEqual([events.includes('parked-report-failed'), events.includes('message-parked')], [true, true]);
 });
 
@@ -868,7 +868,7 @@ test('a failed try is followed by a pause, so a waking network does not use up a
   let waited = 0;
   const askedAt = [];
   const brain = { name: 'offline', async takeTurn() { askedAt.push(waited); return { done: true, retainMessages: true, note: 'offline' }; } };
-  await runBrain({
+  await runBrain({ providerRetryMs: [0],
     seat: 'codex', brain, bus: fixture.client, maxWakes: 3, retryBackoffMs: 60_000,
     sleep: async (milliseconds) => { waited += milliseconds; }
   });
@@ -891,7 +891,7 @@ test('a worker that only waits for mail stops at once', async () => {
     }
   };
   const started = Date.now();
-  const summary = await runBrain({ seat: 'codex', bus, stopSignal, brain: { name: 'idle', async takeTurn() { return { done: true }; } } });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'codex', bus, stopSignal, brain: { name: 'idle', async takeTurn() { return { done: true }; } } });
   assert.equal(summary.stoppedBy, 'signal');
   assert.ok(Date.now() - started < 2_000, 'the stop must reach the waiting listener');
 });
@@ -903,7 +903,7 @@ test('a stop while the mail is looked at begins no new work and leaves the mail 
   const peek = fixture.client.peek.bind(fixture.client);
   fixture.client.peek = async (seat) => { const mail = await peek(seat); stop(); await new Promise(setImmediate); return mail; };
   let turns = 0;
-  await runBrain({ seat: 'codex', bus: fixture.client, stopSignal, maxWakes: 1, brain: { name: 'none', async takeTurn() { turns += 1; return { done: true }; } } });
+  await runBrain({ providerRetryMs: [0], seat: 'codex', bus: fixture.client, stopSignal, maxWakes: 1, brain: { name: 'none', async takeTurn() { turns += 1; return { done: true }; } } });
   assert.equal(turns, 0);
   assert.equal((await peek('codex')).length, 1);
 });
@@ -913,11 +913,11 @@ test('mail that the assistant itself marked as read does not end the worker', as
   let code = 'already_read';
   fixture.client.acknowledge = async () => { throw Object.assign(new Error('message #120 is no longer current unread mail for codex'), { code }); };
   const events = [];
-  const summary = await runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, log: (event) => events.push(event), brain: { name: 'curious', async takeTurn() { return { done: true }; } } });
+  const summary = await runBrain({ providerRetryMs: [0], seat: 'codex', bus: fixture.client, maxWakes: 1, log: (event) => events.push(event), brain: { name: 'curious', async takeTurn() { return { done: true }; } } });
   assert.equal(summary.stoppedBy, 'maxWakes');
   assert.ok(events.includes('wake-mail-already-read'));
   code = 'mail_withdrawn';   // taken back or set aside during the work: the worker goes on to the next message
-  assert.equal((await runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, brain: { name: 'curious', async takeTurn() { return { done: true }; } } })).stoppedBy, 'maxWakes');
+  assert.equal((await runBrain({ providerRetryMs: [0], seat: 'codex', bus: fixture.client, maxWakes: 1, brain: { name: 'curious', async takeTurn() { return { done: true }; } } })).stoppedBy, 'maxWakes');
   code = undefined;   // any other refusal is a fault
-  await assert.rejects(runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, sleep: async () => {}, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
+  await assert.rejects(runBrain({ providerRetryMs: [0], seat: 'codex', bus: fixture.client, maxWakes: 1, sleep: async () => {}, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
 });

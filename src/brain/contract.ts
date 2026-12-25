@@ -149,6 +149,8 @@ export type WakeResult = {
    * the remedy is fix-the-machine, not reassign-because-spent.
    */
   broken?: boolean;
+  /** Some providers are spent and others broken. As with those two, the task isn't at fault. */
+  unavailable?: boolean;
   /**
    * The wake did not produce a usable plan, so mail presented to it must remain unread.
    * The runner normally commits a transactional inbox read after the turn succeeds.

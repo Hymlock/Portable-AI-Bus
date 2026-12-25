@@ -120,21 +120,26 @@ class Journal {
     try{const r=obj(safeRead(p));invariant(r&&r.schemaVersion===1,'invalid_journal_record');return r;}
     catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw new Error('invalid_journal_record');}
   }
-  /** How many answers to this task are saved already. */
-  imported(assignment:string):number {
-    return fs.readdirSync(this.dir).filter(n=>/^import-\d+-\d+-done\.json$/.test(n)&&this.read(n)?.assignment===assignment).length;
+  /** How many places there are: answers that an older version saved without a place use one each. */
+  private places(assignment:string,key:string):number {
+    const saved=fs.readdirSync(this.dir).filter(n=>/^import-\d+-\d+(-done)?\.json$/.test(n))
+      .filter(n=>{try{return this.read(n)?.assignment===assignment;}catch{return false;}}).map(n=>Number(n.split('-')[2].replace('.json','')));
+    // Read after the answers: an answer is only saved once its place is there.
+    const placed=new Set<unknown>();
+    for(const n of fs.readdirSync(this.dir))if(n.startsWith('update-'+key+'-'))try{placed.add(this.read(n)?.commentId);}catch{/* just being written */}
+    return Math.max(0,MAX_UPDATES-[...new Set(saved)].filter(id=>!placed.has(id)).length);
   }
   /** Places left for confirmations and progress reports of this task. */
   updatesLeft(assignment:string):number {
     const key=hash(assignment).slice(0,16);
     const taken=fs.readdirSync(this.dir).filter(n=>n.startsWith('update-'+key+'-')).length;
-    return Math.max(0,MAX_UPDATES-Math.max(taken,this.imported(assignment)));
+    return Math.max(0,this.places(assignment,key)-taken);
   }
   /** Take one place. The file is created exclusively, so two programs can't take the same one. */
   takeUpdate(assignment:string,commentId:number):boolean {
     const key=hash(assignment).slice(0,16);
-    if(this.updatesLeft(assignment)===0)return false;
-    for(let n=1;n<=MAX_UPDATES;n++)if(this.create('update-'+key+'-'+n+'.json',{schemaVersion:1,assignment,commentId}))return true;
+    const places=this.places(assignment,key);
+    for(let n=1;n<=places;n++)if(this.create('update-'+key+'-'+n+'.json',{schemaVersion:1,assignment,commentId}))return true;
     return false;
   }
   // Exclusive immutable metadata record. An interrupted/partial record fails

@@ -838,11 +838,12 @@ test('7. Receipt finishedAt before the claim leaves runner-result untrusted', as
     workspaceCommit: { sha: 'abc1234' },
     exitCode: 0,
     status: 'passed',
+    startedAt: '2026-08-01T00:00:00.000Z',
     finishedAt: '2026-08-01T00:00:00.000Z'
   }, null, 2)}\n`);
   const claim = await mailbox.recordEvidence({
     agent: 'grok',
-    subject: 'tests/evidence-memory.test.js',
+    subject: 'capability:skse.test',
     statement: 'focused suite green',
     workId: assigned.seq
   });
@@ -862,7 +863,7 @@ test('8. Receipt finishedAt after the claim verifies runner-result', async (t) =
   const { mailbox, assigned, mailboxRoot } = await mailboxHarness(t);
   const claim = await mailbox.recordEvidence({
     agent: 'grok',
-    subject: 'tests/evidence-memory.test.js',
+    subject: 'capability:skse.test',
     statement: 'focused suite green',
     workId: assigned.seq
   });
@@ -875,6 +876,7 @@ test('8. Receipt finishedAt after the claim verifies runner-result', async (t) =
     workspaceCommit: { sha: 'abc1234' },
     exitCode: 0,
     status: 'passed',
+    startedAt: new Date().toISOString(),
     finishedAt: new Date().toISOString()
   }, null, 2)}\n`);
   const verified = await mailbox.promoteEvidence({
@@ -914,7 +916,7 @@ test('mutating runner-result and lifecycle timestamps cannot promote; honest pos
 
   const runClaim = await mailbox.recordEvidence({
     agent: 'grok',
-    subject: 'tests/evidence-memory.test.js',
+    subject: 'capability:skse.test',
     statement: 'suite green after claim',
     workId: assigned.seq
   });
@@ -927,6 +929,7 @@ test('mutating runner-result and lifecycle timestamps cannot promote; honest pos
     workspaceCommit: { sha: 'abc1234' },
     exitCode: 0,
     status: 'passed',
+    startedAt: new Date().toISOString(),
     finishedAt: new Date().toISOString()
   }, null, 2)}\n`);
   const runObserved = await observeRunnerResult(mailboxRoot, runClaim.subject, 'skse.test', runClaim.createdAt);
