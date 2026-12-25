@@ -119,8 +119,11 @@ export function guardStagedPaths(
     const replaced = options.repoRoot && mine.some((claim) => {
       if (!claim.root || !claim.identity?.startsWith('filesystem-v1:')) return false;
       const target = path.resolve(claim.root, claim.path);
-      if (path.relative(target, path.resolve(options.repoRoot!, file)) !== '') return false;
       try {
+        // Compare the canonical repository roots, but keep the direct filename:
+        // a symlink to a replaced file isn't itself a direct re-claim.
+        const staged = path.resolve(realPlace(options.repoRoot!).path, file);
+        if (path.relative(path.resolve(realPlace(claim.root).path, claim.path), staged) !== '') return false;
         const observed = statSync(target, { bigint: true });
         return claim.identity !== filesystemIdentityMaterial(observed.dev, observed.ino);
       } catch {

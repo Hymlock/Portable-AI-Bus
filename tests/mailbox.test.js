@@ -279,6 +279,15 @@ test('explicit same-owner re-claim refreshes only a direct atomically replaced f
   await fs.writeFile(replacement, 'new contents');
   await fs.rename(replacement, target);
   assert.match((await guard()).violations[0].reason, /replaced since you claimed it/);
+  const alias = path.join(root, 'alias-root');
+  await fs.symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    const aliased = guardStagedPaths('codex', request.paths, await store.claims(), { repoRoot: alias });
+    assert.equal(aliased.ok, false);
+    assert.match(aliased.violations[0].reason, /replaced since you claimed it/);
+  } finally {
+    await fs.unlink(alias);
+  }
   assert.deepEqual((await store.claims()).codex, original, 'reads must never refresh');
   await assert.rejects(store.claim({ ...request, agent: 'grok' }), ClaimConflictError);
   const refreshed = await store.claim({ ...request, why: 'inspected new file' });
