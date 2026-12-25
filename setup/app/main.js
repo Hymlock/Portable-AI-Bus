@@ -63,7 +63,9 @@ const hasBus = (root) => fs.existsSync(path.join(root, '.ai-bus', 'bin', 'mailbo
 const backups = () => path.join(app.getPath('documents'), 'Portable AI Bus backups');
 
 // ---------- the bus itself: its files, the Start menu, the desktop icon and Windows' list of installed apps ----------
-const links = () => ({ start: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Portable AI Bus.lnk'), desk: path.join(app.getPath('desktop'), 'Portable AI Bus.lnk') });
+// A desktop on a drive that is away gives no path. Then there is no icon either.
+const place = (name) => { try { return app.getPath(name); } catch { return ''; } };
+const links = () => ({ start: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Portable AI Bus.lnk'), desk: place('desktop') && path.join(place('desktop'), 'Portable AI Bus.lnk') });
 const ownLink = (file, bus) => { try { return shell.readShortcutLink(file).target.toLowerCase().startsWith(path.resolve(bus).toLowerCase() + path.sep); } catch { return false; } };
 const elsewhere = (bus) => { const old = read().bus; return old && !sameFolder(old, bus) && files.busVersion(old) ? `The bus is already installed in ${old}. Uninstall it there first.` : ''; };
 async function placeBus(bus, icon) {
@@ -80,7 +82,7 @@ async function placeBus(bus, icon) {
   if (!app.isPackaged) return;
   const target = path.join(home, path.basename(process.execPath)), { start, desk } = links(), description = 'Start, pause and manage the Portable AI Bus';
   shell.writeShortcutLink(start, 'create', { target, cwd: home, description });
-  if (icon) shell.writeShortcutLink(desk, 'create', { target, args: '--panel', cwd: home, description });
+  if (icon && desk) shell.writeShortcutLink(desk, 'create', { target, args: '--panel', cwd: home, description });
   else if (ownLink(desk, bus)) fs.rmSync(desk, { force: true });
   const values = { DisplayName: 'Portable AI Bus', DisplayVersion: VERSION, Publisher: 'Hymlock Groves', DisplayIcon: target, InstallLocation: path.resolve(bus), UninstallString: `"${target}" --uninstall`, URLInfoAbout: 'https://github.com/Hymlock/Portable-AI-Bus' };
   for (const [name, value] of Object.entries(values)) await run('reg.exe', ['add', KEY, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']);
@@ -91,7 +93,7 @@ async function takeBusAway() {
   // This window's own folder can only go once the window has closed. The package's cleaner does that.
   const inside = app.isPackaged && sameFolder(path.join(bus, 'Setup'), path.dirname(process.execPath)), own = path.join(bus, 'Setup', 'Remove setup.exe');
   const { left } = files.removeBus(bus, inside ? 'Setup/' : '');
-  for (const link of [start, desk]) if (ownLink(link, bus)) fs.rmSync(link, { force: true });
+  for (const link of [start, desk]) if (link && ownLink(link, bus)) fs.rmSync(link, { force: true });
   if (app.isPackaged) await run('reg.exe', ['delete', KEY, '/f']).catch(() => {});
   if (inside && fs.existsSync(own)) uninstaller = own;
   // This window's own files are still open. The cleaner takes them.
@@ -124,10 +126,11 @@ const chosen = (dir) => String(dir ?? '').trim();
 const launch = (file, args) => new Promise((resolve, reject) => { const child = spawn(file, args, { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' }); child.once('error', () => reject(new Error(`Windows didn't let setup open ${file}. A virus scanner may have stopped it.`))); child.once('spawn', () => { child.unref(); resolve(); }); });
 const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 
+/** Puts projects that were started by command on the list too. */
+async function discover() { for (const root of (await busTool('running', DATA)).roots) if (hasBus(root)) remember(root); }
 /** Ends the bus in every project on the list and in those that were started by command. They are then on the list too. */
 async function endAll() {
-  const { roots } = await busTool('running', DATA);
-  for (const root of roots) if (hasBus(root)) remember(root);
+  await discover();
   const all = read().projects.filter(hasBus);
   for (const root of all) await busTool('stop', root);
   return all;
@@ -212,6 +215,7 @@ const ACTIONS = {
   // ---------- the small window and the projects ----------
   async projects() {
     const out = [];
+    await discover().catch(() => { /* without Node.js nothing can be running */ });
     for (const root of read().projects) {
       if (!fs.existsSync(root)) { out.push({ root, state: 'gone' }); continue; }
       try { out.push({ root, ...await busTool('status', root) }); } catch (error) { out.push({ root, state: 'unknown', reason: error.message }); }
