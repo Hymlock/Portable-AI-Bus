@@ -15,7 +15,7 @@
  * same move as every other guard here: a rule nobody can break beats a rule everyone agrees to.
  */
 
-import { realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { filesystemIdentityMaterial } from './workspace-key';
 
@@ -49,17 +49,33 @@ export type GuardOptions = {
   shared?: string[];
 };
 
+/** The real place of a path. A deleted file has none, so its nearest folder that exists is asked. */
+function realPlace(target: string): { path: string; exists: boolean } {
+  try {
+    return { path: realpathSync.native(target), exists: true };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const parent = path.dirname(target);
+    if (parent === target) throw error;
+    return { path: path.join(realPlace(parent).path, path.basename(target)), exists: false };
+  }
+}
+
 function claimCovers(file: string, claim: Claim, repoRoot?: string): boolean {
   if (!repoRoot || !claim.root) return coveredBy(file, claim.path);
   try {
     const target = path.resolve(claim.root, claim.path);
-    const observed = statSync(target, { bigint: true });
-    if (claim.identity?.startsWith('filesystem-v1:') &&
-        claim.identity !== filesystemIdentityMaterial(observed.dev, observed.ino)) return false;
-    const claimed = realpathSync(target);
-    const staged = realpathSync(path.resolve(repoRoot, file));
-    const relative = path.relative(claimed, staged);
-    return relative === '' || (observed.isDirectory() && !path.isAbsolute(relative) &&
+    const claimed = realPlace(target);
+    const staged = realPlace(path.resolve(repoRoot, file));
+    let observed: BigIntStats | undefined;
+    if (claimed.exists) {
+      observed = statSync(target, { bigint: true });
+      if (claim.identity?.startsWith('filesystem-v1:') &&
+          claim.identity !== filesystemIdentityMaterial(observed.dev, observed.ino)) return false;
+    } else if (staged.exists) return false;   // what was claimed is gone, and this is something else
+    const relative = path.relative(claimed.path, staged.path);
+    // A claimed folder that is gone covers the deleted files that were in it.
+    return relative === '' || ((observed?.isDirectory() ?? true) && !path.isAbsolute(relative) &&
       relative !== '..' && !relative.startsWith(`..${path.sep}`));
   } catch {
     // A missing/replaced target is not permission to fall back to a matching spelling.

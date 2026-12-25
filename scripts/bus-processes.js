@@ -71,7 +71,9 @@ function identifyNodeProcess(processInfo) {
   const pid = Number(processInfo.pid ?? processInfo.ProcessId);
   if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
   let at = 1;
-  while (at < argv.length && argv[at].startsWith('-')) at += 1;   // Node's own flags
+  // Node's own flags. One without `=` may take the next word as its value, so that nobody can tell
+  // which word is the script. The bus never starts its programs that way.
+  while (at < argv.length && /^--[\w-]+=/.test(argv[at])) at += 1;
   const script = String(argv[at] ?? '').replace(/\\/g, '/');
   const args = argv.slice(at + 1);
   const option = (name) => {
@@ -128,13 +130,15 @@ function isNodeProgram(program) {
  * together again. The bus writes its options as `--name value`, and a value goes on until the next
  * option. A line that doesn't have exactly this form is not ours, and nothing is guessed about it.
  */
-function argvFromPs(line) {
+const BUS_OPTIONS = new Set(['--root', '--workdir', '--claim-repo', '--port', '--seat', '--brain', '--seats', '--interval-s', '--max-restarts', '--listen-s', '--budget']);
+function argvFromPs(line, exists = fs.existsSync) {
   const program = line.startsWith(`${process.execPath} `) ? process.execPath : line.split(/\s/, 1)[0];
   if (!isNodeProgram(program)) return undefined;
   const match = line.slice(program.length).match(/^\s+(\/?(?:(?! --).)+?\.js)((?: serve)?)((?: --[a-z][\w-]*(?: |=)(?!--)(?:(?! --[a-z]).)+)+)\s*$/);
-  if (!match || /\.js\s/.test(match[1])) return undefined;
+  if (!match || /\.js\s/.test(match[1]) || !exists(match[1])) return undefined;
   const options = [...match[3].matchAll(/ (--[a-z][\w-]*)(?: |=)((?:(?! --[a-z]).)+)/g)].flatMap((item) => [item[1], item[2].trimEnd()]);
-  if (new Set(options.filter((_, index) => index % 2 === 0)).size * 2 !== options.length) return undefined;
+  const names = options.filter((_, index) => index % 2 === 0);
+  if (new Set(names).size !== names.length || names.some((name) => !BUS_OPTIONS.has(name))) return undefined;
   return [program, match[1], ...(match[2] ? ['serve'] : []), ...options];
 }
 

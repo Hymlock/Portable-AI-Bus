@@ -187,3 +187,28 @@ test('claim guard skips compile only for a genuine config-free staged Git tree',
   assert.notEqual(broken.status, 0, broken.output);
   assert.doesNotMatch(broken.output, /compile check not applicable/);
 });
+
+test('names with an accent, deletions and moves are checked for what they are', (t) => {
+  const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-bus-guard-')));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  const repo = path.join(folder, 'a$HOME b');
+  fs.mkdirSync(path.join(repo, 'mine', 'deep'), { recursive: true });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd: repo, encoding: 'utf8', stdio: 'pipe' });
+  git('init', '-q');
+  for (const name of ['Müller.md', 'gone.md', 'mine/deep/a.md', 'grok.md']) fs.writeFileSync(path.join(repo, name), `text of ${name}`);
+  git('add', '-A'); git('commit', '-qm', 'start');
+  const { filesystemIdentityMaterial } = require('../dist/workspace-key.js');
+  const claim = (name) => { const s = fs.statSync(path.join(repo, name), { bigint: true }); return { path: name, root: repo, identity: filesystemIdentityMaterial(s.dev, s.ino) }; };
+  const claims = { claude: [claim('Müller.md'), claim('gone.md'), claim('mine')], grok: [claim('grok.md')] };
+  const mailbox = path.join(repo, '.ai-bus', 'runtime', 'mailbox');
+  fs.mkdirSync(mailbox, { recursive: true });
+  fs.writeFileSync(path.join(mailbox, 'state.json'), JSON.stringify({ claims }));
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'claim-guard-cli.js'), '--root', repo, '--repo', repo, '--seat', 'claude', '--install-hook'], { stdio: 'pipe' });
+  const commit = () => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], { cwd: repo, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, BUS_SEAT: 'claude' } });
+  fs.appendFileSync(path.join(repo, 'Müller.md'), ' more');
+  fs.rmSync(path.join(repo, 'gone.md')); fs.rmSync(path.join(repo, 'mine'), { recursive: true });
+  git('add', '-u'); commit();
+  fs.renameSync(path.join(repo, 'grok.md'), path.join(repo, 'taken.md'));
+  git('add', '-A', 'grok.md', 'taken.md');
+  assert.throws(commit, (error) => /grok\.md\s+claimed by grok/.test(`${error.stdout}${error.stderr}`));
+});

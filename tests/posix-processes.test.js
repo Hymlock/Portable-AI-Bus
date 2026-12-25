@@ -10,7 +10,7 @@ const posixOnly = process.platform === 'win32' ? 'macOS and Linux only' : false;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-const fromPs = (pid, line) => { const argv = argvFromPs(line); return argv && identifyNodeProcess({ pid, argv }); };
+const fromPs = (pid, line) => { const argv = argvFromPs(line, (file) => !file.startsWith('/work/')); return argv && identifyNodeProcess({ pid, argv }); };
 
 test('a project folder with a space is read whole, from ps and from the argument list', () => {
   const ps = fromPs(1, '/usr/bin/node /kit two/dist/harness.js serve --root /work/Game Two --workdir /work/Game Two --port 0');
@@ -34,8 +34,11 @@ test('a program that only mentions the bus is not a bus program', () => {
   assert.equal(identifyNodeProcess({ pid: 123, commandLine: '"C:/Program Files/node.exe" "C:/work/note.js" "C:/kit/dist/harness.js serve --root C:/work/Game"' }), undefined);
   assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '-e', 'x', ...tail] }), undefined);
   assert.equal(fromPs(123, `node /work/other.js ${tail.join(' ')}`), undefined);
+  assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '--require', ...tail] }), undefined, 'here the script is "serve"');
+  assert.equal(fromPs(123, `node /work/other ${tail.join(' ')}`), undefined);
+  assert.equal(fromPs(123, `node ${tail.join(' ')} --foo bar`), undefined);
   assert.equal(argvFromPs(`sh -c node ${tail.join(' ')}`), undefined);
-  assert.equal(argvFromPs('node /kit/dist/harness.js serve --root /work/a --root /work/b'), undefined);
+  assert.equal(argvFromPs('node /kit/dist/harness.js serve --root /work/a --root /work/b', () => true), undefined);
 });
 
 test('a server started with --root . belongs only to the project whose endpoint names it', (t) => {

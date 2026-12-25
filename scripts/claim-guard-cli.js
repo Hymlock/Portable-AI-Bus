@@ -53,11 +53,14 @@ if (process.argv.includes('--install-hook')) {
     console.error(`             BUS_ROOT="${root}" node "${path.join(__dirname, 'claim-guard-cli.js').replace(/\\/g, '/')}" --repo "$(pwd)" || exit 1`);
     process.exit(1);
   }
+  // Single quotes keep a $ in a folder's name. A Git program with a window may not find `node`.
+  const quote = (value) => `'${value.replace(/\\/g, '/').replace(/'/g, `'\\''`)}'`;
   const body = [
     '#!/bin/sh',
     '# Installed by Portable AI Bus. Refuses a commit containing another seat\'s files.',
     '# BUS_SEAT names the assignment used for this commit. It must be supplied by the caller.',
-    `BUS_ROOT="${root}" node "${path.join(__dirname, 'claim-guard-cli.js').replace(/\\/g, '/')}" --repo "$(pwd)" || exit 1`,
+    `NODE=$(command -v node || echo ${quote(process.execPath)})`,
+    `BUS_ROOT=${quote(root)} "$NODE" ${quote(path.join(__dirname, 'claim-guard-cli.js'))} --repo "$(pwd)" || exit 1`,
     ''
   ].join('\n');
   fs.writeFileSync(hook, body, { mode: 0o755 });
@@ -68,8 +71,10 @@ if (process.argv.includes('--install-hook')) {
 
 let staged = [];
 try {
-  staged = execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: repo, encoding: 'utf8' })
-    .split('\n').map((s) => s.trim()).filter(Boolean);
+  // -z: names come exactly as they are, also with an accent or a space at the end. --no-renames:
+  // a moved file is listed under its old name too, so moving somebody else's file stays refused.
+  staged = execFileSync('git', ['diff', '--cached', '--name-only', '--no-renames', '-z'], { cwd: repo, encoding: 'utf8' })
+    .split('\0').filter(Boolean);
 } catch (error) {
   console.error(`claim-guard: could not read the index: ${error.message}`);
   process.exit(2);
