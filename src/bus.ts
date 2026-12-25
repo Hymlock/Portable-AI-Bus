@@ -1,3 +1,4 @@
+import { lockOwnerAlive, type LockOwner } from './lock-owner';
 import * as vscode from 'vscode';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -117,16 +118,6 @@ const ALLOWED_OVERLAY_DESTINATIONS = new Set([
 
 const EXCLUDE_BLOCK_START = '# BEGIN AI_BUS_LOCAL';
 const EXCLUDE_BLOCK_END = '# END AI_BUS_LOCAL';
-
-export function isRunning(pid: unknown): boolean {
-  if (!Number.isInteger(pid)) return false;
-  try {
-    process.kill(pid as number, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 export class WorkspaceBus {
   constructor(private readonly context: vscode.ExtensionContext) {}
@@ -393,7 +384,7 @@ export class WorkspaceBus {
   /** A new task overwrites these files, and Git doesn't have them. So a copy of the last ones stays. */
   private async keepEarlierTask(root: string) {
     const paths = this.getPaths(root);
-    const folder = path.join(paths.busDir, 'runtime', 'earlier-tasks', this.nowIso().replace(/[^0-9TZ]/g, '-'));
+    const folder = path.join(paths.busDir, 'runtime', 'earlier-tasks', `${this.nowIso().replace(/[^0-9TZ]/g, '-')}-${randomUUID().slice(0, 8)}`);
     await this.assertContainedPath(root, folder, 'copy of the last task');
     for (const file of [paths.planPath, paths.handoffPath, paths.reviewPath, paths.statusPath]) {
       if (!(await this.exists(file))) continue;
@@ -569,9 +560,11 @@ export class WorkspaceBus {
 
   /** The server of this bus lives in another window or program, and would go on writing files. */
   async serverRunsElsewhere(root: string): Promise<boolean> {
-    const file = path.join(this.getPaths(root).busDir, 'runtime', 'harness', 'endpoint.json');
-    const pid = await fs.readFile(file, 'utf8').then((text) => (JSON.parse(text) as { pid?: unknown }).pid).catch(() => undefined);
-    return pid !== process.pid && isRunning(pid);
+    // It holds this lock as long as it lives, from before it can be reached until after. A lock that can't be read counts as held.
+    const file = path.join(this.getPaths(root).busDir, 'runtime', 'harness', 'server.lock');
+    const owner = await fs.readFile(file, 'utf8').then((text) => (JSON.parse(text) ?? {}) as LockOwner)
+      .catch((error: NodeJS.ErrnoException): LockOwner | undefined => (error.code === 'ENOENT' ? undefined : {}));
+    return Boolean(owner) && owner?.pid !== process.pid && lockOwnerAlive(owner as LockOwner);
   }
 
   private async removeUnlocked(root: string) {

@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { PHASES, type Phase, WorkspaceBus, isRunning } from './bus';
+import { PHASES, type Phase, WorkspaceBus } from './bus';
+import { lockOwnerAlive } from './lock-owner';
 import { parseChatAction, type ChatAction } from './chat-action';
 import { BusMessage, MailboxStatus, MailboxStore, plainMessage } from './mailbox';
 import { CapabilityRunner } from './capabilities';
@@ -659,7 +660,7 @@ async function renderHarnessRuntimeStatus(root: string, ownedByWindow: boolean) 
   const readJson = async (name: string) => JSON.parse(await fs.readFile(path.join(runtime, name), 'utf8')) as Record<string, unknown>;
   const endpoint = await readJson('endpoint.json').catch(() => undefined);
   const leases = await readJson('leases.json').catch(() => undefined);
-  if (!endpoint || !(ownedByWindow || isRunning(endpoint.pid))) {
+  if (!endpoint || !(ownedByWindow || lockOwnerAlive({ pid: endpoint.pid }))) {
     return ['# Server and workers', '', endpoint ? 'The server is not running. It ended without tidying up. Start it again, and it does that itself.' : 'The server is not running.', '',
       `Owned by this VS Code window: **${ownedByWindow ? 'yes (starting/stopping)' : 'no'}**`].join('\n');
   }

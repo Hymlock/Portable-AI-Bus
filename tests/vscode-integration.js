@@ -65,10 +65,13 @@ async function run() {
   assert.equal(await fs.readFile(path.join(copies, (await fs.readdir(copies))[0], 'ai-review.md'), 'utf8'), 'a review by hand\n');
   await fs.writeFile(path.join(first, 'docs', 'ai-plan.md'), 'project-owned plan\n', 'utf8');
   await fs.mkdir(path.join(first, '.ai-bus', 'runtime', 'harness'), { recursive: true });
-  await fs.writeFile(endpointPath(first), JSON.stringify({ pid: process.ppid }), 'utf8');
+  const lock = path.join(first, '.ai-bus', 'runtime', 'harness', 'server.lock');
+  await fs.writeFile(lock, 'half a lo', 'utf8');
+  await assert.rejects(staged.remove(first), /still runs in another window/);
+  await fs.writeFile(lock, JSON.stringify({ pid: process.ppid }), 'utf8');
   await assert.rejects(staged.remove(first), /still runs in another window/);
   await assert.rejects(vscode.commands.executeCommand('portableAiBus.remove'), /still runs in another window/);
-  await fs.rm(endpointPath(first));
+  await fs.rm(lock);
   await fs.mkdir(path.join(second, 'tmp', 'ai-prompts'), { recursive: true });
   await assert.rejects(staged.remove(second), /Nothing was deleted/);
   await fs.access(path.join(second, 'tmp', 'ai-prompts'));

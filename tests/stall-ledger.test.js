@@ -71,7 +71,8 @@ test('GATE A: a stall that resolves emits both edges and is not reported as exha
     stallLedger: ledger,
     log: (event, data) => events.push({ event, data })
   });
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  // On a busy computer the turn can begin late, so this waits for the event and not for a fixed time.
+  for (let i = 0; i < 500 && !events.some((entry) => entry.event === 'stall-start'); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   release();
   await running;
 
