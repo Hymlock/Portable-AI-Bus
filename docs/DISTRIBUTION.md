@@ -19,22 +19,22 @@ npm run check:release
 npm run package
 ```
 
-This makes `portable-ai-bus-0.10.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
+This makes `portable-ai-bus-0.11.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.10.0.vsix
+sha256sum portable-ai-bus-0.11.0.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.10.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.10.0.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.11.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.11.0.vsix`.
 
 ## Install
 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.10.0.vsix
+code --install-extension portable-ai-bus-0.11.0.vsix
 ```
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
@@ -56,7 +56,7 @@ The copy holds private messages, so don't publish it. A development kit in `.ai-
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.10.0.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.11.0.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 

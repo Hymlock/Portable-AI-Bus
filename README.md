@@ -4,7 +4,7 @@ Portable AI Bus lets Claude, Codex and Grok work together on one project on your
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives. You can also use it with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.10.0.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.11.0.
 
 ## Try it in a few minutes, without an assistant
 
