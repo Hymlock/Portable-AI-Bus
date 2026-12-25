@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+'use strict';
+// What the setup window does with the bus of one project. It runs in the user's own Node.js, prints one line of JSON and ends.
+//   node bus-tool.js <status|add|update|remove|backup|start|pause|resume|stop> --root "<project>" [--console seat] [--brains a,b|none] [--to folder]
+// Adding, updating and removing is the VS Code extension's own code, so both ways do the same and own the same files.
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const Module = require('node:module');
+
+const args = process.argv.slice(2);
+const command = args[0];
+const option = (name) => { const i = args.indexOf(name); return i > 0 ? args[i + 1] : undefined; };
+const BUS = path.resolve(option('--bus') ?? path.join(__dirname, '..', '..'));   // the folder that holds dist and scripts
+const say = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+
+/** The extension's class outside VS Code: default settings, no window, nothing remembered between runs. */
+function workspaceBus() {
+  const load = Module._load;
+  const vscode = { workspace: { getConfiguration: () => ({ get: (_, fallback) => fallback }), workspaceFolders: [] }, window: {}, CancellationError: Error };
+  Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : load.call(this, request, ...rest); };
+  try {
+    const { WorkspaceBus } = require(path.join(BUS, 'dist', 'bus.js'));
+    return new WorkspaceBus({ extensionUri: { fsPath: BUS }, workspaceState: { get: (_, fallback) => fallback, update: async () => {} }, extension: { packageJSON: require(path.join(BUS, 'package.json')) } });
+  } finally { Module._load = load; }
+}
+
+const processes = (root) => {
+  const { listNodeProcesses, processesForRoot } = require(path.join(BUS, 'scripts', 'bus-processes.js'));
+  return processesForRoot(listNodeProcesses(), root);
+};
+function node(script, rest, root) {
+  const run = spawnSync(process.execPath, [path.join(BUS, script), ...rest], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 180_000 });
+  if (run.status !== 0) throw new Error((run.stderr || run.stdout || run.error?.message || `${script} ended with ${run.status}`).trim());
+  return run.stdout;
+}
+const mailbox = (root, ...rest) => node('dist/mailbox.js', [rest[0], '--root', root, ...rest.slice(1)], root);
+
+function status(root) {
+  const dir = path.join(root, '.ai-bus');
+  if (!fs.existsSync(path.join(dir, 'bin', 'mailbox.js'))) return { state: 'none' };
+  const same = (a, b) => fs.existsSync(a) && fs.readFileSync(a).equals(fs.readFileSync(b));
+  const current = ['mailbox.js', 'harness.js', 'worker-client.js', 'capabilities.js', 'project-specialists.js'].every((f) => same(path.join(dir, 'bin', f), path.join(BUS, 'dist', f)));
+  const running = processes(root);
+  let halted = false;
+  try { const text = mailbox(root, 'status', '--json'); halted = Boolean(JSON.parse(text.slice(text.indexOf('{'))).halted); } catch { /* a bus that was never started has no state yet */ }
+  return { state: running.some((p) => p.type === 'harness') ? (halted ? 'pause' : 'on') : 'off', current, seats: running.filter((p) => p.seat).map((p) => p.seat) };
+}
+
+function backup(root, to) {
+  const target = path.join(path.resolve(to), `${path.basename(root)}-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}`);
+  if (fs.existsSync(target)) throw new Error(`The backup folder already exists: ${target}`);
+  const from = path.join(root, '.ai-bus');
+  // A development kit can be several gigabytes, and neither an update nor a removal touches it.
+  fs.cpSync(from, path.join(target, '.ai-bus'), { recursive: true, errorOnExist: true, force: false, filter: (f) => path.relative(from, f).split(path.sep)[0] !== 'toolchains' });
+  return target;
+}
+
+async function main() {
+  const root = path.resolve(option('--root') ?? '');
+  if (!option('--root')) throw new Error('Which project? Give its folder after --root.');
+  if (command !== 'status' && !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`This folder doesn't exist: ${root}`);
+  const has = fs.existsSync(path.join(root, '.ai-bus'));
+  const mustHave = () => { if (!has) throw new Error(`No bus was found in ${root}.`); };
+  const stop = () => node('scripts/bus-down.js', ['--root', root], root);
+  switch (command) {
+    case 'status': return say(status(root));
+    case 'add': case 'update': {
+      if (command === 'update') { mustHave(); stop(); }
+      else if (path.relative(BUS, root) === '' || !path.relative(BUS, root).startsWith('..') && !path.isAbsolute(path.relative(BUS, root))) throw new Error('This is the folder of the bus itself. Choose the folder of your project.');
+      const saved = has && option('--to') ? backup(root, option('--to')) : undefined;
+      await workspaceBus().installOverlay(root);
+      return say({ ...status(root), backup: saved });
+    }
+    case 'start': {
+      const seat = option('--console') ?? 'claude', brains = option('--brains') || 'none';
+      const out = node('scripts/bus-up.js', ['--root', root, '--console', seat, '--brains', brains], root);
+      return say({ ...status(root), out });
+    }
+    // The click in the window is the owner's word, so it also counts while a seat still has unread mail.
+    case 'pause': mustHave(); mailbox(root, 'halt', '--reason', 'Paused in the setup window', '--force'); return say(status(root));
+    case 'resume': mustHave(); mailbox(root, 'resume'); return say(status(root));
+    case 'stop': mustHave(); stop(); return say(status(root));
+    case 'backup': mustHave(); return say({ backup: backup(root, option('--to')) });
+    case 'remove': {
+      mustHave(); stop();
+      const saved = option('--to') ? backup(root, option('--to')) : undefined;
+      const bus = workspaceBus();
+      // A bus that was only ever started by command has no list of its files yet. Setting it up writes that list.
+      if (!fs.existsSync(path.join(root, '.ai-bus', 'install-state.json'))) await bus.installOverlay(root);
+      await bus.remove(root);
+      for (const name of ['tmp', 'docs']) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
+      return say({ state: 'none', backup: saved });
+    }
+    default: throw new Error('usage: bus-tool.js <status|add|update|remove|backup|start|pause|resume|stop> --root PROJECT');
+  }
+}
+main().catch((error) => { say({ error: String(error?.message ?? error) }); process.exitCode = 1; });

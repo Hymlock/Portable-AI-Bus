@@ -26,7 +26,7 @@ An existing **private** GitHub repository and one dedicated, open issue or expli
   "operatorLogin": "local-operator",
   "tokenKind": "user",
   "seat": "duet",
-  "recipient": "dot"
+  "recipient": "helper"
 }
 ```
 

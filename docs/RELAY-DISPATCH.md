@@ -32,8 +32,8 @@ Canonical config hashes are `relayConfigDigest(parsedConfig)` exported from `rem
     "maxTaskBytes": 8192,
     "senders": [
       {
-        "sender": "astra",
-        "configPath": "D:/PrivateConfig/example-astra.json",
+        "sender": "codex",
+        "configPath": "D:/PrivateConfig/example-codex.json",
         "configSha256": "<canonical relay config digest>",
         "policy": {
           "contentCategories": ["public-documentation", "public-source-code", "approved-nonsensitive-project"],
@@ -74,7 +74,7 @@ Outputs only activation/project IDs, allowed sender/remote seat/policy metadata 
 Exactly one eligible task export, once identified by the authorized local sender/host:
 
 ```powershell
-node dist/relay-dispatch.js export --manifest "D:/PrivateConfig/activation.json" --activation-sha256 <owner-approved-raw-sha256> --project example-project --from astra --seq 123 --assignment-sha256 <optional-prevalidated-current-task-digest> --confirm
+node dist/relay-dispatch.js export --manifest "D:/PrivateConfig/activation.json" --activation-sha256 <owner-approved-raw-sha256> --project example-project --from codex --seq 123 --assignment-sha256 <optional-prevalidated-current-task-digest> --confirm
 ```
 
 For importing a verified worker reply invoke `import` with the same sender and sequence and the exact `--comment-id` from the pinned issue/PR. The existing explicit `adopt-export` and `adopt-import` operations retain no-blind-retry semantics. Use the staged `.ai-bus/bin/relay-dispatch.js` when installed. The `--confirm` is the local authenticated operator's internal execution marker under the existing owner standing activation, not a repeated owner/UI prompt or a new authorization. The owner approved this one bus/policy; new eligible tasks from its registered authorized senders may run without reapproval.

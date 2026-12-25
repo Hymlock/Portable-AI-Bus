@@ -24,8 +24,8 @@ The board references the exact immutable imported receipt and deterministic comp
 
 ## Any current registered seat reads through its own authenticated harness
 
-    node .ai-bus/bin/worker-client.js tool --root . --seat dot --name relay_results_list --input-json '{}'
-    node .ai-bus/bin/worker-client.js tool --root . --seat dot --name relay_result_get --input-json '{"commentId":61}'
+    node .ai-bus/bin/worker-client.js tool --root . --seat helper --name relay_results_list --input-json '{}'
+    node .ai-bus/bin/worker-client.js tool --root . --seat helper --name relay_result_get --input-json '{"commentId":61}'
 
 List returns metadata only, scans at most ten candidate records per page, and accepts afterCommentId and limit. Use nextAfterCommentId with hasMore to continue, even when records is empty. Records from prior activations are skipped; an unverifiable current candidate is reported only as {commentId,status:"unavailable"} in unavailable, while an unreadable/unclassified pin increments unclassifiedUnavailable without exposing its contents. Healthy records on that page remain available. Get returns an exact share and its report text. Both revalidate the policy and receipt, return externalUnverified:true and originCurrent, and do not cache private report text in harness request receipts. They neither wake seats nor authorize any action. The report is externally supplied and **unverified** even though its import receipts are verified; inspect evidence independently and obtain real authorization for any consequential or external action. Treat originCurrent:false as historical rather than current work. Missing or altered evidence fails closed.
 
