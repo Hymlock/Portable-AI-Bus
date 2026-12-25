@@ -1,8 +1,9 @@
+import { isSeatName, uniqueSeatNames } from './seat-name';
 import * as fs from 'node:fs/promises';
 import { realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
   BusObservation,
@@ -108,6 +109,9 @@ export type BusMessage = {
   subject: string;
   body: string;
   workspaceCommit?: CommitStamp;
+  /** Durable exact operation identity for recoverable preserve-baton sends. */
+  operationId?: string;
+  operationSha256?: string;
   read: boolean;
   readAt?: string;
   parkedAt?: string;
@@ -395,6 +399,7 @@ type MailboxPaths = {
 };
 
 type SendInput = {
+  operationId?: string;
   from: string;
   to: string;
   kind?: string;
@@ -539,6 +544,11 @@ function messageFileName(seq: number, from: string, to: string) {
   return `${String(seq).padStart(6, '0')}-${safe(from)}-to-${safe(to)}.json`;
 }
 
+type OperationReceipt={schemaVersion:1;id:string;sha256:string;seq:number};
+const operationName=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(x);
+const operationHash=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const operationContent=(m:{from:string;to:string;kind?:string;subject:string;body:string})=>operationHash([m.from,m.to,m.kind?.trim()||'note',m.subject.trim(),m.body,true]);
+function operationHold():never{throw new Error('send_outcome_unknown');}
 export class MailboxStore {
   readonly paths: MailboxPaths;
   readonly evidence: EvidenceStore;
@@ -643,6 +653,130 @@ export class MailboxStore {
     });
   }
 
+
+  /** Strict operation scan: no tolerant readers, duplicate logical messages, or
+   * missing archive index accepted. Bounds hold rather than guess absence. */
+  private async operationMessagesUnsafe():Promise<BusMessage[]> {
+    const result:BusMessage[]=[],seqs=new Set<number>(),ops=new Set<string>();
+    let bytes=0;
+    const read=async(file:string,max:number)=>{
+      const st=await fs.lstat(file);if(!st.isFile()||st.isSymbolicLink()||st.size>max)operationHold();
+      bytes+=st.size;if(bytes>512*1024*1024)operationHold();
+      const raw=await fs.readFile(file);if(raw.length!==st.size)operationHold();
+      return new TextDecoder('utf-8',{fatal:true}).decode(raw);
+    };
+    const parse=(raw:string)=>{
+      const m=JSON.parse(raw) as BusMessage;
+      if(!m||typeof m!=='object'||m.schema!==MESSAGE_SCHEMA||!Number.isSafeInteger(m.seq)||m.seq<1||
+         !isSeatName(m.from)||!isSeatName(m.to)||typeof m.kind!=='string'||typeof m.subject!=='string'||typeof m.body!=='string'||
+         typeof m.createdAt!=='string'||typeof m.read!=='boolean')operationHold();
+      if(m.operationId!==undefined||m.operationSha256!==undefined){
+        if(!operationName(m.operationId)||m.operationSha256!==operationContent(m))operationHold();
+      }
+      return m;
+    };
+    const add=(m:BusMessage)=>{
+      if(seqs.has(m.seq)||result.length>=100000)operationHold();
+      seqs.add(m.seq);
+      if(m.operationId){if(ops.has(m.operationId))operationHold();ops.add(m.operationId);}
+      result.push(m);
+    };
+    const hot=await fs.lstat(this.paths.inboxDir);
+    if(!hot.isDirectory()||hot.isSymbolicLink())operationHold();
+    for(const name of (await fs.readdir(this.paths.inboxDir)).filter(n=>n.endsWith('.json'))){
+      const m=parse(await read(path.join(this.paths.inboxDir,name),4*1024*1024));
+      if(name!==messageFileName(m.seq,m.from,m.to))operationHold();add(m);
+    }
+    let archiveNames:string[];
+    try{
+      const st=await fs.lstat(this.paths.archiveDir);if(!st.isDirectory()||st.isSymbolicLink())operationHold();
+      archiveNames=await fs.readdir(this.paths.archiveDir);
+    }catch(e){if(errorCode(e)==='ENOENT')return result;throw e;}
+    const segments=archiveNames.filter(n=>SEGMENT_PATTERN.test(n));
+    const indexes=archiveNames.filter(n=>n.endsWith('.index.json'));
+    if(archiveNames.some(n=>n.endsWith('.ndjson')&&!segments.includes(n)||n.startsWith('seg-')&&n.endsWith('.tmp')))operationHold();
+    if(segments.length!==indexes.length||indexes.some(n=>!segments.includes(n.replace('.index.json','.ndjson'))))operationHold();
+    const restored=new Set<string>(),seenRestored=new Set<string>(),restoredSeqs=new Set<number>();
+    if(archiveNames.includes(path.basename(this.paths.restoredPath))){
+      const r=JSON.parse(await read(this.paths.restoredPath,16*1024*1024));
+      if(r.schema!==1||!Array.isArray(r.entries))operationHold();
+      for(const e of r.entries){
+        if(!e||!Number.isSafeInteger(e.seq)||e.seq<1||typeof e.segment!=='string'||!segments.includes(e.segment))operationHold();
+        const key=e.seq+'\0'+e.segment;if(restored.has(key))operationHold();restored.add(key);restoredSeqs.add(e.seq);
+      }
+    }
+    for(const name of segments){
+      const raw=await read(path.join(this.paths.archiveDir,name),64*1024*1024);
+      const side=JSON.parse(await read(path.join(this.paths.archiveDir,name.replace('.ndjson','.index.json')),32*1024*1024));
+      const lines=raw.split('\n');if(lines.pop()!=='')operationHold();
+      if(side.schema!==1||side.segment!==name||side.count!==lines.length||!Array.isArray(side.rows)||side.rows.length!==lines.length||
+         (side.bytes!==undefined&&side.bytes!==Buffer.byteLength(raw,'utf8')))operationHold();
+      const range=SEGMENT_PATTERN.exec(name)!;let offset=0,previous=0;
+      for(let i=0;i<lines.length;i++){
+        const m=parse(lines[i]), row=[m.seq,m.from,m.to,m.kind,m.createdAt,m.read,Boolean(m.expiredAt),offset];
+        if(JSON.stringify(side.rows[i])!==JSON.stringify(row)||m.seq<=previous||
+          (i===0&&m.seq!==Number(range[1]))||(i===lines.length-1&&m.seq!==Number(range[2])))operationHold();
+        offset+=Buffer.byteLength(lines[i]+'\n','utf8');previous=m.seq;
+        const key=m.seq+'\0'+name;
+        if(restored.has(key)){seenRestored.add(key);continue;}
+        add(m);
+      }
+    }
+    if(seenRestored.size!==restored.size||[...restoredSeqs].some(seq=>!seqs.has(seq)))operationHold();
+    return result;
+  }
+
+  private async operationWriteUnsafe(file:string,value:unknown){
+    const temporary=file+'.'+randomUUID()+'.tmp';
+    try{await this.durableWrite(temporary,JSON.stringify(value)+'\n');await this.renameWithRetry(temporary,file);}
+    finally{await fs.rm(temporary,{force:true});}
+  }
+
+  private async operationJournalUnsafe(create=false):Promise<string|undefined>{
+    const dir=path.join(this.paths.mailboxDir,'send-operations'),marker=path.join(this.paths.mailboxDir,'send-operations.initialized.json');
+    const stat=async(p:string)=>{try{return await fs.lstat(p);}catch(e){if(errorCode(e)==='ENOENT')return undefined;throw e;}};
+    const d=await stat(dir),m=await stat(marker);
+    if(!d&&!m){if(!create)return;await fs.mkdir(dir);await this.operationWriteUnsafe(marker,{schemaVersion:1});return dir;}
+    if(!d||!m||!d.isDirectory()||d.isSymbolicLink()||!m.isFile()||m.isSymbolicLink()||
+      JSON.stringify(await this.readJson(marker))!==JSON.stringify({schemaVersion:1}))operationHold();
+    return dir;
+  }
+
+  private async operationReceiptUnsafe(file:string):Promise<OperationReceipt|undefined>{
+    try{
+      const st=await fs.lstat(file);if(!st.isFile()||st.isSymbolicLink()||st.size>4096)operationHold();
+      const r=await this.readJson<OperationReceipt>(file);
+      if(!r||Object.keys(r).sort().join('|')!=='id|schemaVersion|seq|sha256'||r.schemaVersion!==1||!operationName(r.id)||
+        !/^[a-f0-9]{64}$/.test(r.sha256)||!Number.isSafeInteger(r.seq)||r.seq<1)operationHold();
+      return r;
+    }catch(e){if(errorCode(e)==='ENOENT')return undefined;throw e;}
+  }
+
+  private async prepareOperationUnsafe(input:SendInput,state:MailboxState):Promise<{id:string;sha256:string;existing?:BusMessage;reserve?:OperationReceipt;file?:string}>{
+    if(!operationName(input.operationId)||input.preserveBaton!==true||input.keepBaton!==undefined||input.supersedes!==undefined||input.supersedeReason!==undefined)
+      throw new Error('operation_requires_preserve_baton_and_no_supersession');
+    const id=input.operationId,sha256=operationContent(input);
+    try{
+      const messages=await this.operationMessagesUnsafe();
+      const existing=messages.find(m=>m.operationId===id);
+      const journal=await this.operationJournalUnsafe(),file=journal&&path.join(journal,operationHash(id));
+      const reserve=file?await this.operationReceiptUnsafe(file+'.reserved.json'):undefined;
+      const done=file?await this.operationReceiptUnsafe(file+'.done.json'):undefined;
+      if(reserve&&(reserve.id!==id||reserve.sha256!==sha256))throw new Error('send_operation_conflict');
+      if(done&&(!reserve||JSON.stringify(done)!==JSON.stringify(reserve)))operationHold();
+      if(existing){
+        if(existing.operationSha256!==sha256)throw new Error('send_operation_conflict');
+        if(!reserve||reserve.seq!==existing.seq)operationHold();
+        if(!done)await this.operationWriteUnsafe(file!+'.done.json',reserve);
+        return {id,sha256,existing,reserve,file};
+      }
+      if(done||reserve&&state.seq>=reserve.seq)operationHold();
+      return {id,sha256,reserve,file};
+    }catch(e){
+      if(e instanceof Error&&e.message==='send_operation_conflict')throw e;
+      operationHold();
+    }
+  }
   async send(input: SendInput): Promise<BusMessage> {
     return this.withLock(async () => {
       const state = await this.loadStateUnsafe();
@@ -661,6 +795,8 @@ export class MailboxStore {
       if (!input.body.trim()) {
         throw new Error('Message body must not be empty.');
       }
+      const operation=input.operationId===undefined?undefined:await this.prepareOperationUnsafe(input,state);
+      if(operation?.existing)return operation.existing;
       if (state.halted) {
         throw new BusHaltedError(state.stopReason ?? 'bus halted');
       }
@@ -670,6 +806,14 @@ export class MailboxStore {
       const knownAgents = this.uniqueAgents([...state.agents, input.from, input.to]);
       const seq = Math.max(state.seq, await this.maxMessageSequenceUnsafe()) + 1;
       const round = state.round + 1;
+      let opFile:string|undefined,opReceipt:OperationReceipt|undefined;
+      if(operation){
+        const journal=await this.operationJournalUnsafe(true);
+        opFile=path.join(journal!,operationHash(operation.id));
+        opReceipt={schemaVersion:1,id:operation.id,sha256:operation.sha256,seq};
+        if(operation.reserve){if(JSON.stringify(operation.reserve)!==JSON.stringify(opReceipt))operationHold();}
+        else await this.operationWriteUnsafe(opFile+'.reserved.json',opReceipt);
+      }
       const message: BusMessage = {
         schema: MESSAGE_SCHEMA,
         seq,
@@ -681,6 +825,7 @@ export class MailboxStore {
         subject: input.subject.trim(),
         body: input.body,
         workspaceCommit: await this.gitStamp(),
+        ...(operation?{operationId:operation.id,operationSha256:operation.sha256}:{}),
         read: false
       };
 
@@ -752,7 +897,8 @@ export class MailboxStore {
         message.superseded = supersedeOutcome.superseded;
         if (supersedeOutcome.reason) message.supersedeOutcome = supersedeOutcome.reason;
       }
-      await this.atomicJson(messagePath, message);
+      if(operation)await this.operationWriteUnsafe(messagePath,message);
+      else await this.atomicJson(messagePath, message);
       state.seq = seq;
       state.round = round;
       state.agents = knownAgents;
@@ -801,6 +947,7 @@ export class MailboxStore {
       }
       await this.writeStateUnsafe(state);
       await this.appendTranscriptUnsafe(message);
+      if(opFile&&opReceipt)await this.operationWriteUnsafe(opFile+'.done.json',opReceipt);
       return message;
     });
   }
@@ -1158,6 +1305,7 @@ export class MailboxStore {
       const work=messagePath?await this.readTolerant(messagePath):undefined;
       if(!work || work.supersededBy || !['task','handoff'].includes(work.kind) || work.to!==record.recordedBy ||
          !(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,work.from,record) || input.agent===record.recordedBy) throw new EvidencePromotionError('artifact requires current assignment and independent issuing reviewer');
+      await this.assertIndependentReviewer(record.workId,input.agent);
       const observation=await observeArtifactDigest(this.paths.root,record,input.agent);
       const currentState=await this.loadState();
       this.assertSeated(currentState,input.agent,'artifact reviewer');
@@ -1166,6 +1314,7 @@ export class MailboxStore {
       const current=latest?await this.readTolerant(latest):undefined;
       if(!current||current.supersededBy||current.from!==work.from||current.to!==work.to||current.kind!==work.kind||!(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,current.from,record))
         throw new EvidencePromotionError('artifact assignment changed during observation');
+      await this.assertIndependentReviewer(record.workId,input.agent);
       return this.evidence.promote(record.id,observation);
     }
     const verifier = await this.observeVerifier(record, input);
@@ -2912,6 +3061,34 @@ export class MailboxStore {
     if (index.has(seq)) throw new Error(`message #${seq} is archived; run "mailbox.js unarchive ${seq}"`);
   }
 
+  /** A review cannot be independent if the reviewer made any part of this job.
+   * The ordinary task recipient is always included; named jobs additionally bind
+   * their immutable host and every indexed assignment, including archived ones.
+   * A missing or malformed linked work record fails closed. */
+  async reviewMakerSeats(workId:number):Promise<string[]> {
+    if(!Number.isSafeInteger(workId)||workId<1)throw new Error('review_work_required');
+    const work=await this.show(workId);
+    if(work.seq!==workId||!['task','handoff'].includes(work.kind)||!isSeatName(work.to))throw new Error('review_work_required');
+    const makers=new Set([work.to]);
+    const job=(require('./specialist-jobs') as typeof import('./specialist-jobs')).jobMakerProvenance(this.paths.root,workId);
+    if(job){
+      makers.add(job.host);
+      for(const seq of job.workIds){
+        const assignment=seq===workId?work:await this.show(seq);
+        if(assignment.seq!==seq||!['task','handoff'].includes(assignment.kind)||assignment.from!==job.issuer||!isSeatName(assignment.to))
+          throw new Error('invalid_job_maker_provenance');
+        makers.add(assignment.to);
+      }
+    }
+    return [...makers];
+  }
+
+  async assertIndependentReviewer(workId:number,reviewer:string):Promise<void>{
+    const state=await this.loadState();
+    this.assertSeated(state,reviewer,'reviewer');
+    if((await this.reviewMakerSeats(workId)).includes(reviewer))throw new Error('self_review_or_former_maker_refused');
+  }
+
   async show(seq: number): Promise<BusMessage & { archivedIn?: string }> {
     const hot = await this.findMessagePathUnsafe(seq);
     if (hot) {
@@ -3154,6 +3331,7 @@ export class MailboxStore {
       return this.defaultState();
     }
     const state = await this.readJson<MailboxState>(this.paths.statePath);
+    uniqueSeatNames(state.agents);
     state.haltPolicy = {
       onStepCompletion: state.haltPolicy?.onStepCompletion === true,
       onGoalCompletion: state.haltPolicy?.onGoalCompletion !== false,
@@ -3571,11 +3749,11 @@ export class MailboxStore {
   }
 
   private uniqueAgents(agents: string[]) {
-    return Array.from(new Set(agents.map((agent) => agent.trim()).filter(Boolean))).sort();
+    return uniqueSeatNames(agents);
   }
 
   private assertAgent(agent: string, label: string) {
-    if (!agent || !/^[a-zA-Z0-9_.-]+$/.test(agent)) {
+    if (!isSeatName(agent)) {
       throw new Error(`Invalid ${label}: ${agent || '<empty>'}`);
     }
   }
@@ -3909,6 +4087,7 @@ async function runCli(argv = process.argv.slice(2)) {
       return 0;
     }
     case 'send': {
+      if(args['operation-id']===true)throw new Error('Missing --operation-id.');
       const bodyFile = stringArg(args, 'body-file');
       const body = bodyFile ? await fs.readFile(path.resolve(bodyFile), 'utf8') : stringArg(args, 'body', true);
       // Item 18: `--supersedes` reaches the atomic superseding send. Without it the CLI could
@@ -3921,6 +4100,7 @@ async function runCli(argv = process.argv.slice(2)) {
       const message = await store.send({
         keepBaton: optionalBoolArg(args, 'keep-baton'),
         preserveBaton: args['preserve-baton'] === true ? true : optionalBoolArg(args, 'preserve-baton'),
+        operationId:stringArg(args,'operation-id')||undefined,
         from: stringArg(args, 'from', true),
         to: stringArg(args, 'to', true),
         kind: stringArg(args, 'kind') || 'note',

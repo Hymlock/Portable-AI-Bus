@@ -45,13 +45,17 @@ test('tampered revision fails the owner pin and chain; named specialist grants n
 });
 test('review binds real local artifact, named role revision, current evidence work/id and exact recommendation; no fabricated human verification',async t=>{
  const f=fixture(t);const rev=f.enroll(f.profile());const artifactSha256=f.put('artifact.txt','actual art');
- const common={id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256,workId:12,recordedBy:'operator',source:'relayed-ai',recommendation:'revise',confirm:true};
+ const {MailboxStore}=require('../dist/mailbox');const bus=new MailboxStore(f.root);await bus.ensureInitialized(['operator','maker']);
+ const task=await bus.send({from:'operator',to:'maker',kind:'task',subject:'Review fixture',body:'Actual review task'});
+ const common={id:'critic',revisionSha256:rev.sha256,artifactPath:'artifact.txt',artifactSha256,workId:task.seq,recordedBy:'operator',source:'relayed-ai',recommendation:'revise',confirm:true};
  const eStore=new EvidenceStore(f.root);
  const subject='specialist:critic:artifact:sha256:'+artifactSha256+':revision:'+rev.sha256;
- const evidence=await eStore.record({workId:12,subject,statement:'review:relayed-ai:revise',recordedBy:'operator'});
+ const evidence=await eStore.record({workId:task.seq,subject,statement:'review:relayed-ai:revise',recordedBy:'operator'});
  await assert.rejects(f.store.recordReview({...common,evidenceId:'a1234567-aaaa-aaaa-aaaa-aaaaaaaaaaaa'}),/does not exist/);
  await assert.rejects(f.store.recordReview({...common,evidenceId:evidence.id,recommendation:'accept'}),/not_bound/);
  await assert.rejects(f.store.recordReview({...common,evidenceId:evidence.id,workId:13}),/not_bound/);
+ const self=await eStore.record({workId:task.seq,subject,statement:'review:relayed-ai:revise',recordedBy:'maker'});
+ await assert.rejects(f.store.recordReview({...common,evidenceId:self.id,recordedBy:'maker'}),/self_review_or_former_maker_refused/);
  const decision=await f.store.recordReview({...common,evidenceId:evidence.id});assert.equal(decision.authority,'recommendation-only');assert.equal(decision.humanIdentityVerified,false);assert.equal(decision.evidenceTrust,'untrusted');
  assert.equal(f.store.reviews('critic').length,1);assert.equal(f.store.reviews('critic')[0].evidenceId,evidence.id);
  await assert.rejects(f.store.recordReview({...common,evidenceId:evidence.id}),/EEXIST/);

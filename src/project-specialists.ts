@@ -1,3 +1,5 @@
+import { MailboxStore } from './mailbox';
+import { isSeatName } from './seat-name';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -135,12 +137,12 @@ export class ProjectSpecialists{
   return names.map(name=>{
    const bytes=file(path.join(dir,name),MAX_RECORD),d=obj(JSON.parse(bytes.toString('utf8')));
    exact(d,['schemaVersion','workspace','specialistId','revisionSha256','artifactSha256','workId','evidenceId','recordedBy','evidenceTrust','source','recommendation','recordedAt','authority']);
-   requireValue(d.schemaVersion===1&&d.workspace===this.workspace&&d.specialistId===id&&revisions.some(r=>r.sha256===d.revisionSha256)&&digest(d.artifactSha256)&&integer(d.workId)&&uuid(d.evidenceId)&&key(d.recordedBy)&&['verified','untrusted'].includes(String(d.evidenceTrust))&&['relayed-ai','operator-recorded'].includes(String(d.source))&&['accept','revise','reject','hold'].includes(String(d.recommendation))&&date(d.recordedAt)&&d.authority==='recommendation-only'&&name===hash(JSON.stringify([d.revisionSha256,d.artifactSha256,d.evidenceId]))+'.json','invalid_review_record');
+   requireValue(d.schemaVersion===1&&d.workspace===this.workspace&&d.specialistId===id&&revisions.some(r=>r.sha256===d.revisionSha256)&&digest(d.artifactSha256)&&integer(d.workId)&&uuid(d.evidenceId)&&isSeatName(d.recordedBy)&&['verified','untrusted'].includes(String(d.evidenceTrust))&&['relayed-ai','operator-recorded'].includes(String(d.source))&&['accept','revise','reject','hold'].includes(String(d.recommendation))&&date(d.recordedAt)&&d.authority==='recommendation-only'&&name===hash(JSON.stringify([d.revisionSha256,d.artifactSha256,d.evidenceId]))+'.json','invalid_review_record');
    return {...d as Decision,sha256:hash(bytes),humanIdentityVerified:false};
   }).sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt));
  }
  async recordReview(input:{id:string;revisionSha256:string;artifactPath:string;artifactSha256:string;workId:number;evidenceId:string;recordedBy:string;source:Decision['source'];recommendation:Decision['recommendation'];confirm:boolean}){
-  requireValue(input.confirm===true&&digest(input.revisionSha256)&&digest(input.artifactSha256)&&integer(input.workId)&&uuid(input.evidenceId)&&key(input.recordedBy)&&['relayed-ai','operator-recorded'].includes(input.source)&&['accept','revise','reject','hold'].includes(input.recommendation),'invalid_review_or_missing_operator_approval');
+  requireValue(input.confirm===true&&digest(input.revisionSha256)&&digest(input.artifactSha256)&&integer(input.workId)&&uuid(input.evidenceId)&&isSeatName(input.recordedBy)&&['relayed-ai','operator-recorded'].includes(input.source)&&['accept','revise','reject','hold'].includes(input.recommendation),'invalid_review_or_missing_operator_approval');
   const selected=this.revisions(input.id).find(r=>r.sha256===input.revisionSha256);requireValue(selected&&selected.record.profile.authority==='review-recommendation','review_authority_not_approved');
   requireValue((await hashProjectArtifact(this.root,input.artifactPath)).sha256===input.artifactSha256,'artifact_digest_mismatch');
   // Avoid following a mailbox/evidence symlink to a different project. Existing
@@ -151,6 +153,7 @@ export class ProjectSpecialists{
   const subject='specialist:'+input.id+':artifact:sha256:'+input.artifactSha256+':revision:'+input.revisionSha256;
   const expectedStatement='review:'+input.source+':'+input.recommendation;
   requireValue(e.workId===input.workId&&e.subject===subject&&e.statement===expectedStatement&&e.recordedBy===input.recordedBy&&!e.supersededBy&&!e.invalidateReason&&['verified','untrusted'].includes(e.trust),'evidence_not_current_or_not_bound_to_review');
+  await new MailboxStore(this.root).assertIndependentReviewer(input.workId,input.recordedBy);
   const d:Decision={schemaVersion:1,workspace:this.workspace,specialistId:input.id,revisionSha256:input.revisionSha256,artifactSha256:input.artifactSha256,workId:input.workId,evidenceId:e.id,recordedBy:e.recordedBy,evidenceTrust:e.trust,source:input.source,recommendation:input.recommendation,recordedAt:new Date().toISOString(),authority:'recommendation-only'};
   const dir=directory(this.specialist(input.id)!, 'reviews',true)!;
   const filename=hash(JSON.stringify([d.revisionSha256,d.artifactSha256,d.evidenceId]))+'.json';

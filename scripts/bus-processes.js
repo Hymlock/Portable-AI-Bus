@@ -157,6 +157,7 @@ function bootstrapCoordinationRoot(repo, root) {
     ...JOINT_VOICE_FILES.map((file) => [path.join(repo, 'bin', 'joint-voice', file), path.join(busDir, 'bin', 'joint-voice', file)]),
     [path.join(repo, 'templates', 'tool-catalog.json'), path.join(busDir, 'bin', 'tool-catalog.defaults.json')],
     [capabilitySource, capabilityDestination],
+      [path.join(repo, 'dist', 'seat-name.js'), path.join(busDir, 'bin', 'seat-name.js')],
       [path.join(repo, 'dist', 'mailbox.js'), path.join(busDir, 'bin', 'mailbox.js')],
       [path.join(repo, 'dist', 'evidence.js'), path.join(busDir, 'bin', 'evidence.js')],
       [path.join(repo, 'dist', 'claim-walk.js'), path.join(busDir, 'bin', 'claim-walk.js')],

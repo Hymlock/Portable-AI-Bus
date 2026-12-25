@@ -125,3 +125,70 @@ test('interrupted hire with exact profile but no earlier job or link reuses revi
  assert.equal(specialists.show('private-critic').sha256,privateRevision.sha256);
  assert.equal(f.talent.projectLinkMatches(f.hire.talentId,f.root,'private-critic'),false);
 });
+
+test('shared exact-case seat names: dotted authenticated reviewer actually settles; case collision atomic',async t=>{
+ const f=await fixture(t);await f.bus.registerAgents(['helper.2','Ada']);
+ const before=await f.bus.snapshot();
+ await assert.rejects(f.bus.ensureInitialized([...before.agents,'ada']),/Case-only seat collision/);
+ await assert.rejects(f.bus.registerAgents(['x'.repeat(65)]),/Invalid seat name/);
+ assert.deepEqual(await f.bus.snapshot(),before);
+ const {ProjectSpecialists}=require('../dist/project-specialists'),profiles=new ProjectSpecialists(f.root);
+ assert.throws(()=>profiles.enrollMemoryless({id:'helper.2',name:'Wrong ID',role:'Review',authority:'review-recommendation'},true));
+ const revision=profiles.enrollMemoryless({id:'critic',name:'Cinema Critic',role:'Review exact artifact',authority:'review-recommendation'},true);
+ await f.rewards.configure({active:true,reviewers:['helper.2'],confirm:true});
+ const job=await f.bus.send({from:'helper.2',to:'host',kind:'task',subject:'Fixture review',body:'Actual artifact review'});
+ const proof=await f.bus.recordEvidence({agent:'host',workId:job.seq,subject:'artifact:clip.txt',statement:'sha256:'+f.artifactSha});
+ await new Promise(r=>setTimeout(r,10));await f.bus.promoteEvidence({agent:'helper.2',id:proof.id,kind:'artifact-digest'});
+ const e=await f.bus.recordEvidence({agent:'helper.2',workId:job.seq,subject:'specialist:critic:artifact:sha256:'+f.artifactSha+':revision:'+revision.sha256,statement:'review:relayed-ai:accept'});
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const {HarnessServer}=require('../dist/harness'),server=new HarnessServer(f.root,{token:'owner-test',seatTokens:{'helper.2':'helper-test'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);
+ try{
+  const r=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer helper-test','content-type':'application/json'},body:JSON.stringify({requestId:'dotted-helper-settlement',name:'reward_assess',input:{account:'specialist:critic',workId:job.seq,evidenceId:e.id,specialistRevision:revision.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:f.report.rubric,reason:f.report.reason,lesson:f.report.lesson}})});
+  const result=await r.json();assert.equal(r.status,200,JSON.stringify(result));assert.equal(result.result.entry.event.reviewer,'helper.2');
+ }finally{await server.stop();}
+ assert.equal(profiles.reviews('critic')[0].recordedBy,'helper.2');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+});
+
+test('shared independence excludes every indexed maker, including former maker, across review/reward/correction',async t=>{
+ const f=await fixture(t);await f.bus.registerAgents(['former-maker']);
+ const job=await f.jobs.hire({...f.hire,localReviewers:['lead','reviewer','former-maker']});
+ // A synthetic historic assignment/index models actual immutable work provenance;
+ // no stand-in command or producer action is invented by this fixture.
+ const former=await f.bus.send({from:'lead',to:'former-maker',kind:'task',subject:'Earlier task fixture',body:'Earlier assignment'});
+ const dir=path.join(f.root,'.ai-bus','runtime','specialist-jobs');
+ fs.writeFileSync(path.join(dir,'work-'+former.seq+'.job.json'),JSON.stringify({id:'job-a'}));
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha,['former-maker','reviewer']);
+ assert.equal(d.reviewer,'reviewer');
+ assert.deepEqual(new Set(await f.bus.reviewMakerSeats(job.workId)),new Set(['host','former-maker']));
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'host'),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'former-maker'),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.jobs.reassign('job-a','former-maker',true),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'former-maker'}),/only_selected_independent_reviewer/);
+ const e=await f.bus.recordEvidence({agent:'former-maker',workId:job.workId,subject:'specialist:critic:artifact:sha256:'+f.artifactSha+':revision:'+job.revision,statement:'review:relayed-ai:accept'});
+ const {ProjectSpecialists}=require('../dist/project-specialists'),profiles=new ProjectSpecialists(f.root);
+ await assert.rejects(profiles.recordReview({id:'critic',revisionSha256:job.revision,artifactPath:'clip.txt',artifactSha256:f.artifactSha,workId:job.workId,evidenceId:e.id,recordedBy:'former-maker',source:'relayed-ai',recommendation:'accept',confirm:true}),/self_review_or_former_maker_refused/);
+ const assessment={account:'specialist:critic',reviewer:'former-maker',workId:job.workId,evidenceId:e.id,specialistRevision:job.revision,artifactProofId:d.proofId,disposition:'accepted',rubric:f.report.rubric,reason:f.report.reason,lesson:f.report.lesson};
+ await assert.rejects(f.rewards.assess(assessment),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.rewards.award({...assessment,confirm:true}),/self_review_or_former_maker_refused/);
+ await assert.rejects(f.rewards.demerit({...assessment,demeritPoints:5,negativeEvidenceId:crypto.randomUUID()}),/self_review_or_former_maker_refused/);
+ const settled=await f.jobs.review(f.report);assert.equal(settled.status,'settled');
+ await assert.rejects(f.rewards.correct({awardSha256:settled.result.sha256,reviewer:'former-maker',reason:'Fixture correction',confirm:true}),/self_review_or_former_maker_refused/);
+ fs.writeFileSync(path.join(dir,'work-999.job.json'),JSON.stringify({id:'job-a'}));
+ await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'reviewer'),/message #999 does not exist/);
+});
+
+test('specialist hire, handoff and replacement resume lost local send receipt without duplicate mail',async t=>{
+ const f=await fixture(t),bus=f.jobs.bus,send=bus.send.bind(bus);
+ let failure=true;bus.send=async i=>{const m=await send(i);if(failure){failure=false;throw new Error('fixture lost job receipt');}return m;};
+ await assert.rejects(f.jobs.hire(f.hire),/fixture lost job receipt/);
+ const first=await f.jobs.hire(f.hire);assert.equal((await f.bus.inbox('host')).length,1);
+ assert.equal((await f.jobs.hire(f.hire)).workId,first.workId);
+ failure=true;await assert.rejects(f.jobs.handoff('job-a','host','clip.txt',f.artifactSha),/fixture lost job receipt/);
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha,['reviewer']);assert.equal(d.reviewer,'lead');assert.equal((await f.bus.inbox('lead')).length,1);
+ failure=true;await assert.rejects(f.jobs.reassign('job-a','reviewer',true),/fixture lost job receipt/);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'lead'}),/review_reassignment_indeterminate_reconcile/);
+ const replacement=await f.jobs.reassign('job-a','reviewer',true);assert.equal(replacement.reviewer,'reviewer');assert.equal((await f.bus.inbox('reviewer')).length,1);
+ assert.equal((await f.jobs.reassign('job-a','reviewer',true)).reviewRequest,replacement.reviewRequest);
+ assert.equal((await f.jobs.review(f.report)).status,'settled');
+});

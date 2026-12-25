@@ -1,3 +1,4 @@
+import { isSeatName } from './seat-name';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -11,7 +12,7 @@ import {EvidenceStore,hashProjectArtifact} from './evidence';
 type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
 const key=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
-const seat=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(x);
+const seat=isSeatName;
 const sha=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 function requireJob(x:unknown,e:string):asserts x{if(!x)throw Error(e);}
@@ -36,11 +37,12 @@ function write(file:string,val:unknown){
 function same(a:unknown,b:unknown){return digest(a)===digest(b);}
 const jobKey=(x:unknown):x is string=>key(x)&&!/^work-\d+$/.test(x);
 // Review delegation is append-only. A reservation holds after uncertain mail delivery.
-function currentDelegation(dir:string,workId:number):Delegation|undefined{
+function currentDelegation(dir:string,workId:number,recoverPending=false):Delegation|undefined{
  let current=read<Delegation>(path.join(dir,'work-'+workId+'.json'));if(!current)return undefined;
  const prefix='work-'+workId+'-review-';
  const files=fs.readdirSync(dir),names=files.filter(n=>n.startsWith(prefix)&&/\d{4}\.json$/.test(n)).sort();
- requireJob(files.filter(n=>n.startsWith(prefix)&&/\d{4}\.reserved\.json$/.test(n)).every(n=>files.includes(n.replace('.reserved.json','.json'))),'review_reassignment_indeterminate_reconcile');
+ const pending=files.filter(n=>n.startsWith(prefix)&&/\d{4}\.reserved\.json$/.test(n)&&!files.includes(n.replace('.reserved.json','.json')));
+ requireJob(pending.length===0||recoverPending&&pending.length===1&&pending[0]===prefix+String(names.length+1).padStart(4,'0')+'.reserved.json','review_reassignment_indeterminate_reconcile');
  requireJob(names.length<=100,'review_reassignment_limit');
  for(let i=0;i<names.length;i++){
   const r=read<{previousSha256:string;next:Delegation}>(path.join(dir,names[i]));
@@ -75,6 +77,38 @@ export function delegatedArtifactReviewer(root:string,workId:number,reviewer:str
   claim.id===d.proofId&&d.artifactPath===handoff.artifactPath&&d.artifactSha256===handoff.artifactSha256&&d.proofId===handoff.proofId&&
   claim.subject==='artifact:'+d.artifactPath&&claim.statement==='sha256:'+d.artifactSha256&&
   (!specialist||specialist.id===job.profileId&&specialist.revision===job.revision));
+}
+/** Read immutable job work indexes, never infer identity from a message subject.
+ * Current code creates one index; future stand-in operations must append another.
+ * Reject malformed or missing linked provenance rather than forget an earlier maker. */
+export function jobMakerProvenance(root:string,workId:number):{host:string;issuer:string;workIds:number[]}|undefined{
+ const dir=directory(root);if(!dir)return undefined;
+ const index=read<{id:string}>(path.join(dir,'work-'+workId+'.job.json'));
+ if(!index){
+  const tasks=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.task\.json$/.test(n));
+  requireJob(tasks.length<=10000,'job_maker_index_limit');
+  for(const name of tasks){
+   const task=read<{workId:number}>(path.join(dir,name));
+   requireJob(task&&Number.isSafeInteger(task.workId)&&task.workId>0,'invalid_job_maker_provenance');
+   requireJob(task.workId!==workId,'incomplete_job_maker_provenance');
+  }
+  return undefined;
+ }
+ requireJob(Object.keys(index).length===1&&jobKey(index.id),'invalid_job_maker_index');
+ const job=read<Job>(path.join(dir,index.id+'.job.json')),task=read<{workId:number}>(path.join(dir,index.id+'.task.json'));
+ requireJob(job&&job.id===index.id&&seat(job.host)&&seat(job.issuer)&&task&&Number.isSafeInteger(task.workId)&&task.workId>0,'invalid_job_maker_provenance');
+ const names=fs.readdirSync(dir).filter(n=>n.startsWith('work-')&&n.endsWith('.job.json'));
+ requireJob(names.length<=10000,'job_maker_index_limit');
+ const workIds:number[]=[];
+ for(const name of names){
+  const match=/^work-([1-9]\d*)\.job\.json$/.exec(name);
+  requireJob(match&&Number.isSafeInteger(Number(match[1])),'invalid_job_maker_index');
+  const row=read<{id:string}>(path.join(dir,name));
+  requireJob(row&&Object.keys(row).length===1&&jobKey(row.id),'invalid_job_maker_index');
+  if(row.id===job.id)workIds.push(Number(match[1]));
+ }
+ requireJob(workIds.includes(workId)&&workIds.includes(task.workId),'incomplete_job_maker_provenance');
+ return {host:job.host,issuer:job.issuer,workIds};
 }
 export function artifactReviewerAuthorized(root:string,workId:number,reviewer:string,issuer:string,claim:{id:string;subject:string;statement:string;recordedBy:string},specialist?:{id:string;revision:string}):boolean{
  const dir=directory(root);
@@ -121,11 +155,17 @@ export class SpecialistJobs{
     write(jobFile,job);
    }
    const task=read<{workId:number;talentLinkStatus?:string}>(taskFile);if(task)return {...job,...task,status:'already-hired'};
-   requireJob(!read(path.join(dir,i.id+'.task-reserved.json')),'hire_send_indeterminate_reconcile');
-   const link=await this.talent.linkProject(job.talentId,this.root,job.profileId,true,true);
-   write(path.join(dir,i.id+'.task-reserved.json'),{jobId:i.id});
-   const work=await this.bus.send({from:i.issuer,to:i.host,kind:'task',preserveBaton:true,subject:'Specialist job '+i.id,body:'Named specialist '+job.profileId+' revision '+job.revision+'. '+specialists.rehydrate(job.profileId,job.revision).role+' Finish and hand off an exact project-relative artifact. No added privileges.'});
-   write(path.join(dir,'work-'+work.seq+'.job.json'),{id:i.id});write(taskFile,{workId:work.seq,talentLinkStatus:link.status});return {...job,workId:work.seq,talentLinkStatus:link.status,status:'hired'};
+   const reserveFile=path.join(dir,i.id+'.task-reserved.json'),op='specialist-job:'+i.id+':hire';
+   let reserve=read<{jobId:string;operationId?:string;talentLinkStatus?:string}>(reserveFile);
+   if(reserve)requireJob(reserve.jobId===i.id&&reserve.operationId===op&&typeof reserve.talentLinkStatus==='string','hire_send_indeterminate_reconcile');
+   else{
+    const link=await this.talent.linkProject(job.talentId,this.root,job.profileId,true,true);
+    reserve={jobId:i.id,operationId:op,talentLinkStatus:link.status};write(reserveFile,reserve);
+   }
+   const work=await this.bus.send({from:i.issuer,to:i.host,kind:'task',preserveBaton:true,operationId:op,subject:'Specialist job '+i.id,body:'Named specialist '+job.profileId+' revision '+job.revision+'. '+specialists.rehydrate(job.profileId,job.revision).role+' Finish and hand off an exact project-relative artifact. No added privileges.'});
+   const index=path.join(dir,'work-'+work.seq+'.job.json'),priorIndex=read(index);
+   if(priorIndex)requireJob(same(priorIndex,{id:i.id}),'job_work_index_conflict');else write(index,{id:i.id});
+   write(taskFile,{workId:work.seq,talentLinkStatus:reserve.talentLinkStatus});return {...job,workId:work.seq,talentLinkStatus:reserve.talentLinkStatus,status:'hired'};
   });
  }
  async handoff(id:string,actor:string,artifactPath:string,artifactSha256:string,liveSeats:readonly string[]=[]){
@@ -144,15 +184,21 @@ export class SpecialistJobs{
    }
    const df=path.join(dir,'work-'+task.workId+'.json'),existing=currentDelegation(dir,task.workId);
    if(existing)return {...existing,status:'review-requested'};
-   requireJob(!read(path.join(dir,id+'.review-reserved.json')),'review_send_indeterminate_reconcile');
+   const reserveFile=path.join(dir,id+'.review-reserved.json'),op='specialist-job:'+id+':review:0';
+   const reserve=read<{reviewer:string;proofId:string;operationId?:string;reviewerKnownAwake?:boolean}>(reserveFile);
+   if(reserve)requireJob(reserve.operationId===op&&reserve.proofId===artifact.proofId&&seat(reserve.reviewer)&&typeof reserve.reviewerKnownAwake==='boolean','review_send_indeterminate_reconcile');
    const p=new RewardAccounts(this.root).policyStatus().policy;
-   const eligible=state.agents.filter(s=>eligibleReviewer(this.root,s,actor,state.agents,job.localReviewers??builtinLocal,p));
+   const makers=await this.bus.reviewMakerSeats(task.workId);
+   const eligible=state.agents.filter(s=>!makers.includes(s)&&eligibleReviewer(this.root,s,actor,state.agents,job.localReviewers??builtinLocal,p));
    // A baton is decision ownership, not proof of a live worker. No claim of availability.
-   const reviewer=eligible.sort((a,b)=>Number(liveSeats.includes(b))-Number(liveSeats.includes(a))||(a===job.issuer?-1:b===job.issuer?1:a.localeCompare(b)))[0];
+   const reviewer=reserve?.reviewer??eligible.sort((a,b)=>Number(liveSeats.includes(b))-Number(liveSeats.includes(a))||(a===job.issuer?-1:b===job.issuer?1:a.localeCompare(b)))[0];
+   if(reserve)requireJob(eligible.includes(reviewer),'review_reserved_reviewer_no_longer_eligible');
    if(!reviewer)return {jobId:id,workId:task.workId,status:'pending-independent-reviewer',diagnosis:'no eligible owner-approved local reviewer'};
-   write(path.join(dir,id+'.review-reserved.json'),{reviewer,proofId:artifact.proofId});
-   const m=await this.bus.send({from:actor,to:reviewer,kind:'note',preserveBaton:true,subject:'Independent specialist review '+id,body:'Review exact artifact '+artifactPath+' SHA256 '+artifactSha256+'. Submit specialist_job_review for job '+id+' with substantive scores, reason and educational lesson. No automatic model starts.'});
-   const d:Delegation={jobId:id,workId:task.workId,issuer:job.issuer,host:actor,reviewer,profileId:job.profileId,revision:job.revision,...artifact,reviewRequest:m.seq,reviewerKnownAwake:liveSeats.includes(reviewer)};
+   await this.bus.assertIndependentReviewer(task.workId,reviewer);
+   const awake=reserve?.reviewerKnownAwake??liveSeats.includes(reviewer);
+   if(!reserve)write(reserveFile,{reviewer,proofId:artifact.proofId,operationId:op,reviewerKnownAwake:awake});
+   const m=await this.bus.send({from:actor,to:reviewer,kind:'note',preserveBaton:true,operationId:op,subject:'Independent specialist review '+id,body:'Review exact artifact '+artifactPath+' SHA256 '+artifactSha256+'. Submit specialist_job_review for job '+id+' with substantive scores, reason and educational lesson. No automatic model starts.'});
+   const d:Delegation={jobId:id,workId:task.workId,issuer:job.issuer,host:actor,reviewer,profileId:job.profileId,revision:job.revision,...artifact,reviewRequest:m.seq,reviewerKnownAwake:awake};
    write(df,d);return {...d,status:'review-requested'};
   });
  }
@@ -160,19 +206,24 @@ export class SpecialistJobs{
   requireJob(confirm===true&&seat(reviewer),'operator_reassignment_required');
   return this.locked(id,async dir=>{
    const task=read<{workId:number}>(path.join(dir,id+'.task.json'));requireJob(task,'job_task_required');
-   const d=currentDelegation(dir,task.workId),job=read<Job>(path.join(dir,id+'.job.json'));requireJob(d&&job&&d.jobId===id,'review_request_required');
+   const d=currentDelegation(dir,task.workId,true),job=read<Job>(path.join(dir,id+'.job.json'));requireJob(d&&job&&d.jobId===id,'review_request_required');
    requireJob(!read(path.join(dir,id+'.review.json'))&&!read(path.join(dir,id+'.settled.json')),'review_already_answered');
    const proof=await new EvidenceStore(this.root).get(d.proofId);requireJob(proof.trust==='untrusted'&&!proof.verifier,'review_proof_already_observed');
    const state=await this.bus.snapshot(),policy=new RewardAccounts(this.root).policyStatus().policy;
-   requireJob(reviewer!==d.reviewer&&eligibleReviewer(this.root,reviewer,d.host,state.agents,job.localReviewers??builtinLocal,policy),'invalid_replacement_reviewer');
+   if(reviewer===d.reviewer)return {...d,status:'already-selected'};
+   requireJob(eligibleReviewer(this.root,reviewer,d.host,state.agents,job.localReviewers??builtinLocal,policy),'invalid_replacement_reviewer');
+   await this.bus.assertIndependentReviewer(d.workId,reviewer);
    const work=await this.bus.show(d.workId);requireJob(!work.supersededBy&&!work.expiredAt&&!work.archivedIn&&work.from===d.issuer&&work.to===d.host,'current_job_assignment_required');
    const prefix='work-'+d.workId+'-review-',n=fs.readdirSync(dir).filter(n=>n.startsWith(prefix)&&/\d{4}\.json$/.test(n)).length+1;
    requireJob(n<=100,'review_reassignment_limit');
    const target=path.join(dir,prefix+String(n).padStart(4,'0'));
-   write(target+'.reserved.json',{previousSha256:digest(d),reviewer});
+   const op='specialist-job:'+id+':review:'+n,reserve=read<{previousSha256:string;reviewer:string;operationId?:string;reviewerKnownAwake?:boolean}>(target+'.reserved.json');
+   if(reserve)requireJob(reserve.operationId===op&&reserve.previousSha256===digest(d)&&reserve.reviewer===reviewer&&typeof reserve.reviewerKnownAwake==='boolean','review_reassignment_indeterminate_reconcile');
+   const awake=reserve?.reviewerKnownAwake??liveSeats.includes(reviewer);
+   if(!reserve)write(target+'.reserved.json',{previousSha256:digest(d),reviewer,operationId:op,reviewerKnownAwake:awake});
    // Operator explicitly selects replacement; issuing seat remains the approved job issuer.
-   const m=await this.bus.send({from:d.issuer,to:reviewer,kind:'note',preserveBaton:true,subject:'Reassigned independent specialist review '+id,body:'Review exact local artifact '+d.artifactPath+' SHA256 '+d.artifactSha256+'. Submit specialist_job_review for '+id+'.'});
-   const next={...d,reviewer,reviewRequest:m.seq,reviewerKnownAwake:liveSeats.includes(reviewer)};
+   const m=await this.bus.send({from:d.issuer,to:reviewer,kind:'note',preserveBaton:true,operationId:op,subject:'Reassigned independent specialist review '+id,body:'Review exact local artifact '+d.artifactPath+' SHA256 '+d.artifactSha256+'. Submit specialist_job_review for '+id+'.'});
+   const next={...d,reviewer,reviewRequest:m.seq,reviewerKnownAwake:awake};
    write(target+'.json',{previousSha256:digest(d),next});return {...next,status:'review-reassigned'};
   });
  }
@@ -181,6 +232,7 @@ export class SpecialistJobs{
    const task=read<{workId:number}>(path.join(dir,i.id+'.task.json'));requireJob(task,'job_task_required');
    const d=currentDelegation(dir,task.workId),job=read<Job>(path.join(dir,i.id+'.job.json'));requireJob(d&&job&&d.reviewer===i.reviewer&&i.reviewer!==d.host,'only_selected_independent_reviewer');
    const state=await this.bus.snapshot();requireJob(eligibleReviewer(this.root,i.reviewer,d.host,state.agents,job.localReviewers??builtinLocal,new RewardAccounts(this.root).policyStatus().policy)&&state.agents.includes(d.host),'registered_review_required');
+   await this.bus.assertIndependentReviewer(d.workId,i.reviewer);
    requireJob((await hashProjectArtifact(this.root,d.artifactPath)).sha256===d.artifactSha256,'artifact_changed_before_review');
    const proof=await new EvidenceStore(this.root).get(d.proofId);requireJob(delegatedArtifactReviewer(this.root,d.workId,i.reviewer,proof,{id:d.profileId,revision:d.revision}),'review_delegation_mismatch');
    const policy=new RewardAccounts(this.root).policyStatus().policy;
