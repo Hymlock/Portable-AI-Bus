@@ -268,6 +268,63 @@ test('re-claiming an already held path is an idempotent confirmation, not a new 
   assert.equal(transcriptAfter, transcriptBefore, 'a retry does not append another claim event');
 });
 
+test('explicit same-owner re-claim refreshes only a direct atomically replaced file', async () => {
+  const { guardStagedPaths } = require('../dist/claim-guard.js');
+  const target = path.join(root, 'src', 'mailbox.ts');
+  const replacement = path.join(root, 'replacement.ts');
+  const request = { agent: 'codex', paths: ['src/mailbox.ts'], why: 'initial claim' };
+  const original = await store.claim(request);
+  const guard = async () => guardStagedPaths('codex', request.paths, await store.claims(), { repoRoot: root });
+  assert.equal((await guard()).ok, true);
+  await fs.writeFile(replacement, 'new contents');
+  await fs.rename(replacement, target);
+  assert.match((await guard()).violations[0].reason, /replaced since you claimed it/);
+  assert.deepEqual((await store.claims()).codex, original, 'reads must never refresh');
+  await assert.rejects(store.claim({ ...request, agent: 'grok' }), ClaimConflictError);
+  const refreshed = await store.claim({ ...request, why: 'inspected new file' });
+  assert.equal(refreshed.length, 1);
+  assert.notEqual(refreshed[0].identity, original[0].identity);
+  assert.equal(refreshed[0].why, 'inspected new file');
+  assert.equal((await guard()).ok, true);
+  assert.deepEqual(await store.claim(request), refreshed, 'unchanged repeat remains idempotent');
+
+  // Retain the existing bytes under a different path, then try unsafe replacement types.
+  await fs.rename(target, replacement);
+  const other = path.join(root, 'src', 'bus.ts');
+  async function refused() {
+    await assert.rejects(store.claim(request), /Claim replacement refused|already holds|repository root/i);
+    assert.deepEqual((await store.claims()).codex, refreshed);
+    assert.equal((await guard()).ok, false);
+  }
+  await fs.link(other, target);
+  await refused();
+  await fs.unlink(target);
+  await fs.symlink(other, target, 'file');
+  await refused();
+  await fs.unlink(target);
+  await fs.mkdir(target);
+  await refused();
+  await fs.rmdir(target);
+  await store.claim({ agent: 'grok', paths: ['src/bus.ts'], why: 'other owner' });
+  await fs.link(other, target);
+  await refused();
+  await fs.unlink(target);
+  await fs.rename(replacement, target);
+  assert.equal((await guard()).ok, true, 'original identity remains valid');
+
+  const src = path.join(root, 'src');
+  const savedSrc = path.join(root, 'saved-src');
+  const alternateSrc = path.join(root, 'alternate-src');
+  await fs.mkdir(alternateSrc);
+  await fs.writeFile(path.join(alternateSrc, 'mailbox.ts'), 'different bytes');
+  await fs.rename(src, savedSrc);
+  await fs.symlink(alternateSrc, src, 'junction');
+  await refused();
+  await fs.unlink(src);
+  await fs.rename(savedSrc, src);
+  assert.equal((await guard()).ok, true);
+});
+
 test('a symlink alias cannot bypass an existing physical-file claim', async () => {
   const alias = path.join(root, 'src', 'mailbox-alias.ts');
   await fs.symlink(path.join(root, 'src', 'mailbox.ts'), alias, 'file');
