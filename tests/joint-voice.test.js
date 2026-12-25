@@ -201,3 +201,70 @@ test('the shipped template lets every seat stop joint voice and no seat start it
   assert.equal(receipt.status, 'passed');
   assert.match(receipt.stdout.tail, /^Off\./);
 });
+
+test('Windows voice note output stays bounded and does not wait for a descendant pipe', { skip: process.platform !== 'win32' }, () => {
+  const { spawnSync } = require('node:child_process');
+  const source = path.resolve(__dirname, '..', 'bin', 'joint-voice', 'voice', 'voice.py');
+  // Exercise the actual function definitions with real anonymous Windows pipes,
+  // without importing voice.py (which initializes the voice runtime).
+  const py = `
+import ast, ctypes, msvcrt, os, pathlib, re, subprocess, sys, time
+from ctypes import wintypes as W
+from types import SimpleNamespace
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('read_note_output', 'send')]
+assert len(functions) == 2
+exec(compile(ast.Module(body=functions, type_ignores=[]), '<voice-note-test>', 'exec'), globals())
+args = SimpleNamespace(practice=None)
+def launch(code, stdout=subprocess.PIPE):
+    return subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.DEVNULL, stdout=stdout,
+        stderr=subprocess.DEVNULL, creationflags=0x08000000)
+class FakeNotes:
+    def __init__(self, code): self.code = code; self.p = None
+    def start(self, cmd, folder): self.p = launch(self.code); return self.p
+def sent(code):
+    notes = FakeNotes(code); events = []
+    send({'command': ['fixture'], 'success': 'SENT_OK'}, {'name':'fixture','id':'fixture'}, lambda *a: events.append(a), notes)
+    assert notes.p.poll() is not None and notes.p.stdout.closed
+    return events[-1][-1]
+p = launch("import sys;sys.stdout.buffer.write(b'x'*4000000+b'SENT_OK');sys.stdout.flush()")
+tail, timed_out = read_note_output(p)
+assert not timed_out and p.returncode == 0 and len(tail) == 65536 and tail.endswith(b'SENT_OK') and p.stdout.closed
+assert sent("print('SENT_OK')") == 'sent'
+assert sent("print('wrong')") == 'not confirmed (0)'
+assert sent("print('SENT_OK');raise SystemExit(3)") == 'not confirmed (3)'
+assert sent("import sys;sys.stdout.buffer.write(b'SENT_OK'+b'x'*80000);sys.stdout.flush()") == 'not confirmed (0)'
+p = launch("import sys;exec('while True: sys.stdout.buffer.write(bytes(8192));sys.stdout.flush()')")
+started = time.monotonic()
+tail, timed_out = read_note_output(p, timeout=.35)
+assert timed_out and time.monotonic()-started < 2 and len(tail) <= 65536 and p.poll() is not None and p.stdout.closed
+# The test directly owns both subprocess handles. The second process holds
+# the same write end, recreating a descendant holding its inherited output
+# open without any PID lookup/guess or orphan cleanup.
+r, w = os.pipe()
+holder = parent = None
+try:
+    holder = launch("import time;time.sleep(12)", stdout=w)
+    parent = launch("print('SENT_OK', flush=True)", stdout=w)
+    os.close(w); w = None
+    parent.stdout = os.fdopen(r, 'rb'); r = None
+    started = time.monotonic()
+    tail, timed_out = read_note_output(parent)
+    assert not timed_out and parent.returncode == 0 and tail.rstrip() == b'SENT_OK'
+    assert time.monotonic()-started < 2.5 and holder.poll() is None and parent.stdout.closed
+finally:
+    if w is not None: os.close(w)
+    if r is not None: os.close(r)
+    for proc in (parent, holder):
+        if proc is not None:
+            if proc.poll() is None: proc.kill()
+            proc.wait(timeout=2)
+print('bounded note pipe checked')
+`;
+  const result = spawnSync(process.env.PAB_TEST_PYTHON || 'python', ['-c', py, source], {
+    encoding: 'utf8', windowsHide: true, timeout: 20000
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /bounded note pipe checked/);
+});
