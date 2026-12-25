@@ -1,8 +1,8 @@
 # Portable AI Bus
 
-Portable AI Bus lets Claude, Codex and Grok work together on one project on your computer.
+Portable AI Bus lets different AI assistants work together on one project on your computer. Any assistant that can run commands on your computer can take part, and you can add more later.
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
-You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives. You can also use it with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
+You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
 It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.11.0.
 
