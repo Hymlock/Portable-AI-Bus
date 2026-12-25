@@ -145,7 +145,10 @@ async function detect(o={}) {
     const p=path.join(owned||path.join(o.modelDir,'PAB-ComfyUI'),'ComfyUI_windows_portable/ComfyUI/main.py');
     if(isFile(p)&&isFile(path.join(path.dirname(p),'extra_model_paths.yaml'))){
       put('comfy','0.50.0',p,'portable');
-      const base=path.dirname(path.dirname(p)),start=fs.readdirSync(base).find(n=>/^run_(nvidia|amd|intel)_gpu\.bat$/.test(n));
+      const base=path.dirname(path.dirname(p)),all=fs.readdirSync(base);
+      let start=all.find(n=>/^run_(nvidia|amd|intel)_gpu\.bat$/.test(n));
+      // Without a fitting card, ComfyUI starts only this way.
+      if(start==='run_nvidia_gpu.bat'&&!(facts.cards||[]).some(c=>/nvidia|geforce|quadro|rtx|gtx/i.test(c.name))&&all.includes('run_cpu.bat'))start='run_cpu.bat';
       if(start&&have.comfy.path===p)have.comfy.start=path.join(base,start);
     }
   }

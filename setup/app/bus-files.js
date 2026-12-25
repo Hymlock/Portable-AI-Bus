@@ -80,7 +80,9 @@ function installBus(sources, busDir, version, keep = '') {
   const problem = folderProblem(busDir);
   if (problem) throw new Error(problem);
   if (isLink(busDir)) throw new Error('This folder is a link to another place. Choose the real folder.');
-  const before = readList(busDir), names = sources.flatMap(([dir, prefix]) => walk(dir).map((rel) => [prefix + rel, path.join(dir, rel)]));
+  const before = readList(busDir), goal = before?.to ?? before?.version;
+  if (goal && newer(goal, version)) throw new Error(`This setup file is for version ${version}, and the bus here belongs to version ${goal}. Get the newest setup file.`);
+  const names = sources.flatMap(([dir, prefix]) => walk(dir).map((rel) => [prefix + rel, path.join(dir, rel)]));
   const made = !fs.existsSync(busDir), next = {}, moved = [], kept = [];
   fs.mkdirSync(busDir, { recursive: true });
   dropWork(busDir, before);
@@ -89,7 +91,7 @@ function installBus(sources, busDir, version, keep = '') {
   const move = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); moved.push([from, to]); };
   const stamp = path.join('Kept files', new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
   try {
-    writeList(busDir, { version: '0.0.0', changing: true, files: {}, ...before, work: path.basename(work) });
+    writeList(busDir, { version: '0.0.0', files: {}, ...before, changing: true, to: version, work: path.basename(work) });
     fs.mkdirSync(work);
     for (const [rel, from] of names) {
       if (!inside(busDir, rel)) throw new Error(`${rel} would lead out of this folder, because a part of the way is a link.`);
@@ -101,7 +103,7 @@ function installBus(sources, busDir, version, keep = '') {
     }
     if (before && keep) for (const rel of Object.keys(before.files)) if (rel.startsWith(keep) && !next[rel]) next[rel] = before.files[rel];
     // Written before the first file moves, with the older version. If the computer goes off now, setup sees "changing" and can repair it.
-    writeList(busDir, { version: before?.version ?? '0.0.0', changing: true, work: path.basename(work),
+    writeList(busDir, { version: before?.version ?? '0.0.0', changing: true, to: version, work: path.basename(work),
       files: Object.fromEntries([...new Set([...Object.keys(before?.files ?? {}), ...Object.keys(next)])].map((rel) => [rel, [...new Set([...listed(before, rel), next[rel]].flat().filter(Boolean))]])) });
     for (const rel of new Set([...Object.keys(before?.files ?? {}), ...names.map(([n]) => n)])) {
       if (keep && rel.startsWith(keep)) continue;
@@ -118,12 +120,13 @@ function installBus(sources, busDir, version, keep = '') {
   } catch (error) {
     try {
       for (const [from, to] of moved.reverse()) { fs.mkdirSync(path.dirname(from), { recursive: true }); fs.renameSync(to, from); }
+      // First the copies go. On a full drive the list would find no room beside them.
+      dropWork(busDir, { work: path.basename(work) });
       if (before) writeList(busDir, before); else dropList(busDir);
     } catch {
       // The list still says "changing", with the old and the new content of each file, so nothing is lost.
-      throw new Error('The bus is only partly changed, because a file is in use or the drive is full. Your own files are safe. Close other programs, open setup again and choose "Repair".');
+      throw new Error('The bus is only partly changed, because a file is in use or the drive is full. Your own files are safe. Close other programs, open the setup file again and choose "Repair".');
     }
-    fs.rmSync(work, { recursive: true, force: true });
     prune(busDir, [...names.map(([rel]) => rel), path.join(stamp, 'x'), ...kept.map((rel) => path.join(stamp, rel))], made);
     if (error.code === 'ENOSPC') throw new Error('The drive is full. Nothing was changed.');
     if (['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw new Error('A file of the bus is still in use, or this folder may not be changed. Nothing was changed. Close the programs that use the bus and try again.');
@@ -141,11 +144,16 @@ function prune(busDir, rels, self = true) {
   if (self) try { fs.rmdirSync(busDir); } catch { /* not empty */ }
 }
 const inUse = (rel) => new Error(`Nothing was removed, because a file of the bus is still in use: ${rel}. Close the programs that use the bus and try again.`);
+/** The list that a removal needs. Says why if there is none. */
+function mustRead(busDir) {
+  const list = readList(busDir);
+  if (!list && damaged(busDir)) throw new Error('Nothing was removed, because the list of the bus\'s files is damaged. Open the setup file that you downloaded and choose "Repair", then uninstall.');
+  if (!list || isLink(busDir)) throw new Error('This folder has no list of the bus\'s files, so nothing was removed.');
+  return list;
+}
 /** Finds out whether a removal can work, before anything else is deleted. keep: a prefix that something else removes. */
 function checkRemoval(busDir, keep = '') {
-  const list = readList(busDir);
-  if (!list && damaged(busDir)) throw new Error('Nothing was removed, because the list of the bus\'s files is damaged. Choose "Repair" first, then uninstall.');
-  if (!list || isLink(busDir)) throw new Error('This folder has no list of the bus\'s files, so nothing was removed.');
+  const list = mustRead(busDir);
   for (const rel of Object.keys(list.files)) {
     const full = keep && rel.startsWith(keep) ? null : inside(busDir, rel);
     const stat = full && fs.lstatSync(full, { throwIfNoEntry: false });
@@ -158,6 +166,8 @@ function checkRemoval(busDir, keep = '') {
 /** Removes the files on the list that nobody changed. Returns what stays. */
 function removeBus(busDir, keep = '') {
   const list = checkRemoval(busDir, keep), rels = Object.keys(list.files), later = {};
+  // A removal that is cut off can be seen by this. On a full drive it has to do without.
+  try { writeList(busDir, { ...list, changing: true }); } catch (error) { if (error.code !== 'ENOSPC') throw error; }
   for (const rel of rels) {
     if (keep && rel.startsWith(keep)) { later[rel] = list.files[rel]; continue; }
     const full = inside(busDir, rel);
@@ -170,6 +180,8 @@ function removeBus(busDir, keep = '') {
   prune(busDir, rels);
   return { left: fs.existsSync(busDir) ? walk(busDir).filter((file) => !(keep && file.startsWith(keep)) && file !== LIST && file !== COPY) : [] };
 }
+/** Whether version a comes after version b. */
+function newer(a, b) { const [x, y] = [a, b].map((v) => String(v).split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; }
 const busVersion = (busDir) => readList(busDir)?.version ?? (damaged(busDir) ? '0.0.0' : null);
 /** An install, update or removal was cut off in the middle. */
 const halfDone = (busDir) => damaged(busDir) || Boolean(readList(busDir)?.changing);
@@ -180,4 +192,4 @@ function mayWrite(busDir) {
   try { fs.rmdirSync(fs.mkdtempSync(path.join(dir, 'setup-try-'))); return true; } catch { return false; }
 }
 
-module.exports = { folderProblem, mayWrite, halfDone, checkRemoval, installBus, removeBus, busVersion, readList, walk, hash };
+module.exports = { folderProblem, mayWrite, halfDone, newer, mustRead, checkRemoval, installBus, removeBus, busVersion, readList, walk, hash };

@@ -87,8 +87,11 @@ Section "Uninstall"
   RMDir /r "$LOCALAPPDATA\Portable AI Bus\window"
   RMDir "$LOCALAPPDATA\Portable AI Bus"
   ; The window left this list for the case that this program can't run.
-  Delete "$INSTDIR\..\setup-files.json"
-  Delete "$INSTDIR\..\setup-files.copy.json"
+  ; It stays if a file couldn't go, so that a new install still knows these files.
+  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+    Delete "$INSTDIR\..\setup-files.json"
+    Delete "$INSTDIR\..\setup-files.copy.json"
+  ${EndIf}
   ; The bus's folder goes too, but only if nothing is left in it.
   RMDir "$INSTDIR\.."
 SectionEnd

@@ -83,10 +83,8 @@ test('short, broken, wrong, cancelled and oversized transfers leave no partial f
     o.signal=c.signal;
     o.fetch=async()=>new Response(data==='broken'?require('stream').Readable.from((async function*(){yield Buffer.from('a');throw Error('offline')})()):data);
     await assert.rejects(dl.download(f,o.modelDir,o,()=>{if(data==='abc')c.abort()}));
-    // Only a broken connection keeps what it has, so that the next try can go on.
     const left=fs.readdirSync(path.join(o.modelDir,'checkpoints'));
-    assert.equal(left.length,data==='ab'||data==='broken'?1:0,data);
-    for(const n of left)fs.unlinkSync(path.join(o.modelDir,'checkpoints',n));
+    assert.deepEqual(left,[],data);
   }
   await assert.rejects(dl.download({...f,bytes:Number.MAX_SAFE_INTEGER},o.modelDir,o,()=>{}),/space/);
 });
@@ -165,9 +163,15 @@ test('a cancelled or failed voice setup leaves nothing, and the next try works',
   assert.equal((await api.install(['voice'],o))[0].status,'failed');
   assert.equal((await api.verify(['voice'],o))[0].status,'failed');
   broken=false;
-  // A power cut leaves the note and the folder. The next try clears both.
-  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{voice:[{kind:'making',key:'voice',root:path.join(o.stateDir,'voice')}]}}));
-  file(path.join(o.stateDir,'voice/half.txt'));
+  // A power cut leaves the note and the folder. The next try clears both, but not what the user put there since.
+  const id='00000000-0000-0000-0000-000000000000',sign=path.join(o.stateDir,'making-'+id+'.time'),mine=path.join(o.stateDir,'voice/mine.txt');
+  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{voice:[{kind:'making',key:'voice',id,root:path.join(o.stateDir,'voice')}]}}));
+  file(path.join(o.stateDir,'voice/half.txt'));file(sign);
+  await new Promise(r=>setTimeout(r,2700));file(mine);
+  assert.match((await api.install(['voice'],o))[0].reason,/already files/);
+  assert.equal(fs.existsSync(path.join(o.stateDir,'voice/half.txt')),false);
+  assert.ok(fs.existsSync(mine)&&!fs.existsSync(sign));
+  fs.unlinkSync(mine);
   assert.equal((await api.install(['voice'],o))[0].status,'installed');
   assert.equal(fs.existsSync(path.join(o.stateDir,'voice/half.txt')),false);
 });
@@ -176,9 +180,10 @@ test('a broken download goes on where it stopped, also in the next start',async 
   const broken=(from,to)=>new Response(require('stream').Readable.from((async function*(){yield body.subarray(from,to);await new Promise(r=>setTimeout(r,50));throw Error('offline')})()),{status:from?206:200,headers:from?{'content-range':'bytes '+from+'-2/3'}:{}});
   o.tries=1;
   o.fetch=async(_,{headers})=>{asked.push(headers?.range);return broken(0,1)};
-  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/continues where it stopped/);
+  const part=dl.partOf(dl.directory(path.join(o.modelDir,'checkpoints')));
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{},part),/continues where it stopped/);
   o.fetch=async(_,{headers})=>{asked.push(headers?.range);return new Response(body.subarray(1),{status:206,headers:{'content-range':'bytes 1-2/3'}})};
-  assert.equal(await dl.download(f,o.modelDir,o,()=>{}),true);
+  assert.equal(await dl.download(f,o.modelDir,o,()=>{},part),true);
   assert.deepEqual(asked,[undefined,'bytes=1-']);
   assert.equal(fs.readFileSync(path.join(o.modelDir,f.to),'utf8'),'abc');
 });
@@ -189,12 +194,71 @@ test('a silent server ends the download, a slow one does not',async t=>{
   o.fetch=async()=>new Response(require('stream').Readable.from((async function*(){for(const c of 'abc'){await new Promise(r=>setTimeout(r,200));yield Buffer.from(c)}})()));
   assert.equal(await dl.download(f,o.modelDir,o,()=>{}),true);
 });
-test('a lock of a program that is gone is taken over',async t=>{
-  const o=fixture(t),lock=path.join(o.stateDir,'engine.lock');
-  const child=require('child_process').spawnSync(process.execPath,['-e','console.log(process.pid)'],{encoding:'utf8',windowsHide:true});
-  fs.writeFileSync(lock,JSON.stringify({pid:Number(child.stdout)}));
-  assert.equal((await api.install(['pic'],o))[0].status,'skipped');
-  assert.equal(fs.existsSync(lock),false);
+test('only one window works at a time, and an ended program holds nothing',async t=>{
+  const o=fixture(t),{take}=require('./receipts'),lock=path.join(o.stateDir,'engine');fs.mkdirSync(o.stateDir,{recursive:true});
+  const child=require('child_process').spawn(process.execPath,['-e','require('+JSON.stringify(path.join(__dirname,'receipts.js'))+').take('+JSON.stringify(lock)+').then(()=>{console.log("has it");setInterval(()=>{},1000)})'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
+  await new Promise(r=>child.stdout.once('data',r));
+  await assert.rejects(take(lock),/still busy/);
+  child.kill();await new Promise(r=>child.once('exit',r));
+  const two=await Promise.allSettled([take(lock),take(lock)]);
+  assert.deepEqual(two.map(x=>x.status).sort(),['fulfilled','rejected']);
+  await two.find(x=>x.status==='fulfilled').value();
+  await (await take(lock))();
+});
+test('nothing that setup didn\'t make is deleted, written over or reached through a link',async t=>{
+  const o=fixture(t),dir=dl.directory(path.join(o.modelDir,'checkpoints')),list=path.join(o.stateDir,'installed.json'),note=tools=>fs.writeFileSync(list,JSON.stringify({format:1,tools}));
+  const model=structuredClone(require('../models.json').items[0]);
+  // A file under a similar name, and one that appears at the last moment.
+  const mine=file(path.join(dir,'.pab-ba7816bf8f01cfea414140de5dae2223.part'));
+  o.fetch=async()=>new Response(require('stream').Readable.from((async function*(){yield 'ab';file(path.join(o.modelDir,f.to));yield 'c'})()));
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}),/left it alone/);
+  assert.equal(fs.readFileSync(path.join(o.modelDir,f.to),'utf8'),'fixture');
+  assert.equal(fs.readFileSync(mine,'utf8'),'fixture');
+  assert.equal(fs.readdirSync(dir).length,2);
+  // The folder of an unfinished download became a link.
+  const other=file(path.join(o.stateDir,'other/.pab-00000000-0000-0000-0000-000000000000.part'));
+  fs.symlinkSync(path.dirname(other),path.join(o.modelDir,'vae'),'junction');
+  note({[model.id]:[{kind:'part',file:path.join(o.modelDir,'vae',path.basename(other))}]});
+  assert.equal((await api.uninstall([model.id],o))[0].status,'failed');
+  assert.ok(fs.existsSync(other));
+  // A folder of an installed tool became a link, and the user's own translated program lies beside setup's.
+  const voice=path.join(o.stateDir,'voice'),{snapshot}=require('./receipts');
+  file(path.join(voice,'a/x.py'));file(path.join(voice,'b/y.py'));
+  const rec=await snapshot(voice);
+  fs.renameSync(path.join(voice,'a'),path.join(o.stateDir,'gone'));
+  const far=file(path.join(o.stateDir,'far/__pycache__/x.cpython-312.pyc')),near=file(path.join(voice,'b/__pycache__/mine.cpython-312.pyc'));
+  file(path.join(voice,'b/__pycache__/y.cpython-312.pyc'));
+  fs.symlinkSync(path.join(o.stateDir,'far'),path.join(voice,'a'),'junction');
+  note({voice:[rec]});
+  assert.equal((await api.uninstall(['voice'],o))[0].kept.length,1);
+  assert.ok(fs.existsSync(far)&&fs.existsSync(near)&&fs.existsSync(path.join(voice,'a')));
+  assert.deepEqual(fs.readdirSync(path.join(voice,'b/__pycache__')),['mine.cpython-312.pyc']);
+  fs.rmdirSync(path.join(voice,'a'));
+  // A list that can't be used is kept.
+  note({voice:[{kind:'tree',root:'voice'}],nonsense:[{kind:'x'}]});
+  assert.deepEqual(api.ours(o),[]);
+  await api.uninstall(['voice'],o);
+  assert.equal(fs.readdirSync(o.stateDir).filter(n=>n.startsWith('installed.damaged-')).length,1);
+});
+test('a server that never makes progress is given up',async t=>{
+  const o=fixture(t);let n=0;o.tries=3;
+  o.fetch=async()=>++n%2?new Response('a'):new Response('',{status:416});
+  await assert.rejects(dl.download(f,o.modelDir,o,()=>{}));
+  assert.ok(n<8,String(n));
+});
+test('a repaired package stays the user\'s, and Node.js stays for programs in another npm folder',async t=>{
+  const o=fixture(t),p=o.inventory.paths,npm=path.join(o.stateDir,'npm'),pkg=path.join(npm,'node_modules/@anthropic-ai/claude-code');
+  p['node.exe']={path:file(path.join(o.stateDir,'node/node.exe')),version:'22.0.0'};
+  file(path.join(o.stateDir,'node/node_modules/npm/bin/npm-cli.js'));
+  file(path.join(pkg,'package.json'),JSON.stringify({name:'@anthropic-ai/claude-code',version:'1'}));file(path.join(pkg,'bin/claude.exe'),'text');
+  o.run=async(cmd,args)=>{if(args.includes('--force'))file(path.join(pkg,'bin/claude.exe'),'MZ');return {code:0}};
+  assert.equal((await api.install(['claude'],o))[0].status,'installed');
+  assert.deepEqual(api.ours(o),[]);
+  fs.renameSync(path.join(npm,'node_modules'),path.join(o.stateDir,'x'));
+  file(path.join(o.stateDir,'tools/node_modules/typescript/package.json'));
+  o.env.NPM_CONFIG_PREFIX=path.join(o.stateDir,'tools');
+  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{node:[{kind:'package',key:'node',method:'winget',path:p['node.exe'].path,how:'PATH'}]}}));
+  assert.match((await api.uninstall(['node'],o))[0].reason,/typescript/);
 });
 test('winget results become sentences, and what was there before is not setup\'s',async t=>{
   const o=fixture(t),p=o.inventory.paths;
@@ -216,7 +280,7 @@ test('a removal survives missing files, keeps changed ones and Python, and Git w
     return {code:0};
   };
   assert.equal((await api.install(['voice'],o))[0].status,'installed');
-  fs.unlinkSync(path.join(base,'a.cfg'));fs.writeFileSync(path.join(base,'b.cfg'),'mine');file(path.join(base,'Lib/site-packages/faster_whisper/__pycache__/x.pyc'));
+  fs.unlinkSync(path.join(base,'a.cfg'));fs.writeFileSync(path.join(base,'b.cfg'),'mine');file(path.join(base,'Lib/site-packages/faster_whisper/__pycache__/__init__.cpython-312.pyc'));
   const gone=(await api.uninstall(['voice'],o))[0];
   assert.equal(gone.status,'removed');
   assert.match(gone.kept.join(),/voice.*Python/);

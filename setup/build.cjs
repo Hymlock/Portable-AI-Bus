@@ -38,7 +38,7 @@ const bus = path.join(res, 'bus');
 fs.renameSync(path.join(unpacked, 'extension'), bus);
 fs.rmSync(unpacked, { recursive: true });
 if (require(path.join(bus, 'package.json')).version !== version) throw new Error('The VS Code file belongs to another version.');
-for (const part of ['dist', 'scripts', 'docs', 'brains', 'templates']) if (fs.existsSync(path.join(bus, part))) for (const file of walk(path.join(bus, part))) {
+for (const part of ['dist', 'scripts', 'docs', 'brains', 'templates', 'bin', 'providers']) if (fs.existsSync(path.join(bus, part))) for (const file of walk(path.join(bus, part))) {
   const now = path.join(ROOT, part, file);
   if (!fs.existsSync(now) || !fs.readFileSync(path.join(bus, part, file)).equals(fs.readFileSync(now))) throw new Error(`The VS Code file has another ${part}/${file}. Run "npm run package" again.`);
 }

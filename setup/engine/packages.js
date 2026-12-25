@@ -7,7 +7,7 @@ const {directory,download,real}=require('./downloads');
 
 function fail(reason,more){throw Object.assign(new Error(reason),{plain:true,...more})}
 // https://learn.microsoft.com/windows/package-manager/winget/returncodes
-const RESTART=[0x8A150109,0x8A15010B],PRESENT=[0x8A150061,0x8A15002B,0x8A15010D];
+const RESTART=[0x8A150109,0x8A15010B],PRESENT=[0x8A150061,0x8A15002B,0x8A15010D,0x8A15010E];
 const WINGET={
   0x8A150102:'Another installation is running. Wait until it is finished, then try again.',
   0x8A150101:'The program is open. Close it, then try again.',
@@ -16,7 +16,7 @@ const WINGET={
   0x8A150106:'There is not enough memory. Close some programs, then try again.',
   0x8A150107:'There was no internet connection. Check it, then try again.',
   0x8A15010C:'The installation was cancelled.',
-  0x8A15010E:'A newer version is already installed.',
+  0x8A15010A:'Windows has to restart first. Restart it, then try again.',
   0x8A15010F:'Your organization doesn\'t allow this program.',
   0x8A150111:'The program is in use by another one. Close it, then try again.',
   0x8A150113:'This version of Windows can\'t run it.',
@@ -52,7 +52,7 @@ async function nodeMsi(pc,o,remove,progress){
   const fresh=await download({bytes,sha256,to,url},root,o,n=>progress(n,bytes));
   const msiFile=path.join(root,to);
   try{
-    await invoke(pc,o,system(pc,'msiexec.exe'),[remove?'/x':'/i',msiFile,'/passive','/norestart'],{},[0,3010,1641]);
+    return await invoke(pc,o,system(pc,'msiexec.exe'),[remove?'/x':'/i',msiFile,'/passive','/norestart'],{},[0,3010,1641]);
   }finally{
     if(fresh&&await require('./downloads').checkedFile(msiFile,bytes,sha256))fs.unlinkSync(msiFile);
   }
@@ -72,7 +72,7 @@ function codeCli(code){
 async function change(id,pc,o,remove,progress,method){
   const item=items.get(id),winget=pc.runtime.paths['winget.exe']?.path;
   if(id==='node'&&(remove?method==='msi':!winget)){
-    await nodeMsi(pc,o,remove,progress);return 'msi';
+    return await nodeMsi(pc,o,remove,progress)?'msi, restart':'msi';
   }
   if(item.how.startsWith('@')||id==='electron'){
     const node=pc.have.node?.path;
@@ -85,7 +85,8 @@ async function change(id,pc,o,remove,progress,method){
     // From version 12 on, npm runs a package's own setup step only if it is named here.
     const allow=!remove&&parseInt(json(path.join(npm,'package.json'))?.version,10)>=12?['--allow-scripts='+item.how]:[];
     await invoke(pc,o,node,[cli,remove?'uninstall':'install','--global','--prefix',prefix,'--registry=https://registry.npmjs.org/','--no-audit','--no-fund',...allow,...(there&&!remove?['--force']:[]),item.how]);
-    return 'npm';
+    // It was the user's before, so it stays the user's.
+    return there&&!remove?'repaired':'npm';
   }
   if(id==='ext'){
     const code=pc.have.code?.path;

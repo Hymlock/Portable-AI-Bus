@@ -14,6 +14,7 @@ const DATA = process.env.PORTABLE_AI_BUS_SETUP_DATA || path.join(process.env.LOC
 const STATE = path.join(DATA, 'state.json');
 const REPORT = path.join(DATA, 'setup-report.txt');
 const MODELS = 'https://raw.githubusercontent.com/Hymlock/Portable-AI-Bus/main/setup/models.json';
+const HOMEPAGE = 'https://github.com/Hymlock/Portable-AI-Bus';
 const RELEASES = 'https://api.github.com/repos/Hymlock/Portable-AI-Bus/releases/latest';
 const DOWNLOADS = 'https://github.com/Hymlock/Portable-AI-Bus/releases/download/';
 const KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PortableAIBus';
@@ -26,7 +27,7 @@ function read() {
   let state = {};
   try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')) ?? {}; } catch { /* the first start */ }
   const text = (v) => (typeof v === 'string' ? v : '');
-  return { bus: text(state.bus), icon: state.icon === true, projects: (Array.isArray(state.projects) ? state.projects : []).filter((p) => typeof p === 'string' && path.isAbsolute(p)), me: text(state.me), other: state.other === true, waiting: Array.isArray(state.waiting?.ids) ? state.waiting : null };
+  return { bus: text(state.bus), icon: state.icon === true, projects: (Array.isArray(state.projects) ? state.projects : []).filter((p) => typeof p === 'string' && path.isAbsolute(p)), me: text(state.me), download: path.dirname(text(state.download)) === path.resolve(app.getPath('temp')) && /^portable-ai-bus-\w{6}$/.test(path.basename(state.download)) ? state.download : '', other: state.other === true, waiting: Array.isArray(state.waiting?.ids) ? state.waiting : null };
 }
 function save(change) {
   const next = { ...read(), ...change }, tmp = `${STATE}.new`;
@@ -67,11 +68,16 @@ const backups = () => path.join(app.getPath('documents'), 'Portable AI Bus backu
 const place = (name) => { try { return app.getPath(name); } catch { return ''; } };
 const links = () => ({ start: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Portable AI Bus.lnk'), desk: place('desktop') && path.join(place('desktop'), 'Portable AI Bus.lnk') });
 const ownLink = (file, bus) => { try { return shell.readShortcutLink(file).target.toLowerCase().startsWith(path.resolve(bus).toLowerCase() + path.sep); } catch { return false; } };
+const { newer } = files;
+/** Setup's own data folder can't be the bus's folder too. */
+const ownData = (bus) => { const full = path.resolve(bus || '.').toLowerCase(), data = path.resolve(DATA).toLowerCase(); return full === data || full.startsWith(data + path.sep) ? 'Setup keeps its own files in this folder. Choose another one.' : ''; };
 const elsewhere = (bus) => { const old = read().bus; return old && !sameFolder(old, bus) && files.busVersion(old) ? `The bus is already installed in ${old}. Uninstall it there first.` : ''; };
 async function placeBus(bus, icon) {
-  const problem = files.folderProblem(bus) || elsewhere(bus);
+  const problem = files.folderProblem(bus) || ownData(bus) || elsewhere(bus);
   if (problem) throw new Error(problem);
   const home = path.join(bus, 'Setup'), here = path.dirname(process.execPath), window = app.isPackaged && !sameFolder(home, here);
+  // A window that was itself cut off in an update can't be the source for a repair.
+  if (app.isPackaged && !window && files.halfDone(bus)) throw new Error(`The last change to the bus was cut off. Open the setup file that you downloaded and choose "Repair". You get the newest one at ${HOMEPAGE}/releases.`);
   // This window goes along, so that it can be opened again without the downloaded file.
   const sources = [[packed('bus'), ''], ...(window ? [[here, 'Setup/']] : [])];
   for (let tries = 0; ; tries++) {
@@ -115,7 +121,6 @@ async function alone(work) {
 const chosen = (dir) => String(dir ?? '').trim();
 /** Opens a program of its own that goes on after this window. */
 const launch = (file, args) => new Promise((resolve, reject) => { const child = spawn(file, args, { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' }); child.once('error', () => reject(new Error(`Windows didn't let setup open ${file}. A virus scanner may have stopped it.`))); child.once('spawn', () => { child.unref(); resolve(); }); });
-const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 
 /** Puts projects that were started by command on the list too. */
 async function discover() { for (const root of (await busTool('running', DATA)).roots) if (hasBus(root)) remember(root); }
@@ -129,15 +134,18 @@ async function endAll() {
 
 const ACTIONS = {
   begin() {
+    // The file of the last update has done its work.
+    const { download } = read();
+    if (download && !process.argv.includes('--update')) try { for (const name of fs.readdirSync(download)) if (/^Portable-AI-Bus-Setup-[\d.]+\.exe$/.test(name)) fs.unlinkSync(path.join(download, name)); fs.rmdirSync(download); save({ download: '' }); } catch { save({ download: '' }); }
     const state = read(), installed = state.bus ? files.busVersion(state.bus) : null, wants = (flag) => process.argv.includes(flag);
     const inside = installed && sameFolder(path.join(state.bus, 'Setup'), path.dirname(process.execPath));
-    return { version: VERSION, state, installed, newer: Boolean(installed) && !inside && newer(VERSION, installed), same: installed === VERSION && !inside, half: Boolean(installed) && files.halfDone(state.bus), suggestion: `${(process.env.SystemDrive ?? 'C:')}\\Portable AI Bus`, view: !installed ? '' : wants('--uninstall') ? 'uninstall' : wants('--update') ? 'update' : wants('--panel') ? 'panel' : 'home' };
+    return { version: VERSION, state, installed, newer: Boolean(installed) && !inside && newer(VERSION, installed), same: installed === VERSION && !inside, half: Boolean(installed) && files.halfDone(state.bus), inside: Boolean(inside), old: Boolean(installed) && !inside && newer(installed, VERSION), suggestion: `${(process.env.SystemDrive ?? 'C:')}\\Portable AI Bus`, view: !installed ? '' : wants('--uninstall') ? 'uninstall' : wants('--update') ? 'update' : wants('--panel') ? 'panel' : 'home' };
   },
   detect: async () => (found = await engine.detect()),
   catalog: () => engine.catalog(),
   models: () => engine.models({ url: MODELS }),
   ours: () => engine.ours(),
-  folder: (dir) => files.folderProblem(chosen(dir)) || elsewhere(chosen(dir)) || (files.mayWrite(chosen(dir)) ? '' : 'You may not create files there. Choose another folder, for example C:\\Portable AI Bus.'),
+  folder: (dir) => files.folderProblem(chosen(dir)) || ownData(chosen(dir)) || elsewhere(chosen(dir)) || (files.mayWrite(chosen(dir)) ? '' : 'You may not create files there. Choose another folder, for example C:\\Portable AI Bus.'),
   async browse(title, start) {
     const r = await dialog.showOpenDialog(win, { title, defaultPath: start || undefined, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
     return r.canceled ? null : r.filePaths[0];
@@ -186,8 +194,8 @@ const ACTIONS = {
   report() {
     if (!fs.existsSync(REPORT)) return engine.readReport('');
     const bytes = fs.readFileSync(REPORT).subarray(0, 400_000);
-    // Windows PowerShell writes two bytes for each letter.
-    const text = (bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.toString('utf16le') : bytes.toString('utf8')).replace(/^\ufeff/, '');
+    // Windows PowerShell writes two bytes for each letter, also behind text that has one. The report itself needs only plain letters.
+    const text = bytes.filter((b) => b !== 0 && b < 0xfe).toString('utf8').replace(/^\ufeff/, '');
     // An assistant may write "Installed", or leave out the folder.
     return engine.readReport(text.toLowerCase().split(/\r?\n/).map((line) => (line.split('|').length === 2 ? `${line} | ` : line)).join('\n'));
   },
@@ -206,12 +214,14 @@ const ACTIONS = {
   // ---------- the small window and the projects ----------
   async projects() {
     const out = [];
-    await discover().catch(() => { /* without Node.js nothing can be running */ });
+    let problem = '';
+    // Without Node.js nothing can be running.
+    if ((found ??= await engine.detect()).have.node) await discover().catch((error) => { problem = `Setup couldn't look for projects where the bus runs: ${error.message}`; });
     for (const root of read().projects) {
       if (!fs.existsSync(root)) { out.push({ root, state: 'gone' }); continue; }
       try { out.push({ root, ...await busTool('status', root) }); } catch (error) { out.push({ root, state: 'unknown', reason: error.message }); }
     }
-    return out;
+    return { list: out, problem };
   },
   start: (root, seat, brains) => alone(async () => {
     const answer = await busTool('start', root, '--console', seat, '--brains', brains.join(',') || 'none');
@@ -261,7 +271,8 @@ const ACTIONS = {
       fs.rmSync(dir, { recursive: true, force: true });
       throw signal.aborted ? new Error('You stopped the download. Nothing was changed.') : quiet.signal.aborted ? new Error('The connection broke. Nothing was changed. Try again later.') : error;
     } finally { clearTimeout(clock); }
-    if (`sha256:${files.hash(file)}` !== offer.digest) { fs.rmSync(file, { force: true }); throw new Error('The download was damaged, so it was deleted. Try again.'); }
+    if (`sha256:${files.hash(file)}` !== offer.digest) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error('The download was damaged, so it was deleted. Try again.'); }
+    save({ download: dir });
     await launch(file, ['--update']);
     setTimeout(() => app.quit(), 500);
   }),
@@ -279,14 +290,21 @@ const ACTIONS = {
     return out;
   }),
 
-  uninstall: ({ data, shared, tools }) => alone(async () => {
+  /** roots: the projects that the user saw by name. */
+  uninstall: ({ data, shared, tools, roots: seen = [] }) => alone(async () => {
     const state = read(), gone = [], kept = [], trouble = [], home = path.join(state.bus, 'Setup');
     // First everything that could stop the removal, then the changes.
-    files.checkRemoval(state.bus, app.isPackaged && sameFolder(home, path.dirname(process.execPath)) ? 'Setup/' : '');
+    files.mustRead(state.bus);
     found = await engine.detect();
-    const works = Boolean(found.have.node) && fs.existsSync(path.join(state.bus, 'setup', 'app', 'bus-tool.js')), away = state.projects.filter((root) => !fs.existsSync(root));
-    if (data && !works && state.projects.some(hasBus)) throw new Error('Nothing was removed. Deleting what the bus saved in your projects needs Node.js and a complete bus. Choose "Repair" first, or leave that box unticked.');
+    const node = Boolean(found.have.node), works = node && fs.existsSync(path.join(state.bus, 'setup', 'app', 'bus-tool.js')), away = state.projects.filter((root) => !fs.existsSync(root));
+    if (data && !works && state.projects.some(hasBus)) throw new Error(`Nothing was removed. Deleting what the bus saved in your projects needs ${node ? 'a complete bus. Open the setup file that you downloaded and choose "Repair" first' : 'Node.js, which is missing. Install it first with "Add tools"'}, or leave that box unticked.`);
+    if (works) await discover();
+    const more = read().projects.filter((root) => hasBus(root) && !seen.some((x) => sameFolder(x, root)));
+    if (data && more.length) throw new Error(`Nothing was removed. The bus is also in ${more.join(', ')}. Look at the list again, then uninstall.`);
     const roots = works ? await endAll() : state.projects.filter(hasBus);
+    // Now that the bus has ended, only another program can still hold a file.
+    files.checkRemoval(state.bus, app.isPackaged && sameFolder(home, path.dirname(process.execPath)) ? 'Setup/' : '');
+    if (data && roots.some((root) => !seen.some((x) => sameFolder(x, root)))) throw new Error('Nothing was removed, because the bus was just started in another project. Look at the list again, then uninstall.');
     try {
       if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) kept.push('what the bus saved in your projects');
       if (data) for (const root of away) kept.push(`what the bus saved in ${root}, because this folder can't be reached now`);

@@ -112,3 +112,22 @@ test('a program that runs from the folder stops the removal before anything is g
   try { assert.throws(() => files.removeBus(bus), /Nothing was removed.*z\.exe/); assert.strictEqual(read(bus, 'a.txt'), 'a'); } finally { child.kill(); await ended; }
   assert.deepStrictEqual(files.removeBus(bus).left, []);
 });
+
+test('a cut-off removal shows, an older setup file is refused, and a full drive leaves no copies', only, (t) => {
+  const { v1, v2, bus } = place(t), { rmSync, writeFileSync } = fs;
+  files.installBus(v2, bus, '2.0.0');
+  assert.throws(() => files.installBus(v1, bus, '1.0.0'), /newest setup file/);
+  // The drive is full until the update's own copies are gone.
+  const copies = () => fs.readdirSync(bus).some((n) => n.startsWith('setup-work-'));
+  let full = false;
+  fs.writeFileSync = (file, ...rest) => { if (full && copies()) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); return writeFileSync(file, ...rest); };
+  const { copyFileSync } = fs;
+  fs.copyFileSync = () => { full = true; throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
+  try { assert.throws(() => files.installBus(v2, bus, '3.0.0'), /drive is full. Nothing was changed/); } finally { fs.copyFileSync = copyFileSync; fs.writeFileSync = writeFileSync; }
+  assert.ok(!copies() && !files.halfDone(bus));
+  let n = 0;
+  fs.rmSync = (...a) => { if (n++) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return rmSync(...a); };
+  try { assert.throws(() => files.removeBus(bus), /only partly removed/); } finally { fs.rmSync = rmSync; }
+  assert.ok(files.halfDone(bus));
+  assert.deepStrictEqual(files.removeBus(bus).left, []);
+});

@@ -1,8 +1,8 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {folder,snapshot,same}=require('./receipts');
 const {isFile}=require('./detect');
-const {directory,download,folders}=require('./downloads');
+const {directory,download,folders,gone}=require('./downloads');
 const {invoke,system,fail}=require('./packages');
 const hearing=[
   ['config.json',2227,'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb'],
@@ -32,7 +32,7 @@ const editions={
   amd:[1587621825,'e225d57f159956f0625d7118ce92f6a370e01d71751b7440c55cb3ed8baf7563','run_amd_gpu.bat'],
   intel:[1403003776,'85404bb9242ed73f56c0eef7eb67f766433632744ecd93bfbb4789f6a146bbc7','run_intel_gpu.bat']
 };
-const edition=gpu=>/\b(amd|radeon)\b/i.test(gpu?.name||'')?'amd':/\b(intel|arc)\b/i.test(gpu?.name||'')?'intel':'nvidia';
+const edition=gpu=>/\b(amd|radeon)\b/i.test(gpu?.name||'')?'amd':/\barc\b/i.test(gpu?.name||'')?'intel':'nvidia';
 async function comfy(root,pc,o,progress){
   const kind=edition(pc.gpu),[bytes,sha256]=editions[kind];
   const to='ComfyUI_windows_portable_'+kind+'.7z',archive=path.join(root,to);
@@ -60,15 +60,38 @@ function connected(have,modelDir){
   try{return fs.readFileSync(path.join(path.dirname(have.path),'extra_model_paths.yaml'),'utf8').includes(JSON.stringify(modelDir))}catch{return false}
 }
 const place=(key,o,pc)=>key==='hear'?path.join(pc.have.voice.path,'models'):key==='comfy'?path.join(directory(o.modelDir),'PAB-ComfyUI'):path.join(folder(o),key);
-/** Takes away what an unfinished install left. Only a folder that setup itself had just made. */
+/** While setup works in a folder, this file shows since when and until when. It lies beside setup's own list. */
+const beat=(rec,o)=>path.join(folder(o),'making-'+rec.id+'.time');
+/**
+ * Takes away what an unfinished install left in a folder that setup itself had made.
+ * Whatever got there or changed after setup stopped isn't setup's and stays. Returns what stays.
+ */
 async function clear(rec,o){
   const base=folder(o),fine=rec.key==='comfy'?path.basename(rec.root)==='PAB-ComfyUI':[...['voice','sky','vcpkg'].map(k=>path.join(base,k)),path.join(base,'voice','models')].some(p=>same(p,rec.root));
-  const st=fs.lstatSync(rec.root,{throwIfNoEntry:false});
-  if(!st)return;
-  if(!fine||!st.isDirectory()||st.isSymbolicLink())fail('Setup can\'t read its own note about this tool, so it left it alone.');
+  const st=fs.lstatSync(rec.root,{throwIfNoEntry:false}),sign=/^[0-9a-f-]{36}$/.test(rec.id)&&beat(rec,o);
+  if(!st){if(sign)gone(sign);return []}
+  if(!fine||!sign||!st.isDirectory()||st.isSymbolicLink())fail('Setup can\'t tell whether everything in '+rec.root+' is its own, so it left this folder alone. Remove it yourself if you don\'t need it.');
   directory(rec.root,false);
-  try{await fs.promises.rm(rec.root,{recursive:true,force:true,maxRetries:8,retryDelay:400})}
-  catch{fail('An unfinished install couldn\'t be cleaned up, because a file is in use in '+rec.root+'. Close other programs, then try again.')}
+  // The time of the last change to a file, its name included. No program can set it to an earlier one.
+  const until=(fs.statSync(sign,{throwIfNoEntry:false})?.mtimeMs??0)+2500;
+  let busy='';
+  async function visit(dir){
+    for(const ent of await fs.promises.readdir(dir,{withFileTypes:true})){
+      const file=path.join(dir,ent.name),at=await fs.promises.lstat(file).catch(()=>null);
+      if(at?.isDirectory())await visit(file);
+      else if(at?.isFile()&&at.ctimeMs<=until){
+        for(let n=0;;n++)try{
+          if(!(at.mode&0o200))fs.chmodSync(file,0o666);
+          fs.unlinkSync(file);break;
+        }catch(e){if(e.code==='ENOENT')break;if(n>=3){busy||=file;break}await new Promise(r=>setTimeout(r,o.pause??400))}
+      }
+    }
+    try{fs.rmdirSync(dir)}catch{/* something stays in it */}
+  }
+  await visit(rec.root);
+  if(busy)fail('An unfinished install couldn\'t be cleaned up, because this file is in use: '+busy+'. Close other programs, then try again.');
+  gone(sign);
+  return fs.existsSync(rec.root)?[rec.root]:[];
 }
 async function installTree(key,pc,o,progress,tx,id){
   // Everything that can be known before is checked before the first file is written.
@@ -87,7 +110,9 @@ async function installTree(key,pc,o,progress,tx,id){
     if(!empty)fail('There are already files in '+root+', and setup leaves them alone. Move this folder away, then try again.');
   }
   // Noted before the folder exists, so that a power cut leaves nothing that setup doesn't know.
-  const rec=tx.record(id,{kind:'making',key,root});
+  const making={kind:'making',key,root,id:randomUUID()},sign=beat(making,o);
+  fs.writeFileSync(sign,'',{flag:'wx'});
+  const rec=tx.record(id,making),clock=setInterval(()=>{const now=new Date();fs.utimes(sign,now,now,()=>{})},1000);
   try{
     directory(root);
     if(key==='voice'){
@@ -112,10 +137,12 @@ async function installTree(key,pc,o,progress,tx,id){
       await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'scripts/bootstrap.ps1'),'-disableMetrics']);
     }
     const done=await snapshot(root);
-    delete rec.kind;Object.assign(rec,done,{key});tx.save();
+    clearInterval(clock);delete rec.id;Object.assign(rec,done,{key});tx.save();gone(sign);
   }catch(e){
     // Half a tool is no use. The next try starts afresh.
-    rec.kind='making';
+    clearInterval(clock);
+    if(rec.kind!=='making')throw e;
+    const now=new Date();fs.utimesSync(sign,now,now);
     await clear(rec,o);tx.drop(id,rec);
     throw e;
   }

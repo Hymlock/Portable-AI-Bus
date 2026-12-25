@@ -1,57 +1,49 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');
 const {directory,checkedFile,hash,local,real,plain,gone}=require('./downloads');
 function folder(o={}){
   return local(o.stateDir||path.join(real(o.env?.LOCALAPPDATA||process.env.LOCALAPPDATA),'Portable AI Bus'));
 }
 const FILE='installed.json',empty=()=>({format:1,tools:{}});
-function read(o){
-  const file=path.join(folder(o),FILE);
-  try{
-    const r=JSON.parse(fs.readFileSync(file,'utf8'));
-    if(r?.format!==1||!r.tools||Array.isArray(r.tools)||typeof r.tools!=='object')return empty();
+const text=x=>typeof x==='string'&&x.length>0,place=x=>text(x)&&path.isAbsolute(x);
+const FITS={
+  part:r=>place(r.file),reference:r=>place(r.file),model:r=>place(r.file)&&/^[0-9a-f]{64}$/.test(r.sha256)&&Number.isInteger(r.bytes),
+  making:r=>place(r.root)&&text(r.key),pending:r=>text(r.key),package:r=>text(r.key),
+  tree:r=>place(r.root)&&Array.isArray(r.files)&&r.files.every(f=>text(f?.name)&&text(f.sha256))&&(!r.dirs||Array.isArray(r.dirs)&&r.dirs.every(text))
+};
+/** The list, and whether something in it can't be used. */
+function load(o){
+  let raw,r;
+  try{raw=fs.readFileSync(path.join(folder(o),FILE),'utf8')}catch(e){return {state:empty(),damaged:e.code!=='ENOENT'}}
+  try{r=JSON.parse(raw)}catch{return {state:empty(),damaged:true}}
+  if(r?.format!==1||!r.tools||Array.isArray(r.tools)||typeof r.tools!=='object')return {state:empty(),damaged:true};
+  let damaged=false;
+  for(const id of Object.keys(r.tools)){
+    const list=r.tools[id];
+    if(Array.isArray(list)&&list.length&&list.every(x=>x&&Object.hasOwn(FITS,x.kind)&&FITS[x.kind](x)))continue;
     // A tool without any record was not installed by setup.
-    for(const id of Object.keys(r.tools))if(!Array.isArray(r.tools[id])||!r.tools[id].length||r.tools[id].some(x=>!x||typeof x!=='object'))delete r.tools[id];
-    return r;
-  }catch{return empty()}
+    if(!Array.isArray(list)||list.length)damaged=true;
+    delete r.tools[id];
+  }
+  return {state:r,damaged};
 }
+const read=o=>load(o).state;
 function ours(o){return Object.keys(read(o).tools)}
-/** Whether the program that wrote this file is gone. Windows gives old numbers to new programs, so the start time counts too. */
-async function abandoned(file,run){
-  let pid,made;
-  try{pid=Number(JSON.parse(fs.readFileSync(file,'utf8')).pid);made=fs.statSync(file).mtimeMs}catch(e){
-    // Somebody may be writing it at this very moment.
-    try{return Date.now()-fs.statSync(file).mtimeMs>10000}catch{return true}
-  }
-  if(pid===process.pid)return false;
-  if(made<Date.now()-os.uptime()*1000)return true;
-  try{process.kill(pid,0)}catch(e){if(e.code!=='EPERM')return true}
-  if(process.platform!=='win32')return false;
-  try{
-    const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
-    const r=await run(ps,['-NoProfile','-NonInteractive','-Command','([DateTimeOffset](Get-Process -Id '+pid+' -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds()'],{timeout:20000});
-    return r.code!==0||Number(r.stdout)>made+2000;
-  }catch{return false}
-}
-/** Takes a lock file and returns the function that gives it back. */
-async function take(file,run){
-  for(let tries=0;;tries++){
-    try{fs.writeFileSync(file,JSON.stringify({pid:process.pid}),{flag:'wx'});break}
-    catch(e){
-      if(e.code==='ENOSPC')plain('There is not enough free space on drive '+file.slice(0,2)+'.');
-      if(e.code!=='EEXIST')plain('Setup may not write to '+path.dirname(file)+'.');
-      if(tries||!await abandoned(file,run))plain('Another setup window is still busy. Finish there first.');
-      gone(file);
-    }
-  }
-  return ()=>gone(file);
+/** Lets only one setup window at a time work on this. Windows itself gives it back when the program ends, however it ends. */
+async function take(name){
+  const id=crypto.createHash('sha256').update(path.resolve(real(path.dirname(name)),path.basename(name)).toLowerCase()).digest('hex').slice(0,32);
+  const server=net.createServer(s=>s.destroy());
+  try{await new Promise((ok,no)=>server.once('error',no).listen(process.platform==='win32'?'\\\\.\\pipe\\portable-ai-bus-'+id:'\0portable-ai-bus-'+id,ok))}
+  catch(e){plain('Another setup window is still busy. Finish there first.')}
+  server.on('error',()=>{});server.unref();
+  return ()=>new Promise(done=>server.close(()=>done()));
 }
 async function locked(o,action){
-  const root=directory(folder(o)),release=await take(path.join(root,'engine.lock'),require('./detect').run);
+  const root=directory(folder(o)),release=await take(path.join(root,'engine'));
   try{
-    const state=read(o),file=path.join(root,FILE);
+    const {state,damaged}=load(o),file=path.join(root,FILE);
     // A damaged list is kept under another name, so that a new one can begin.
-    if(fs.existsSync(file))try{JSON.parse(fs.readFileSync(file,'utf8'))}catch{fs.renameSync(file,path.join(root,'installed.damaged-'+Date.now()+'.json'))}
+    if(damaged)fs.renameSync(file,path.join(root,'installed.damaged-'+Date.now()+'.json'));
     function save(){
       const tmp=path.join(root,crypto.randomUUID()+'.tmp');
       try{
@@ -72,7 +64,7 @@ async function locked(o,action){
       save();
     }
     return await action({state,record,drop,save});
-  }finally{release()}
+  }finally{await release()}
 }
 /** Every file and folder of a finished install. */
 async function snapshot(root){
@@ -105,13 +97,14 @@ async function removeFiles(rec){
     free(rec.file);fs.unlinkSync(rec.file);return [];
   }
   if(!fs.lstatSync(rec.root,{throwIfNoEntry:false}))return [];
-  const root=directory(rec.root,false),inside=name=>{
+  // leaf: a folder has to be a real one itself, too.
+  const root=directory(rec.root,false),inside=(name,leaf)=>{
     const full=path.resolve(root,String(name));
     if(!name||path.isAbsolute(name)||!full.startsWith(root+path.sep))throw Error('Invalid setup record.');
-    for(let dir=path.dirname(full);dir.length>root.length;dir=path.dirname(dir))if(fs.lstatSync(dir,{throwIfNoEntry:false})?.isSymbolicLink())return null;
+    for(let dir=leaf===true?full:path.dirname(full);dir.length>root.length;dir=path.dirname(dir))if(fs.lstatSync(dir,{throwIfNoEntry:false})?.isSymbolicLink())return null;
     return full;
   };
-  const dirs=new Set((rec.dirs||[]).map(inside).filter(Boolean)),remove=[];
+  const dirs=new Set((rec.dirs||[]).map(d=>inside(d,true)).filter(Boolean)),remove=[],caches=new Map();
   for(const f of rec.files){
     const file=inside(f.name);
     if(!file||!fs.lstatSync(file,{throwIfNoEntry:false}))continue;
@@ -119,13 +112,19 @@ async function removeFiles(rec){
     if(await checkedFile(file,f.bytes,f.sha256))remove.push(file);
   }
   for(const file of remove)free(file);
-  for(const file of remove)gone(file);
-  // Python writes these copies of its own programs again and again. They hold nothing of the user's.
-  for(const dir of [...dirs,...[...dirs].map(d=>path.join(d,'__pycache__'))])if(path.basename(dir)==='__pycache__'&&fs.lstatSync(dir,{throwIfNoEntry:false})?.isDirectory()){
-    dirs.add(dir);
-    for(const name of fs.readdirSync(dir))if(name.endsWith('.pyc'))try{fs.unlinkSync(path.join(dir,name))}catch{}
+  // Asked again right before each removal, because a folder may have been exchanged since.
+  const still=file=>inside(path.relative(root,file));
+  for(const file of remove)if(still(file))gone(file);
+  // Python keeps translated copies of its programs. Only those of setup's own programs go, whatever else is in there stays.
+  for(const f of rec.files)if(f.name.endsWith('.py')){
+    const cache=inside(path.join(path.dirname(f.name),'__pycache__'),true),base=path.basename(f.name,'.py');
+    if(!cache||!fs.lstatSync(cache,{throwIfNoEntry:false})?.isDirectory())continue;
+    dirs.add(cache);
+    const names=caches.get(cache)||caches.set(cache,fs.readdirSync(cache)).get(cache);
+    for(const name of names)if(name.startsWith(base+'.')&&/^\.cpython-\d+(\.opt-\d)?\.pyc$/.test(name.slice(base.length)))try{fs.unlinkSync(path.join(cache,name))}catch{/* it stays */}
   }
-  for(const dir of [...dirs].sort((a,b)=>b.length-a.length).concat(root))try{fs.rmdirSync(dir)}catch{/* it holds something of the user's, or is gone */}
+  for(const dir of [...dirs].sort((a,b)=>b.length-a.length))if(inside(path.relative(root,dir),true))try{fs.rmdirSync(dir)}catch{/* it holds something of the user's, or is gone */}
+  try{fs.rmdirSync(root)}catch{/* the same */}
   return fs.existsSync(root)&&fs.readdirSync(root).length?[root]:[];
 }
 module.exports={folder,read,ours,locked,take,snapshot,removeFiles,same};

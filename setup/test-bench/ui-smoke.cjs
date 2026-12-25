@@ -55,5 +55,15 @@ async function main(){
  const tool=(...a)=>JSON.parse(run(process.execPath,[path.join(bus2,'setup','app','bus-tool.js'),...a,'--bus',bus2],{timeout:120000}).stdout.trim().split('\n').at(-1)),proj2=path.join(root,'Project 2');fs.mkdirSync(proj2);
  const on=tool('start','--root',proj2,'--console','claude','--brains','none');check('installed bus starts in a project',on.state==='on',on);const off=tool('stop','--root',proj2);check('and ends',off.state==='off',off);
  check('Start menu entry after the assistant way',exists(setupLinks[0]));
+ // Removing with the saved bus data: only in projects that the page names, while the bus still runs there. A project that starts meanwhile stops everything.
+ const proj3=path.join(root,'Project 3');fs.mkdirSync(proj3);for(const p of [proj2,proj3])fs.writeFileSync(path.join(p,'mine.txt'),'user');
+ tool('start','--root',proj2,'--console','claude','--brains','none');
+ u=await open(path.join(bus2,'Setup','Portable AI Bus.exe'),['--uninstall']);const named=()=>u.evaluate('document.querySelector(\'label[for="u-data"]\')?.innerText??""');
+ await eventually(async()=>(await named()).includes(proj2),90000,'named project');tool('start','--root',proj3,'--console','claude','--brains','none');
+ await u.click('#u-data');await u.click(button('douninst'));await u.click('#dyes');await eventually(async()=>(await named()).includes(proj3),180000,'second project on the page');await u.screen('08-another-project');
+ check('a project that nobody saw stops the removal',/Nothing was removed/.test(await u.evaluate('document.body.innerText'))&&[proj2,proj3].every(p=>exists(path.join(p,'.ai-bus')))&&exists(path.join(bus2,'setup-files.json')));
+ if(!await u.evaluate("document.getElementById('u-data').checked"))await u.click('#u-data');await u.click(button('douninst'));await u.click('#dyes');await eventually(()=>u.evaluate('/The bus is uninstalled/.test(document.body.innerText)'),240000,'removal with data');await u.screen('09-removed');
+ check('bus data is gone, project files stay',[proj2,proj3].every(p=>!exists(path.join(p,'.ai-bus'))&&exists(path.join(p,'mine.txt'))),[proj2,proj3].map(p=>tree(p).map(f=>f.name).slice(0,12)));
+ await closeVia(u,button('close'));await eventually(()=>!exists(path.join(bus2,'Setup')),45000,'second cleanup');check('second removal leaves no program files',!exists(bus2),tree(bus2).slice(0,10));
 }
 main().catch(e=>{receipt.errors.push(e.stack||e.message);console.error(e)}).finally(async()=>{for(const ui of active){try{await Promise.race([ui.call("Browser.close"),pause(2000)])}catch{};try{ui.ws.close()}catch{}};receipt.pass=receipt.errors.length===0&&checked.length>=12&&checked.every(c=>c.ok);fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify(receipt,null,2));process.exitCode=receipt.pass?0:1});

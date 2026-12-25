@@ -13,7 +13,7 @@ function readReport(text){
   }
   return {finished:lines.at(-1)==='finished',items};
 }
-const {models,lookup,directory,download,checkedFile,partOf}=require('./downloads');
+const {models,lookup,directory,download,checkedFile,partOf,dropPart}=require('./downloads');
 const {locked,ours,removeFiles,same}=require('./receipts');
 const {change,fail}=require('./packages');
 const {installTree,clear,connected}=require('./private');
@@ -46,7 +46,13 @@ async function verify(ids,o={}){
 }
 async function batch(ids,o,action){
   return locked(o,async tx=>{
-    const out=[];
+    const out=[],waiting=Object.entries(tx.state.tools).flatMap(([id,list])=>list.filter(r=>r.kind==='pending').map(r=>[id,r]));
+    // What needed a restart of Windows can be found now.
+    if(waiting.length){
+      const {have}=await detect(o);
+      for(const [,r] of waiting)if(have[r.key])Object.assign(r,{kind:'package',path:have[r.key].path,version:have[r.key].version,how:have[r.key].how});
+      tx.save();
+    }
     for(const id of ids){
       const report=(phase,done=0,total=1)=>o.on?.({id,phase,done,total});
       try{
@@ -67,16 +73,17 @@ async function installModel(id,model,tx,o,progress){
   for(const f of model.files){
     const file=path.join(root,f.to),mine=()=>tx.state.tools[id]?.some(r=>r.file&&same(r.file,file)&&r.kind!=='part');
     // Noted first, so that a part that a power cut leaves behind is found again and can be removed.
-    const part=fs.existsSync(file)?null:tx.record(id,{kind:'part',file:partOf(directory(path.dirname(file)),f.sha256)});
+    const dir=directory(path.dirname(file)),notes=(tx.state.tools[id]||[]).filter(r=>r.kind==='part'&&r.sha256===f.sha256&&same(path.dirname(r.file),dir));
+    let part=notes.find(r=>fs.existsSync(r.file));
+    if(!part&&!fs.existsSync(file))part=tx.record(id,{kind:'part',file:partOf(dir),sha256:f.sha256});
     try{
-      if(await download(f,root,o,n=>progress(done+n,total))){
+      if(await download(f,root,o,n=>progress(done+n,total),part&&path.join(dir,path.basename(part.file)))){
         tx.record(id,{kind:'model',file,bytes:f.bytes,sha256:f.sha256});added=true;
       }else if(!mine()&&all(tx).some(r=>r.kind==='model'&&same(r.file,file))){
         tx.record(id,{kind:'reference',file});added=true;
       }
     }finally{
-      // The same part may be noted from an earlier try.
-      if(part)for(const r of (tx.state.tools[id]||[]).filter(r=>r.kind==='part'&&same(r.file,part.file)&&(r!==part||!fs.existsSync(r.file))))tx.drop(id,r);
+      for(const r of new Set([...notes,part].filter(Boolean)))if(!fs.existsSync(r.file))tx.drop(id,r);
     }
     done+=f.bytes;
   }
@@ -108,9 +115,11 @@ async function install(ids,o={}){
           pc=await detect(o);
           restart||=/restart/.test(method);
           const fresh=pc.have[key];
+          if(!fresh&&restart)tx.record(id,{kind:'pending',key,method:method.split(',')[0]});
           if(!fresh)fail(restart?'Restart Windows, then open setup again. The new program is ready after that.':method==='present'?'Windows says that '+tool.name+' is already installed, but setup can\'t find it. Restart Windows, then try again.':'The install finished, but setup can\'t find '+tool.name+'. Restart Windows, then try again.');
           // What was there before stays the user's own.
           if(method==='present')return;
+          if(method==='repaired'){added=true;return}
           tx.record(id,{kind:'package',key,method:method.split(',')[0],path:fresh.path,version:fresh.version,how:fresh.how});
         }
         if(!pc.have[key])fail(tool.name+' was installed, but it doesn\'t start. Try again.');
@@ -129,9 +138,13 @@ function needed(key,pc){
   const by=(users[key]||[]).filter(k=>pc.have[k]&&(key!=='node'||pc.have[k].how==='npm'));
   if(by.length)return by.map(nameOf).join(', ');
   if(key!=='node')return '';
-  const root=path.join(require('./packages').npmPath(pc),'node_modules'),list=dir=>{try{return fs.readdirSync(dir)}catch{return []}};
-  const other=list(root).flatMap(n=>n.startsWith('@')?list(path.join(root,n)).map(x=>n+'/'+x):[n]).filter(n=>!n.startsWith('.')&&!['npm','corepack'].includes(n));
-  return other.join(', ');
+  const list=dir=>{try{return fs.readdirSync(dir)}catch{return []}};
+  const env=pc.runtime.env,roots=[require('./packages').npmPath(pc),pc.have.node&&path.dirname(pc.have.node.path)];
+  for(const [name,value] of Object.entries(env))if(name.toLowerCase()==='npm_config_prefix')roots.push(value);
+  // A folder of the user's own choice for npm's programs.
+  try{roots.push(/^\s*prefix\s*=\s*"?([^"\r\n]+?)"?\s*$/m.exec(fs.readFileSync(path.join(env.USERPROFILE,'.npmrc'),'utf8'))?.[1].replace(/\$\{(\w+)\}/g,(_,n)=>env[n]||''))}catch{/* there is none */}
+  const other=[...new Set(roots.filter(Boolean).map(r=>path.join(r,'node_modules')))].flatMap(root=>list(root).flatMap(n=>n.startsWith('@')?list(path.join(root,n)).map(x=>n+'/'+x):[n])).filter(n=>!n.startsWith('.')&&!['npm','corepack'].includes(n));
+  return [...new Set(other)].join(', ');
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function uninstall(ids,o={}){
@@ -167,10 +180,9 @@ async function uninstall(ids,o={}){
         const ref=rec.kind==='model'&&all(tx).find(r=>r.kind==='reference'&&same(r.file,rec.file));
         if(ref)Object.assign(ref,rec);
         else for(const file of await removeFiles(rec))kept.push(file+', because it holds files that setup didn\'t put there');
-      }else if(rec.kind==='making')await clear(rec,o);
-      else if(rec.kind==='part'){
-        if(/^\.pab-[0-9a-f]{32}\.part$/.test(path.basename(rec.file))&&fs.lstatSync(rec.file,{throwIfNoEntry:false})?.isFile())fs.unlinkSync(rec.file);
-      }else if(rec.kind!=='reference')fail('Setup can\'t read its own note about this tool, so it left it alone.');
+      }else if(rec.kind==='making'){for(const file of await clear(rec,o))kept.push(file+', because it holds files that setup didn\'t put there')}
+      else if(rec.kind==='part')dropPart(rec.file);
+      else if(!['reference','pending'].includes(rec.kind))fail('Setup can\'t read its own note about this tool, so it left it alone.');
       tx.drop(id,rec);
     }
     return {...result(id,'removed','Removed.'),...(kept.length?{kept}:{})};
