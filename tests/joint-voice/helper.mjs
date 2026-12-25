@@ -15,14 +15,14 @@ test('the reason comes from the last words, whole, and is general only when noth
 test('someone who makes no sound is reported once, and no longer when heard', () => { const out = [], u = new Unheard((id, on) => out.push([id, on])); u.look(99999); u.asked('a', 0); u.look(30000); assert.deepEqual(out, []); u.look(30001); u.look(90000); assert.deepEqual(out, [['a', true]]); u.heard('a'); u.asked('b', 0); u.stop(); u.look(90000); u.missed('b'); assert.deepEqual(out.slice(1), [['a', false], ['b', true]]); });
 
 // ear: what the recognizer does. sound: when an opened program can be heard, in ms after it was first asked.
-async function start(t, ear, sound = 1e9, more = {}, idle = 60) {
+async function start(t, ear, sound = 1e9, more = {}, idle = 60, set = () => []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-helper-')), file = path.join(dir, 'c.json'), pre = path.join(dir, 'stand-in.mjs');
   fs.writeFileSync(file, JSON.stringify({ assistants: [{ id: 'a', name: 'One', app: 'AppOne' }, { id: 'b', name: 'Two', app: 'AppTwo' }], default: 'a', unheardSeconds: 1, ...more }));
   const gate = `console.log('ready ' + process.pid); let t; require('node:readline').createInterface({ input: process.stdin }).on('line', l => { if (l === 'quit') process.exit(0); const c = l.split(' ')[0]; if (c === 'level') t ??= Date.now(); console.log(l + ' ' + (c === 'level' ? (Date.now() - t > ${sound} ? '0.5' : '0') : c === 'running' ? 'yes' : 'ok')); })`;
   fs.writeFileSync(pre, `import cp from 'node:child_process'; import { syncBuiltinESMExports } from 'node:module'; const { spawn, execFile } = cp, node = (s, o) => spawn(process.execPath, ['-e', s], { ...o, env: { ...process.env, NODE_OPTIONS: '' } });
     cp.spawn = (c, a, o) => c === 'powershell' ? node(${JSON.stringify(gate)}, o) : String(a[0]).endsWith('ear.py') ? node(${JSON.stringify(ear)}, o) : spawn(c, a, o);
     cp.execFile = (c, a, o, f) => c === 'powershell' ? execFile(process.execPath, ['-e', 'console.log(1)'], { ...o, env: { ...process.env, NODE_OPTIONS: '' } }, f) : execFile(c, a, o, f); syncBuiltinESMExports();`);
-  const p = spawn(process.execPath, [bridge, 'on', '--dir', dir, '--config', file, '--for', '60', '--idle', String(idle), '--apps'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '--import ' + pathToFileURL(pre).href } });
+  const p = spawn(process.execPath, [bridge, 'on', '--dir', dir, '--config', file, '--for', '60', '--idle', String(idle), '--apps', ...set(dir)], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '--import ' + pathToFileURL(pre).href } });
   let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); const ended = new Promise(ok => p.once('close', ok));
   t.after(async () => { fs.writeFileSync(path.join(dir, 'stop'), ''); const slow = setTimeout(() => p.kill(), 8000); await ended; clearTimeout(slow); await nap(600); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   return { ended, out: () => out, state: () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')); } catch { return null; } }, hints: () => { try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')).hints); } catch { return null; } } };
@@ -84,16 +84,49 @@ test('voices in the room that nobody answers do not keep it on, a name does', wi
 test('off and on: a helper from another place is seen, and an off during the start counts once', windows, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-off-')), pipe = net.createServer(); t.after(() => { pipe.close(); fs.rmSync(dir, { recursive: true, force: true }); }); await new Promise(ok => pipe.listen('\\\\.\\pipe\\voice-bridge-test-' + process.pid, ok));
   const code = `
-import ast, ctypes, os, pathlib, sys, time
+import ast, ctypes, msvcrt, os, pathlib, sys, time
 from ctypes import wintypes as W
+from types import SimpleNamespace
 tree = ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); K = ctypes.WinDLL('kernel32', use_last_error=True)
-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('others', 'process', 'cancelled', 'off', 'status', 'touch') or isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'ANOTHER'], type_ignores=[]), 'voice.py', 'exec'), globals())
-D = pathlib.Path(sys.argv[2]); CANCEL, STOP, STATUS, LAST = (D / x for x in ('cancel', 'stop', 'status.json', 'last.json')); PIPE = 'mine'; held = helper = lambda: False; closed = left_over = lambda: ''; read = lambda _: None
+exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('others', 'process', 'cancelled', 'live', 'lock', 'off', 'status', 'touch') or isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'ANOTHER'], type_ignores=[]), 'voice.py', 'exec'), globals())
+D = pathlib.Path(sys.argv[2]); CANCEL, STOP, STATUS, LAST, LOCK = (D / x for x in ('cancel', 'stop', 'status.json', 'last.json', 'lock')); PIPE = 'mine'; held = helper = lambda: False; closed = left_over = lambda: ''; read = lambda _: None
 mine = f'voice-bridge-test-{sys.argv[3]}'; assert mine in others(); PIPE = mine; assert mine not in others(); PIPE = 'mine'
 assert off() == (1, ANOTHER) and status() == (1, ANOTHER)
 others = lambda: []; assert off() == (0, 'Joint voice was already off, and all sound is back.'), off()
-assert cancelled() and not cancelled()
-touch(CANCEL); os.utime(CANCEL, (time.time() - 60,) * 2); assert not cancelled() and not CANCEL.exists()
+T = time.time() * 1000; args = SimpleNamespace(began=T - 5000)
+assert cancelled() and cancelled() and CANCEL.exists() # it stays, and counts for every part of that start
+args = SimpleNamespace(began=T + 60000); assert not cancelled(); touch(CANCEL); assert cancelled() # the clock was set back: a new one still counts
+for at in (-60, 3600): os.utime(CANCEL, (time.time() + at,) * 2); args = SimpleNamespace(began=T); assert not cancelled(), at
+args = SimpleNamespace(began=None); touch(CANCEL); assert cancelled() and abs(args.began - T) < 60000
+born = process(os.getpid()); held = helper = lambda: True
+for x, want in (({'until': 1, 'pid': os.getpid(), 'born': '1'}, 1), ({'until': None, 'pid': os.getpid(), 'born': born}, 1), ({'until': (time.time() + 60) * 1000, 'pid': os.getpid(), 'born': born}, 0)):
+    read = lambda _: x; assert status()[0] == want, x # an old status next to a new helper is not "on"
 print('ok')
 `, p = spawn(process.env.PAB_TEST_PYTHON || 'python', ['-c', code, path.join(here, '../../bin/joint-voice/voice/voice.py'), dir, String(process.pid)], { windowsHide: true }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); await new Promise(ok => p.once('close', ok)); assert.equal(out.trim(), 'ok');
+});
+test('a stop from before the helper came up still ends it, an older one does not', windows, async t => {
+  const ear = say([0, { n: 0, ev: 'ready' }]), put = (dir, ago) => { const f = path.join(dir, 'stop'), at = (Date.now() - ago) / 1000; fs.writeFileSync(f, ''); fs.utimesSync(f, at, at); return ['--began', String(Date.now() - 5000)]; };
+  const [now, old] = await Promise.all([start(t, ear, 1e9, {}, 60, d => put(d, 2000)), start(t, ear, 1e9, {}, 60, d => put(d, 9000))]);
+  assert.equal(await now.ended, 0); assert.doesNotMatch(now.out(), /On\. Listening/); assert.ok(await until(() => old.state()?.until), old.out());
+});
+test('the real listener: a long line keeps its two ends apart and gives every part of the middle in two pieces', windows, async t => {
+  // Each word is one second of a tone with its own loudness, after a gap too short to be a pause, which the stand-in for the recognizer reads back.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-ear-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); fs.writeFileSync(path.join(dir, 'c.json'), '{"assistants":[{"name":"One"}]}');
+  const code = `
+import runpy, sys, time, types
+try: import numpy as np
+except ImportError: print('no numpy'); sys.exit()
+d, ear = sys.argv[1:]; STEP = .004; nap = time.sleep; time.sleep = lambda s: nap(.0005)
+class Model:
+    def __init__(self, *a, **k): pass
+    def transcribe(self, a, **k):
+        v = [round((float(np.sqrt((a[i:i + 320] ** 2).mean())) - .1) / STEP) for i in range(0, len(a), 320)]; w = [n for n in range(80) if v.count(n) > 35]
+        return [types.SimpleNamespace(text=' '.join(f'w{n}' for n in w), no_speech_prob=0)], None
+m = types.ModuleType('faster_whisper'); m.WhisperModel = Model; sys.modules['faster_whisper'] = m
+tone = np.concatenate([np.zeros(16000)] + [np.where(np.arange(16000) % 2, 1, -1) * (np.arange(16000) >= 2240) * (.1 + STEP * n) for n in range(80)] + [np.zeros(48000)]); (tone * 32768).astype('<i2').tofile(d + '/a.raw')
+sys.argv = [ear, '--config', d + '/c.json', '--models', d, '--file', d + '/a.raw']; runpy.run_path(ear, run_name='__main__')
+`, p = spawn(process.env.PAB_TEST_PYTHON || 'python', ['-c', code, dir, path.join(here, '../../bin/joint-voice/helper/ear.py')], { windowsHide: true }); t.after(() => p.kill()); let out = '', err = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
+  const all = () => out.split(/\r?\n/).slice(0, -1).filter(l => l[0] === '{').map(l => JSON.parse(l)); await until(() => out.startsWith('no numpy') || p.exitCode !== null || all().some(e => e.ev === 'words') && all().filter(e => e.ev === 'piece').length >= 15, 40000); if (out.startsWith('no numpy')) return t.skip('needs numpy');
+  const nums = x => x.match(/\d+/g).map(Number), words = all().find(e => e.ev === 'words'), pieces = all().filter(e => e.ev === 'piece'); assert.ok(words, err + out); assert.match(words.text, /^w0 .* \.\.\. .*w79$/); assert.equal(words.ends.length, 1); assert.ok(!nums(words.ends[0]).includes(9)); assert.ok(nums(words.text).length < 52);
+  pieces.forEach((e, i) => assert.deepEqual([e.line, e.k], [1, i])); const last = nums(pieces.at(-1).text).at(-1); for (let n = 0; n < last - 6; n++) assert.ok(pieces.some((e, i) => i && nums(e.text).includes(n) && nums(pieces[i - 1].text).includes(n)), `second ${n}: ${pieces.map(e => e.text).join(' | ')}`); assert.ok(last > 65, String(last));
 });

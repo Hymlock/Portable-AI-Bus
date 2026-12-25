@@ -14,12 +14,24 @@ export class Limits {
   }
 }
 // The stop phrase from the settings, as a whole line, alone or with an assistant's name, "please" or a thank-you around it. Anything more, and it is not an order.
-// After other sentences it counts too, but only the first phrase in the settings: the others are what is often heard in its place, and "And joint voice." can also be meant as said.
-export function offPhrase(text, phrases, assistants) {
-  const last = text.trim().split(/(?<=[.?!])\s+/); if (last.length > 1 && last.slice(1).some((_, i) => offPhrase(last.slice(i + 1).join(' ').replace(/[.?!]/g, ','), phrases.slice(0, 1), assistants))) return true;
-  const words = t => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').split(/\s+/).filter(Boolean), extra = new Set([...assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(n => n.toLowerCase()), 'please', 'hey', 'okay', 'ok', 'now']), after = new Set([...extra, 'thanks', 'thank', 'you', 'guys', 'both', 'everyone', 'bye', 'goodbye']), w = words(text), all = phrases.map(p => words(p).join(' ')).filter(Boolean);
+// After other sentences it counts too, but only the first phrase in the settings: the others are what is often heard in its place, and "And joint voice." can also be meant as said. Then it must not be asked ("What do I say? End joint voice?") or come after "Do not."
+const wordsOf = t => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').split(/\s+/).filter(Boolean), NOT = /\b(?:not|don't|dont|never)[^\p{L}]*$/iu, BACK = /^[^\p{L}]*(?:actually|wait|no|not|don't|never|sorry|or|is|just)\b/iu;
+// What the recognizer writes for sounds ("[Music]") says nothing, and a thank-you changes nothing.
+const sentences = t => t.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]/g, ' ').replace(/\bthank you\b(?: (?:so|very) much)?|\bthanks\b(?: a lot)?/gi, ' ').trim().split(/(?<=[.?!])\s+/).filter(x => /[\p{L}\p{N}]/u.test(x));
+function isPhrase(text, phrases, assistants) {
+  const extra = new Set([...assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(n => n.toLowerCase()), 'please', 'hey', 'okay', 'ok', 'now']), after = new Set([...extra, 'guys', 'both', 'everyone', 'bye', 'goodbye']), w = wordsOf(text), all = phrases.map(p => wordsOf(p).join(' ')).filter(Boolean);
   while (w.length && !all.includes(w.join(' ')) && extra.has(w[0])) w.shift(); while (w.length && !all.includes(w.join(' ')) && after.has(w.at(-1))) w.pop();
   return all.includes(w.join(' '));
+}
+export function offPhrase(text, phrases, assistants) {
+  const s = sentences(text), rest = i => s.slice(i).join(' '); if (isPhrase(rest(0), phrases, assistants)) return true;
+  const i = s.findIndex((_, i) => i && isPhrase(rest(i), phrases.slice(0, 1), assistants)); return i > 0 && !rest(i).includes('?') && !NOT.test(s[i - 1]);
+}
+// Only for a line that has become too long to be understood as a whole (see ear.py). There the phrase counts in the middle too, as a sentence of its own that isn't taken back.
+// The line comes in pieces that overlap, and two in a row must have it: a piece may begin or end in the middle of a sentence, and "Don't / end joint voice" is no order.
+export class LongLine {
+  constructor(phrases, assistants) { Object.assign(this, { phrases, assistants }); }
+  piece({ line, k, text }) { const s = sentences(text), hit = s.some((x, i) => isPhrase(x, this.phrases, this.assistants) && !x.includes('?') && !NOT.test(s[i - 1] ?? '') && !BACK.test(s[i + 1] ?? '')), last = this.last; this.last = { line, k, hit }; return hit && !!last?.hit && last.line === line && last.k === k - 1; }
 }
 // Why the recognizer ended, from what it wrote last. No ". " inside a reason: voice.py takes it up to there.
 const CAUSES = [
