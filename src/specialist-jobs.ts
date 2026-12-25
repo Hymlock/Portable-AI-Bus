@@ -273,7 +273,9 @@ export class SpecialistJobs{
     const j=read<Job>(path.join(dir,name));if(!j||j.profileId!==i.profileId||j.continuedFrom!==undefined)continue;
     requireJob(jobKey(j.id)&&name===j.id+'.job.json','invalid_owner_hire_receipt');
     const task=read<{workId:number}>(path.join(dir,j.id+'.task.json'));
-    if(!task)continue;
+    // An explicit hire may have dispatched and lost its local receipt. Never
+    // revive an older binding while that owner decision is indeterminate.
+    if(!task)return denied('An explicit owner hire for this specialist is incomplete; reconcile that hire before booking another job.');
     requireJob(Number.isSafeInteger(task.workId)&&task.workId>0&&same(read(path.join(dir,'work-'+task.workId+'.job.json')),{id:j.id}),'invalid_owner_hire_receipt');
     prior.push({job:j,workId:task.workId});
    }

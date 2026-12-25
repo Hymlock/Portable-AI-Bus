@@ -138,7 +138,10 @@ harness tool `specialist_job_continue` and just `id` (a new job ID),
 The latest dispatched explicit hire supplies the issuer and pinned local
 reviewers, never the host itself; a continuation never grants new rights.
 A new explicit owner hire for a different host takes over the binding;
-the former host needs fresh owner approval.
+the former host needs fresh owner approval to book new work, but may still
+hand off a job honestly assigned before the takeover. An incomplete explicit
+hire must be reconciled before any continuation; the earlier binding is not
+revived while the dispatch is unresolved.
 The existing linked profile must still have review-recommendation authority,
 its exact talent link must be active, and specialist credit booking must be
 on. If not, the response tells the host what the owner must enable or approve.

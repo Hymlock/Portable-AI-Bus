@@ -274,3 +274,36 @@ test('most recent explicit owner hire controls continuation; globally serialized
  const e=await f.jobs.continueJob('new-host',{...input,id:'job-e',role:'Follow-up'});
  assert.equal(e.continuedFrom,owner.id);assert.deepEqual(e.localReviewers,['reviewer']);
 });
+
+
+test('interrupted explicit takeover blocks either host until receipt replay, but old assigned work may finish',async t=>{
+ const f=await fixture(t),bus=f.jobs.bus,send=bus.send.bind(bus);
+ const initial=await f.jobs.hire(f.hire);
+ const input={id:'job-b',talentId:f.hire.talentId,profileId:f.hire.profileId,role:'An honestly assigned prior job'};
+ const prior=await f.jobs.continueJob('host',input);assert.equal(prior.status,'hired');
+ await f.bus.registerAgents(['new-host']);
+ const takeover={...f.hire,id:'job-d',host:'new-host',localReviewers:['reviewer'],role:'New owner-approved host'};
+ let lost=true;
+ bus.send=async i=>{const m=await send(i);if(lost&&i.operationId==='specialist-job:job-d:hire'){lost=false;throw new Error('fixture lost explicit takeover receipt');}return m;};
+ await assert.rejects(f.jobs.hire(takeover),/fixture lost explicit takeover receipt/);
+ assert.equal((await f.bus.inbox('new-host')).length,1,'real dispatched owner task before local receipt');
+ const dir=path.join(f.root,'.ai-bus','runtime','specialist-jobs');
+ assert.equal(fs.existsSync(path.join(dir,'job-d.task.json')),false);
+ const blocked={...input,id:'job-e',role:'Must not book until takeover is reconciled'};
+ for(const host of ['host','new-host']){
+  const denied=await f.jobs.continueJob(host,blocked);
+  assert.equal(denied.status,'owner-action-required');assert.match(denied.message,/reconcile that hire/);
+ }
+ assert.equal(fs.existsSync(path.join(dir,'job-e.job.json')),false,'no new role, reservation or task');
+ assert.equal((await f.bus.inbox('new-host')).length,1,'no duplicate dispatch');
+ // Retry the original owner-authorized hire, not another confirmation or a fresh job.
+ const restored=await f.jobs.hire(takeover);
+ assert.equal(restored.status,'hired');assert.equal((await f.bus.inbox('new-host')).length,1);
+ assert.equal((await f.jobs.hire(takeover)).workId,restored.workId);
+ const old=await f.jobs.continueJob('host',blocked);assert.equal(old.status,'owner-action-required');
+ const next=await f.jobs.continueJob('new-host',blocked);assert.equal(next.status,'hired');assert.equal(next.continuedFrom,restored.id);
+ // Takeover changes new-work binding only; previously assigned job retains pinned handoff.
+ const hand=await f.jobs.handoff(prior.id,'host','clip.txt',f.artifactSha);
+ assert.equal(hand.status,'review-requested');assert.equal(hand.reviewer,'lead');
+ assert.notEqual(initial.workId,next.workId);
+});
