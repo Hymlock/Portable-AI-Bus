@@ -2,7 +2,7 @@
   "name": "portable-ai-bus",
   "displayName": "Portable AI Bus",
   "description": "Chat-first multi-agent workflow staging and mailbox for Visual Studio Code workspaces.",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "publisher": "local-dev",
   "preview": true,
   "license": "MIT",
