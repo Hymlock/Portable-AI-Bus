@@ -105,6 +105,8 @@ export type RunnerOptions = {
   log?: (event: string, data?: unknown) => void;
   /** Resolves when the caller wants a graceful stop. */
   stopSignal?: Promise<void>;
+  /** The pause before a failed message is tried again. After a computer slept, its network needs a moment. */
+  retryBackoffMs?: number;
 };
 
 export type RunnerSummary = {
@@ -168,6 +170,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     maxMessageAttempts = DEFAULT_MAX_MESSAGE_ATTEMPTS,
     maxBlockedAttempts = DEFAULT_MAX_BLOCKED_ATTEMPTS,
     blockedBackoffMs = 30_000,
+    retryBackoffMs = 0,
     providerStallMs = DEFAULT_PROVIDER_STALL_MS,
     stallLedger,
     onProgress,
@@ -197,8 +200,10 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     transactional ? bus.acknowledge!(target, seqs) : Promise.resolve([]);
 
   let stopped = false;
+  const stopping = new AbortController();
   void stopSignal?.then(() => {
     stopped = true;
+    stopping.abort();
     log('stop-requested', { seat });
   });
 
@@ -346,7 +351,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       if (transactional && messages.length > 1) messages = messages.slice(0, 1);
 
       if (messages.length === 0 && reason !== 'startup' && !hasOpenWork) {
-        const outcome = await bus.listen(seat, listenSeconds);
+        const outcome = await bus.listen(seat, listenSeconds, 0, stopping.signal);
         if (stopped) break;
         reason = outcome === 'mail' ? 'mail' : 'timeout';
         if (outcome === 'mail') {
@@ -789,6 +794,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       if (result.blocked && !blockedEscalated && blockedBackoffMs > 0 && !stopped) {
         log('wake-blocked-backoff', { seat, milliseconds: blockedBackoffMs, note: result.note });
         await sleep(blockedBackoffMs);
+      }
+      if (!result.blocked && retryBackoffMs > 0 && messages.some((message) => failedAttempts.has(message.seq))) {
+        log('wake-retry-backoff', { seat, milliseconds: retryBackoffMs });
+        // In short steps, so that a stop isn't held up.
+        for (let left = retryBackoffMs; left > 0 && !stopped; left -= 1_000) await sleep(Math.min(left, 1_000));
       }
 
       // NOTE: `result.done` is deliberately NOT a reason to leave this loop. It means this

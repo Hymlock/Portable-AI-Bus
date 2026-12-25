@@ -861,3 +861,37 @@ test('a report that cannot be sent does not stop the worker', async () => {
   await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event) => events.push(event) });
   assert.deepEqual([events.includes('parked-report-failed'), events.includes('message-parked')], [true, true]);
 });
+
+test('a failed try is followed by a pause, so a waking network does not use up all three', async () => {
+  const task = { seq: 118, from: 'claude', to: 'codex', kind: 'task', subject: 'after sleep', body: 'work' };
+  const fixture = transactionalBus(task);
+  let waited = 0;
+  const askedAt = [];
+  const brain = { name: 'offline', async takeTurn() { askedAt.push(waited); return { done: true, retainMessages: true, note: 'offline' }; } };
+  await runBrain({
+    seat: 'codex', brain, bus: fixture.client, maxWakes: 3, retryBackoffMs: 60_000,
+    sleep: async (milliseconds) => { waited += milliseconds; }
+  });
+  assert.deepEqual(askedAt, [0, 60_000, 120_000]);
+  assert.equal(waited, 120_000, 'no pause after the last try');
+  assert.deepEqual(fixture.parked.map((message) => message.seq), [118]);
+});
+
+test('a worker that only waits for mail stops at once', async () => {
+  let stop;
+  const stopSignal = new Promise((resolve) => { stop = resolve; });
+  const bus = {
+    ...makeBus().bus,
+    async listen(_seat, _seconds, _after, signal) {
+      setImmediate(stop);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve('timeout'), 5_000);
+        signal?.addEventListener('abort', () => { clearTimeout(timer); resolve('timeout'); });
+      });
+    }
+  };
+  const started = Date.now();
+  const summary = await runBrain({ seat: 'codex', bus, stopSignal, brain: { name: 'idle', async takeTurn() { return { done: true }; } } });
+  assert.equal(summary.stoppedBy, 'signal');
+  assert.ok(Date.now() - started < 2_000, 'the stop must reach the waiting listener');
+});

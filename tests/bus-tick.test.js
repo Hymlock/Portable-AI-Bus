@@ -112,3 +112,15 @@ test('remote attention and stale host are visible without mailbox state; corrupt
  const lines=remoteAttentionLines(root);
  assert.deepEqual(lines,['REMOTE-HELD attention records unavailable; inspect local state']);
 });
+
+test('the status line says who has to empty a full inbox', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'portable-ai-bus-tick-full-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const mailbox = path.join(root, '.ai-bus', 'runtime', 'mailbox');
+  await fs.mkdir(path.join(mailbox, 'inbox'), { recursive: true });
+  await fs.writeFile(path.join(mailbox, 'state.json'), JSON.stringify({ round: 1, maxRounds: 20, retention: { maxUnreadPerSeat: 5 } }));
+  for (let seq = 1; seq <= 5; seq += 1) await fs.writeFile(path.join(mailbox, 'inbox', `00000${seq}.json`), JSON.stringify({ seq, to: seq === 5 ? 'grok' : 'claude', read: false }));
+  const { stdout } = await execFileAsync(process.execPath, [tickCli, '--root', root, '--seat', 'claude', '--once'], { windowsHide: true });
+  assert.match(stdout, /INBOX claude 4\/5: nobody is reading them\. If it has a chat window, write there "Please read your bus mail\."/);
+  assert.doesNotMatch(stdout, /INBOX grok/);
+});

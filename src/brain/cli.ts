@@ -321,6 +321,7 @@ export async function main(argv: string[]): Promise<number> {
     },
     budgetPerWake: integerOption(argv, '--budget', 30),
     listenSeconds: integerOption(argv, '--listen-s', 300),
+    retryBackoffMs: 60_000,
     log,
     stopSignal
   });

@@ -222,7 +222,9 @@ function busState() {
       round: state.round,
       maxRounds: state.maxRounds,
       halted: state.halted === true,
-      unread
+      unread,
+      crowded: [...counts].map(([who, n]) => ({ who, n, cap: state.retention?.maxUnreadPerSeat ?? 200 }))
+        .filter((item) => item.n >= item.cap * 0.8)
     };
   } catch (error) {
     return { error: (error?.message ?? String(error)).slice(0, 80) };
@@ -295,6 +297,12 @@ function tick() {
     && (item.status !== 'external-opaque' || item.pending || item.openCheckpoints));
   if (workStates.length) parts.push(`work:${workStates.map((item) =>
     `${item.seat}=${item.status}(${item.pending} unread/${item.openCheckpoints} open)`).join(',')}`);
+  // Only reading empties an inbox, so the owner has to know when nobody reads.
+  for (const { who, n, cap } of bus.crowded) {
+    parts.push(`${n >= cap ? 'FULL-INBOX' : 'INBOX'} ${who} ${n}/${cap}: ` + (brains.includes(who)
+      ? 'its worker is running and reads them one by one, so wait'
+      : 'nobody is reading them. If it has a chat window, write there "Please read your bus mail." If it is a worker, restart the bus'));
+  }
   parts.push(...disk, ...noticeLines(root, brains));
   console.log(parts.join('  '));
 }

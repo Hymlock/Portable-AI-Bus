@@ -124,7 +124,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await withWorkspaceAction(bus, async (root) => {
         await bus.initializeWorkspace(root);
         void refreshStatusBar();
-        void vscode.window.showInformationMessage('Portable AI Bus initialized in this workspace.');
+        void vscode.window.showInformationMessage('Portable AI Bus is ready in this project. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
       });
     }),
     vscode.commands.registerCommand('portableAiBus.startTask', async () => {
@@ -707,7 +707,7 @@ async function handleChatAction(
       return;
     case 'init':
       await bus.initializeWorkspace(root);
-      stream.markdown('Portable AI Bus initialized in this workspace.');
+      stream.markdown('Portable AI Bus is ready in this project. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
       return;
     case 'status':
       stream.markdown(['```text', bus.renderStatus(await bus.getStatus(root)), '```'].join('\n'));

@@ -698,3 +698,16 @@ test('a repaired refused action cannot finish a task with only an acknowledgemen
   assert.deepEqual(sent.map((item) => item.kind), ['ack', 'report']);
   assert.equal(sent[1].body, 'actual finding');
 });
+
+test('a full inbox tells the sender who has to act, and the text reaches the worker', async () => {
+  const { QueueFullError } = require('../dist/mailbox.js');
+  const error = new QueueFullError('claude', 200, 200, 300_000, 'seat');
+  assert.match(error.message, /^Not delivered: the inbox of claude is full \(200 of 200 unread\)\. Only claude can empty it/);
+  assert.doesNotMatch(error.message, /halt/i);
+  const refusal = { refused: 'queue_full', seat: 'claude', retryAfterMs: 300_000, message: error.message };
+  const failures = await executePlan(
+    { async send() { return refusal; } },
+    { actions: [{ type: 'send', to: 'claude', kind: 'report', subject: 'done', body: 'x' }], done: true }
+  );
+  assert.match(failures[0].detail, /Only claude can empty it/);
+});

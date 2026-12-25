@@ -88,6 +88,7 @@ The parts that matter most:
 | `HALTED` | The bus is paused |
 | `NOT-SIGNED-IN codex` | Codex's program isn't signed in. Sign in there; it goes on with the next message. |
 | `SPENT-SEAT grok` | Every way to reach Grok has failed. It may have used up its allowance, or not be installed. |
+| `INBOX claude 170/200` | Claude's messages pile up, because nobody reads them. In its chat window, write: "Please read your bus mail." |
 | `DISK FULL` | The bus can't save anything new. Free some space. |
 | `DEAD-SEAT codex` | Codex's worker stops again and again. The supervisor waits for a while and then tries again. |
 

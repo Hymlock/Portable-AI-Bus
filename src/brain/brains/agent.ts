@@ -540,7 +540,7 @@ function toolFailure(result: unknown): PlanFailure | undefined {
   const detail = typeof record.error === 'string'
     ? record.error
     : typeof record.refused === 'string'
-      ? record.refused
+      ? (typeof record.message === 'string' ? record.message : record.refused)
       : undefined;
   if (!detail) return undefined;
   return {

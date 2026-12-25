@@ -3983,8 +3983,8 @@ export class QueueFullError extends Error {
     readonly hot?: number
   ) {
     super(scope === 'seat'
-      ? `queue full for ${seat}: ${unread} unread (cap ${cap}); ${seat} must read, or ask the owner to expire. Retry after ${Math.ceil(retryAfterMs / 1000)}s.`
-      : `queue full: ${hot ?? unread} messages in the hot inbox (backstop ${cap}); pruning frees room on its own schedule. Retry after ${Math.ceil(retryAfterMs / 1000)}s.`);
+      ? `Not delivered: the inbox of ${seat} is full (${unread} of ${cap} unread). Only ${seat} can empty it, by reading. Don't send this again for ${Math.ceil(retryAfterMs / 60_000)} min. If you can talk to the owner, tell them.`
+      : `Not delivered: the whole mailbox is full (${hot ?? unread} of ${cap} messages). The bus makes room by itself. Try again in ${Math.ceil(retryAfterMs / 60_000)} min. If it is still full after an hour, tell the owner.`);
     this.name = 'QueueFullError';
   }
 
