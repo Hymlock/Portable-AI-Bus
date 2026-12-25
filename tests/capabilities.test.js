@@ -251,9 +251,23 @@ test('timeout terminates descendants in the owned process tree', async (t) => {
 });
 
 test('a check that could not start gives its device back at once', async (t) => {
-  const { root, runner } = await deviceProject(t, Array.from({ length: 100 }, () => 'x'.repeat(30_000)));
+  // ARG_MAX varies with the host. A missing executable never starts, even on a large-stack runner.
+  const { root, runner } = await deviceProject(t, [], true);
   for (let n = 0; n < 2; n += 1) assert.equal((await runner().run('fixture.device')).status, 'launch_error');
   assert.ok(root);
+});
+
+test('a synchronous argument limit failure also releases the device', async (t) => {
+  const cp = require('node:child_process'), spawn = cp.spawn;
+  const { runner } = await deviceProject(t, ['fixture-e2big']);
+  let attempts = 0;
+  t.mock.method(cp, 'spawn', (exe, args, options) => {
+    if (args[0] !== 'fixture-e2big') return spawn(exe, args, options);
+    attempts++;
+    throw Object.assign(new Error('spawn E2BIG'), { code: 'E2BIG' });
+  });
+  for (let n = 0; n < 2; n++) assert.equal((await runner().run('fixture.device')).status, 'launch_error');
+  assert.equal(attempts, 2);
 });
 
 test('a device stays reserved while something that the check started still runs', async (t) => {
@@ -265,11 +279,11 @@ test('a device stays reserved while something that the check started still runs'
   await new Promise((resolve) => setTimeout(resolve, 2_600));
 });
 
-async function deviceProject(t, args) {
+async function deviceProject(t, args, missing = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-device-'));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   await fs.mkdir(path.join(root, '.ai-bus'));
   await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ version: 1,
-    capabilities: [{ id: 'fixture.device', command: process.execPath, args, timeoutMs: 20_000, resources: ['fixture-gpu'] }] }));
+    capabilities: [{ id: 'fixture.device', command: missing ? path.join(root, 'missing-command') : process.execPath, args, timeoutMs: 20_000, resources: ['fixture-gpu'] }] }));
   return { root, runner: () => new CapabilityRunner(root, { jobRegistryDirectory: path.join(root, 'jobs') }) };
 }
