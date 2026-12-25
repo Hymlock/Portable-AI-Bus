@@ -181,7 +181,7 @@ test('an answer that an older version saved is shown with the mark, and the save
  assert.ok(buildWakePrompt('codex',messages).includes('| #855 dot -> codex [task]'));
 });
 test('a folder with a name or an address does not go out the direct way either',async t=>{
- for(const body of ['Look at "/home/anna/work"','path=(/Users/anna/x)','see `/root/notes`','C:\\Users\\anna','write to anna@example.com','look at ~/work/x','(~anna/x)','in /opt/tool/x']){
+ for(const body of ['Look at "/home/user/work"','path=(/Users/user/x)','see `/root/notes`','C:\\Users\\user','write to user@example.com','look at ~/work/x','(~user/x)','in /opt/tool/x']){
   const f=fixture(t);f.task.body=body;
   await assert.rejects(f.relay.export(123,true),/local_or_sensitive/,body);assert.equal(f.state.mutations,0);
  }

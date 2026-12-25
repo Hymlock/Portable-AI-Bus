@@ -249,3 +249,27 @@ test('timeout terminates descendants in the owned process tree', async (t) => {
   await pause(1000);
   assert.equal(await written(), before, 'the grandchild is still working after the time limit');
 });
+
+test('a check that could not start gives its device back at once', async (t) => {
+  const { root, runner } = await deviceProject(t, Array.from({ length: 100 }, () => 'x'.repeat(30_000)));
+  for (let n = 0; n < 2; n += 1) assert.equal((await runner().run('fixture.device')).status, 'launch_error');
+  assert.ok(root);
+});
+
+test('a device stays reserved while something that the check started still runs', async (t) => {
+  const code = `require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},2500)'],{stdio:'inherit',detached:true}).unref()`;
+  const { runner } = await deviceProject(t, ['-e', code]);
+  const receipt = await runner().run('fixture.device');
+  assert.deepEqual([receipt.status, receipt.leftRunning], ['passed', true]);
+  await assert.rejects(runner().run('fixture.device'), /busy/i);
+  await new Promise((resolve) => setTimeout(resolve, 2_600));
+});
+
+async function deviceProject(t, args) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-device-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  await fs.mkdir(path.join(root, '.ai-bus'));
+  await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ version: 1,
+    capabilities: [{ id: 'fixture.device', command: process.execPath, args, timeoutMs: 20_000, resources: ['fixture-gpu'] }] }));
+  return { root, runner: () => new CapabilityRunner(root, { jobRegistryDirectory: path.join(root, 'jobs') }) };
+}

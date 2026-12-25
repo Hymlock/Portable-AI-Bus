@@ -15,7 +15,7 @@ type Finding = {
 type Report = {
   schemaVersion: 1; checkedAt: string; windowHours: number; ageMinutes: number;
   coverage: { complete: boolean; limitations: string[] };
-  facts: { mailboxHalted: boolean | null; hotMessages: number; auditRows: number; requestRecords: number; stallLedgers: number };
+  facts: { mailboxHalted: boolean | null; hotMessages: number; auditRows: number; requestRecords: number; failedRequests: number; stallLedgers: number };
   findings: Finding[];
 };
 const MAX_FILE = 16 * 1024 * 1024;
@@ -245,6 +245,7 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
       }
     }
   }
+  else if (stateStable) limits.add(state?.halted ? 'assignment checks not run: the bus is paused' : 'assignment checks not run: there is no current goal');
   if (stateStable && state) for (const c of completions) {
     if (!inWindow(c.at) || !['step','goal'].includes(String(c.scope))) continue;
     if (!Array.isArray(c.evidence) || !c.evidence.some(x => typeof x === 'string' && x.trim())) {
@@ -286,7 +287,8 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
   for (const r of requests) {
     // Audit writes are best-effort; the durable receipt is authoritative for recorded state.
     const key = requestKey(r)!;
-    if (!inWindow(r.startedAt) || !old(r.startedAt) || r.state !== 'in_progress') continue;
+    // What is still open counts however long ago it began. The longer it hangs, the more it matters.
+    if (!(millis(r.startedAt) <= now) || !old(r.startedAt) || r.state !== 'in_progress') continue;
     if (histories.get(key)?.successes) {
       add({ code: 'REQUEST_RECEIPT_MISMATCH', severity: 'error', seat: seatOf(id(r.principal)!),
         ref: ref([key]), tool: safeTool(r.tool), detail: 'Audit reports completion while the durable receipt remains in_progress.',
@@ -295,9 +297,16 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
       ref: ref([key]), tool: safeTool(r.tool), detail: 'A durable request remains in_progress beyond the age threshold; it may still be running or interrupted.',
       next: 'Check actual process and artifacts; if interrupted, reconcile its evidence before using a new request ID.' });
   }
+  const failed = requests.filter(r => r.state === 'failed' && inWindow(r.startedAt) && !histories.get(requestKey(r)!)?.refused);
+  for (const seat of new Set(failed.map(r => seatOf(id(r.principal)!)))) {
+    const own = failed.filter(r => seatOf(id(r.principal)!) === seat);
+    add({ code: 'FAILED_REQUESTS', severity: 'warning', seat, count: own.length, tool: [...new Set(own.map(r => safeTool(r.tool)))].filter(Boolean).slice(0, 5).join(', ') || undefined,
+      detail: 'Requests of this seat failed in the evaluation window.',
+      next: 'Look at the receipts of these requests and at what the seat did afterwards. A refusal that was corrected needs nothing.' });
+  }
   for (const s of stalls) {
     const seat = id(s.seat);
-    for (const open of rows(s.open)) if (old(open.startedAt) && inWindow(open.startedAt)) {
+    for (const open of rows(s.open)) if (old(open.startedAt) && millis(open.startedAt) <= now) {
       add({ code:'UNRESOLVED_PROVIDER_STALL', severity:'warning',seat,
         ref: typeof open.id === 'string' ? ref([open.id]) : undefined,
         detail:'A provider stall timer remained open beyond the age threshold.',
@@ -314,7 +323,7 @@ export function evaluateOutcomes(rootPath: string, options: { now?: number; ageM
     (a.seq ?? 0) - (b.seq ?? 0) || (a.ref ?? '').localeCompare(b.ref ?? ''));
   return {schemaVersion:1, checkedAt:new Date(now).toISOString(), windowHours, ageMinutes,
     coverage:{complete:limits.size === 0,limitations:[...limits].sort()},
-    facts:{mailboxHalted: typeof state?.halted === 'boolean' ? state.halted : null, hotMessages:messages.length,auditRows:audit.length,requestRecords:requests.length,stallLedgers:stalls.length},findings};
+    facts:{mailboxHalted: typeof state?.halted === 'boolean' ? state.halted : null, hotMessages:messages.length,auditRows:audit.length,requestRecords:requests.length,failedRequests:failed.length,stallLedgers:stalls.length},findings};
 }
 
 function cli(argv: string[]): number {

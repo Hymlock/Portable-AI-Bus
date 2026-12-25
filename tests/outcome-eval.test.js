@@ -85,7 +85,7 @@ test('retriable queue full is not a duplicate, same ID under a different princip
   f.request('old-failed',{state:'failed'});
   f.request('fresh',{startedAt:iso(2)});
   const report=f.report();
-  assert.deepEqual(codes(report),['AGED_IN_PROGRESS_REQUEST','REPEATED_REQUEST_COMPLETION','REPEATED_REQUEST_START','REQUEST_RECEIPT_MISMATCH']);
+  assert.deepEqual(codes(report),['AGED_IN_PROGRESS_REQUEST','FAILED_REQUESTS','REPEATED_REQUEST_COMPLETION','REPEATED_REQUEST_START','REQUEST_RECEIPT_MISMATCH']);
   assert.ok(!JSON.stringify(report).includes('legitimate'));
   assert.ok(!JSON.stringify(report).includes('PRIVATE'));
 });
@@ -192,4 +192,16 @@ test('JSON symlinks/non-regular records are disclosed as unread coverage instead
   assert.equal(report.coverage.complete, false);
   assert.ok(report.coverage.limitations.some(x => x.includes('non-regular')));
   assert.ok(!JSON.stringify(report).includes('PRIVATE OUTSIDE ROOT'));
+});
+
+test('an old hang stays a finding, failures are counted, and a paused bus is no clean report',t=>{
+  const f=fixture(t);
+  f.request('old-hang',{startedAt:iso(48*60)});
+  for(const name of ['a','b','c'])f.request(name,{state:'failed',startedAt:iso(5)});
+  f.write('stalls/dot.json',{version:1,seat:'dot',open:[{id:'s',source:'provider',seat:'dot',startedAt:iso(48*60),startedAtMs:NOW-48*3600000}],recent:[]});
+  const codes=evaluateOutcomes(f.root,{now:NOW}).findings;
+  for(const code of ['AGED_IN_PROGRESS_REQUEST','UNRESOLVED_PROVIDER_STALL'])assert.ok(codes.some(x=>x.code===code),code);
+  assert.equal(codes.find(x=>x.code==='FAILED_REQUESTS').count,3);
+  const paused=fixture(t,{halted:true}),report=evaluateOutcomes(paused.root,{now:NOW});
+  assert.equal(report.coverage.complete,false);assert.match(report.coverage.limitations.join(),/the bus is paused/);
 });

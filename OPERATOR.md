@@ -193,11 +193,13 @@ node scripts/claim-guard-cli.js --install-hook --root path/to/project --seat cod
 
 If the project already has a pre-commit check of its own, it stays as it is, and the command shows the line to add to it.
 
+If the records of the bus can't be read, the hook refuses the commit, because then nobody knows who holds the files. A hook from an older version only says so; install it again to get this. In a merge with a conflict, only files that differ from both branches need a claim.
+
 Then name the seat for each commit: `BUS_SEAT=codex git commit`, or in PowerShell `$env:BUS_SEAT='codex'` first.
 
 ## Publication check
 
-`node scripts/publication-check.js` in a copy of this repository scans all files in Git for home folders, drive paths, e-mail addresses, tokens and private keys. `--staged` scans only the files you are about to commit, but it reads them as they are in the folder now. If you staged only a part of a file, look at `git diff --cached` yourself. Binary files are not scanned. Exit 1 means that it found something, exit 2 that it couldn't list the files. A clean result is no promise.
+`node scripts/publication-check.js` in a copy of this repository scans all files in Git for home folders, drive paths, e-mail addresses, the usual keys and tokens, and private keys. `--staged` scans only the files you are about to commit. Both read what Git holds, not what lies in the folder. Files without text are not scanned, and it names them. **Older commits are not scanned either**, and a push publishes them too: a key that you took out yesterday is still in them. Exit 1 means that it found something, exit 2 that something couldn't be read. A clean result is no promise.
 
 ## Known faults
 

@@ -33,7 +33,9 @@ function option(name, fallback) {
 }
 
 const seat = option('--seat', process.env.BUS_SEAT);
-const root = option('--root', process.env.BUS_ROOT);
+// Git runs the hook in the project's folder, where a relative path would lead somewhere else.
+const givenRoot = option('--root', process.env.BUS_ROOT);
+const root = givenRoot && path.resolve(givenRoot);
 const repo = option('--repo', process.cwd());
 
 if (!seat || !root) {
@@ -50,7 +52,7 @@ if (process.argv.includes('--install-hook')) {
   if (fs.existsSync(hook) && !/claim-guard-cli\.js/.test(fs.readFileSync(hook, 'utf8'))) {
     console.error(`claim-guard: this project already has a check of its own, which stays as it is: ${hook}`);
     console.error('             To use both, add this line to it:');
-    console.error(`             BUS_ROOT="${root}" node "${path.join(__dirname, 'claim-guard-cli.js').replace(/\\/g, '/')}" --repo "$(pwd)" || exit 1`);
+    console.error(`             BUS_ROOT="${root}" node "${path.join(__dirname, 'claim-guard-cli.js').replace(/\\/g, '/')}" --hook --repo "$(pwd)" || exit 1`);
     process.exit(1);
   }
   // Single quotes keep a $ in a folder's name. A Git program with a window may not find `node`.
@@ -60,7 +62,7 @@ if (process.argv.includes('--install-hook')) {
     '# Installed by Portable AI Bus. Refuses a commit containing another seat\'s files.',
     '# BUS_SEAT names the assignment used for this commit. It must be supplied by the caller.',
     `NODE=$(command -v node || echo ${quote(process.execPath)})`,
-    `BUS_ROOT=${quote(root)} "$NODE" ${quote(path.join(__dirname, 'claim-guard-cli.js'))} --repo "$(pwd)" || exit 1`,
+    `BUS_ROOT=${quote(root)} "$NODE" ${quote(path.join(__dirname, 'claim-guard-cli.js'))} --hook --repo "$(pwd)" || exit 1`,
     ''
   ].join('\n');
   fs.writeFileSync(hook, body, { mode: 0o755 });
@@ -81,6 +83,13 @@ try {
   process.exit(2);
 }
 
+// After a conflict Git runs this check for the merge. What is the same as in one of the two branches wasn't written here.
+try {
+  const other = execFileSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const own = new Set(execFileSync('git', ['diff', '--cached', '--name-only', '--no-renames', '-z', other], { cwd: repo, encoding: 'utf8' }).split('\0'));
+  staged = staged.filter((file) => own.has(file));
+} catch { /* no merge is under way */ }
+
 if (staged.length === 0) {
   console.log('claim-guard: nothing staged');
   process.exit(0);
@@ -90,7 +99,12 @@ let claims;
 try {
   const statePath = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'state.json');
   claims = JSON.parse(fs.readFileSync(statePath, 'utf8')).claims ?? {};
-} catch {
+} catch (error) {
+  if (process.argv.includes('--hook') || error.code !== 'ENOENT') {
+    console.error(`claim-guard: REFUSING - the records of the bus can't be read at ${root}, so nobody knows who holds these files (${error.code ?? 'damaged'}).`);
+    console.error('             If this project no longer uses the bus, delete the hook .git/hooks/pre-commit.');
+    process.exit(1);
+  }
   console.log('claim-guard: no mailbox state found; claim check skipped (not a shared worktree)');
 }
 

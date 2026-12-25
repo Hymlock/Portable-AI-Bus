@@ -61,14 +61,13 @@ It sets up two test projects, starts and stops the server, suspends, resumes and
 
 On Linux without a screen, use `xvfb-run -a npm run test:vscode`.
 
-To check only that a `.vsix` file has everything it needs to run:
+To build a `.vsix` file and check that it has everything it needs to run, and nothing that isn't in Git:
 
 ```bash
 npm run package
-node scripts/check-vsix.js
 ```
 
-**Good result:** `carries node-pty and a compiled entry point`. Otherwise it names each missing file.
+**Good result:** `has every part it needs, and no file that isn't in Git`. Otherwise it names each file. `node scripts/check-vsix.js` checks the file of the present version once more.
 
 To try your changes by hand, open this repository in VS Code and press F5. Use an empty test project in the new window.
 

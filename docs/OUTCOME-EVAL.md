@@ -40,4 +40,6 @@ node --test tests/outcome-eval.test.js
 
 ## Limits
 
+Work that is still open is reported however long ago it began. Failed requests are counted for each seat. While the bus is paused or has no goal, the assignment checks don't run, and the report says that it is incomplete.
+
 This is an offline snapshot, not an atomic live transaction or a claim of complete provenance. The hot inbox is bounded; archived history, external Codex chat state, OS process health, provider credit, real build/audio/video quality, and job scheduler state are deliberately not inferred. Historical audit rows are bounded by both tail bytes and time; completion and stall histories reflect what the existing bus retains. Request receipts may be removed by normal retention. Missing or malformed expected files and changing mailbox state reduce coverage. A stable state recheck is only a race detector, not a lock. The evaluator never creates a recovery authorization, assumes user approval, selects a provider, or launches a process. A zero-findings report certifies only that the implemented checks found no issues in the readable snapshot, not that the harness or application is production-certified.

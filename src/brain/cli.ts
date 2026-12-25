@@ -277,7 +277,7 @@ export async function main(argv: string[]): Promise<number> {
   fsSync.mkdirSync(runtime, { recursive: true });
   const lock = takeLongLock(path.join(runtime, `brain-${seat}.lock`));
   if (typeof lock !== 'function') {
-    console.error(`${seat} already has a worker${lock.heldBy ? `, program ${lock.heldBy}` : ''}. This one ends. If no such program runs, remove ${path.join(runtime, `brain-${seat}.lock`)}.`);
+    console.error(`${seat} already has a worker${lock.heldBy ? `, program ${lock.heldBy}` : ' or one that is just starting'}. This one ends. If none runs, remove ${lock.file}.`);
     return 3;
   }
   process.once('exit', lock);

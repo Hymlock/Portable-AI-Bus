@@ -54,11 +54,11 @@ test('on Windows, codex is found inside the npm package too', { skip: process.pl
 });
 
 test('an explicit path and CODEX_CLI_PATH both win over the search', () => {
-  assert.equal(resolveCodexCommand('D:/custom/codex.exe'), 'D:/custom/codex.exe');
+  assert.equal(resolveCodexCommand('D:/work/custom/codex.exe'), 'D:/work/custom/codex.exe');
   const saved = process.env.CODEX_CLI_PATH;
-  process.env.CODEX_CLI_PATH = 'D:/from-env/codex.exe';
+  process.env.CODEX_CLI_PATH = 'D:/work/from-env/codex.exe';
   try {
-    assert.equal(resolveCodexCommand(), 'D:/from-env/codex.exe');
+    assert.equal(resolveCodexCommand(), 'D:/work/from-env/codex.exe');
   } finally {
     if (saved) process.env.CODEX_CLI_PATH = saved; else delete process.env.CODEX_CLI_PATH;
   }

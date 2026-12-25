@@ -133,28 +133,43 @@ function startedAt(pid: number): number | undefined {
  * and then its number soon belongs to another one. So the start time of the program decides, too.
  * The answer is the way to give it back, or the number of the program that has it.
  */
-export function takeLongLock(lock: string): (() => void) | { heldBy: number | undefined } {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+export function takeLongLock(lock: string): (() => void) | { heldBy?: number; file: string } {
+  const guard = `${lock}.takeover`;
+  for (const until = Date.now() + 3_000; ;) {
     const release = tryLock(lock);
     if (release) return release;
-    let text: string, owner: LockOwner;
-    try { text = readFileSync(lock, 'utf8'); owner = JSON.parse(text) as LockOwner; } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      return { heldBy: undefined };
-    }
-    const pid = owner.pid as number;
-    if (!Number.isSafeInteger(pid) || pid < 1) return { heldBy: undefined };
-    if (lockOwnerAlive(owner)) {
-      const made = typeof owner.at === 'string' ? Date.parse(owner.at) : NaN;
-      const began = pid === process.pid ? undefined : startedAt(pid);
-      if (began === undefined || !Number.isFinite(made) || began <= made + 60_000) return { heldBy: pid };
-    }
-    births.delete(pid);
-    try { if (readFileSync(lock, 'utf8') === text) fs.unlinkSync(lock); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { heldBy: pid };
-    }
+    const old = readLock(lock);
+    if (old === undefined) continue;   // given back just now
+    if (!old.gone) return { heldBy: old.pid, file: lock };
+    // Two programs can find the same dead lock. Only the one with the guard may remove it, and only
+    // if it is still the same: by then the other one may hold a new, living one. Nobody removes a guard
+    // of somebody else, so a power cut in this very moment leaves one for the owner to remove.
+    const guarded = tryLock(guard);
+    if (guarded) {
+      try { if (readFileSync(lock, 'utf8') === old.text) fs.unlinkSync(lock); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      } finally { guarded(); }
+    } else if (Date.now() >= until) return { file: guard };
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
-  return { heldBy: undefined };
+}
+
+function readLock(lock: string): { text: string; pid?: number; gone: boolean } | undefined {
+  let text: string;
+  try { text = readFileSync(lock, 'utf8'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    return { text: '', gone: false };
+  }
+  let owner: LockOwner;
+  try { owner = JSON.parse(text) as LockOwner; } catch { return { text, gone: false }; }
+  const pid = owner?.pid as number;
+  if (!Number.isSafeInteger(pid) || pid < 1) return { text, gone: false };
+  if (!lockOwnerAlive(owner)) return { text, pid, gone: true };
+  // The number lives. It is another program if that one began after the lock was made.
+  const made = typeof owner.at === 'string' ? Date.parse(owner.at) : NaN;
+  const began = pid === process.pid ? undefined : startedAt(pid);
+  births.delete(pid);
+  return { text, pid, gone: began !== undefined && Number.isFinite(made) && began > made + 60_000 };
 }
 
 /** False only when the program that made the lock is certainly gone. */

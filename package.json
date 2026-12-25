@@ -417,7 +417,7 @@
     "test:release": "npm test && npm run test:vscode:vsix",
     "check": "npm test && npm audit --audit-level=high",
     "check:release": "npm run check && npm run test:vscode",
-    "package": "vsce package",
+    "package": "vsce package && node scripts/check-vsix.js",
     "distribution": "node scripts/build-distribution.js"
   },
   "devDependencies": {

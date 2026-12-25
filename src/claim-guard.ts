@@ -105,7 +105,6 @@ export function guardStagedPaths(
   const violations: { path: string; reason: string }[] = [];
 
   for (const file of staged) {
-    if (shared.some((s) => coveredBy(file, s))) continue;
     if (mine.some((claim) => claimCovers(file, claim, options.repoRoot))) continue;
 
     // Naming the OTHER owner matters more than refusing. "You staged grok's file" is
@@ -113,6 +112,9 @@ export function guardStagedPaths(
     const owner = Object.entries(claimsBySeat).find(
       ([other, claims]) => other !== seat && claims.some((c) => claimCovers(file, c, options.repoRoot))
     )?.[0];
+
+    // Files that everybody touches need no claim, unless somebody has claimed exactly them.
+    if (!owner && shared.some((s) => coveredBy(file, s))) continue;
 
     const replaced = options.repoRoot && mine.some((claim) => {
       if (!claim.root || !claim.identity?.startsWith('filesystem-v1:')) return false;

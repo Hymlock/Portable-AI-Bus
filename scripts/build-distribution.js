@@ -119,6 +119,8 @@ async function main(argv = process.argv.slice(2)) {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`VSIX packaging failed with exit code ${result.status}.`);
   }
+  const checked = spawnSync(process.execPath, [path.join(sourceRoot, 'scripts', 'check-vsix.js'), vsixPath], { cwd: sourceRoot, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true });
+  if (checked.status !== 0) throw new Error('The extension file did not pass its check. Nothing here is ready to hand out.');
 
   const payloadFiles = await inventory(payload, true);
   const manifest = {

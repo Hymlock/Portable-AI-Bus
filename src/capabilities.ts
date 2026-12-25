@@ -42,6 +42,8 @@ export type CapabilityReceipt = {
   workspaceCommit: { sha: string; dirty: boolean } | null;
   /** A tracked file or the commit changed while it ran, so nobody can say what was checked. */
   changedDuringRun?: boolean;
+  /** Something that this check started was still running when it ended. */
+  leftRunning?: boolean;
   stdout: CapturedOutput;
   stderr: CapturedOutput;
 };
@@ -132,17 +134,25 @@ export class CapabilityRunner {
     let cancelled = false;
     let launchError: Error | undefined;
     let spawned = false;
+    let leftRunning = false;
 
     const result = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       let settled = false;
-      const child = spawn(executable, args, {
+      let child: ReturnType<typeof spawn>;
+      // Some failures are thrown at once, such as a .bat file on Windows. The device must be free again then, too.
+      try { child = spawn(executable, args, {
         cwd,
         env: capabilityEnvironment(definition.inheritEnv ?? []),
         shell: false,
         windowsHide: true,
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe']
-      });
+      }); } catch (error) {
+        launchError = error as Error;
+        if (/\.(bat|cmd)$/i.test(executable)) launchError = new Error(`${launchError.message}. For a .bat or .cmd file, use cmd.exe as the command, with /d, /c and the file as arguments.`);
+        resolve({ exitCode: null, signal: null });
+        return;
+      }
 
       spawned = child.pid !== undefined;
       child.once('spawn', () => { spawned = true; });
@@ -173,6 +183,7 @@ export class CapabilityRunner {
       child.once('close', finish);
       child.once('exit', (exitCode, signal) => {
         exitFallback = setTimeout(() => {
+          leftRunning = true;   // its output is still open, so something that it started lives on
           child.stdout?.destroy();
           child.stderr?.destroy();
           finish(exitCode, signal);
@@ -240,22 +251,24 @@ export class CapabilityRunner {
       workspaceCommit: before && { sha: before.sha, dirty: before.dirty },
       changedDuringRun: before?.fingerprint !== after?.fingerprint,
       stdout: stdout.result(),
+      ...(leftRunning ? { leftRunning } : {}),
       stderr: launchError ? OutputCapture.fromText(launchError.message, maxOutputBytes) : stderr.result()
     };
 
-    await atomicWriteJson(path.join(this.receiptsDir, `${runId}.json`), receipt);
-    await atomicWriteJson(path.join(this.receiptsDir, 'latest.json'), receipt);
-    if (jobRegistry) {
+    try {
+      await atomicWriteJson(path.join(this.receiptsDir, `${runId}.json`), receipt);
+      await atomicWriteJson(path.join(this.receiptsDir, 'latest.json'), receipt);
+    } finally { if (jobRegistry) {
       // Termination can be ambiguous (a remote queue or detached child may
       // survive). Preserve the reservation for explicit operator reconciliation.
       // A nonzero exit or signal does not prove an asynchronously submitted job
       // (or descendant process) is terminal. Only a clean success or a proven
       // pre-spawn launch failure can release the automatic reservation.
-      const state = timedOut || cancelled || result.signal !== null ? 'held'
+      const state = timedOut || cancelled || leftRunning || result.signal !== null ? 'held'
         : receipt.status === 'passed' ? 'succeeded'
         : launchError && !spawned ? 'failed' : 'held';
       await jobRegistry.finish('cap-' + runId, jobToken, state, 'capability-receipt:' + runId);
-    }
+    } }
     return receipt;
   }
 
@@ -542,8 +555,16 @@ async function gitStamp(root: string): Promise<{ sha: string; dirty: boolean; fi
 
 async function atomicWriteJson(destination: string, value: unknown) {
   const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
-  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  await fs.rename(temporary, destination);
+  try {
+    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    // On Windows a virus scanner can hold the old file for a moment.
+    for (const until = Date.now() + 2_000; ;) {
+      try { await fs.rename(temporary, destination); return; } catch (error) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') || Date.now() >= until) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+    }
+  } finally { await fs.rm(temporary, { force: true }).catch(() => undefined); }
 }
 
 async function runCli(argv = process.argv.slice(2)) {

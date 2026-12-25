@@ -397,7 +397,7 @@ test('ITEM 15 GREEN: unimported docs .cjs attack-string is not in the program', 
   await fsp.mkdir(path.join(repo, 'docs'), { recursive: true });
   await fsp.writeFile(
     path.join(repo, 'docs', 'tmp-audit-r18-grok.cjs'),
-    '/*\n *   type-position import("C:/hidden/mod")\n *   import("C:/hidden/mod")\n */\nmodule.exports = 1;\n'
+    '/*\n *   type-position import("C:/work/hidden/mod")\n *   import("C:/work/hidden/mod")\n */\nmodule.exports = 1;\n'
   );
   await grantClaimPaths(busRoot, ['docs']);
   git(repo, 'add', '-A');
@@ -412,7 +412,7 @@ test('ITEM 15 GREEN: src/*.cjs with allowJs off is not in the program', async (t
   if (!linked) return t.skip('could not link node_modules');
   await fsp.writeFile(
     path.join(repo, 'src', 'probe.cjs'),
-    'require("C:/hidden/mod");\nmodule.exports = 1;\n'
+    'require("C:/work/hidden/mod");\nmodule.exports = 1;\n'
   );
   git(repo, 'add', '-A');
   const result = runGuard(repo, busRoot);
@@ -426,7 +426,7 @@ test('ITEM 15 RED: absolute import in a program file still refuses', async (t) =
   if (!linked) return t.skip('could not link node_modules');
   await fsp.writeFile(
     path.join(repo, 'src', 'index.ts'),
-    'import { n } from "C:/hidden/mod";\nexport const good: number = 1;\n'
+    'import { n } from "C:/work/hidden/mod";\nexport const good: number = 1;\n'
   );
   git(repo, 'add', '-A');
   const result = runGuard(repo, busRoot);
@@ -525,7 +525,7 @@ test('ITEM 15 GREEN: rootDirs does not load an unimported docs attack file', asy
   await fsp.mkdir(path.join(repo, 'docs'), { recursive: true });
   await fsp.writeFile(
     path.join(repo, 'docs', 'outside.ts'),
-    'import { n } from "C:/hidden/mod";\nexport const x = 1;\n'
+    'import { n } from "C:/work/hidden/mod";\nexport const x = 1;\n'
   );
   await fsp.writeFile(path.join(repo, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {

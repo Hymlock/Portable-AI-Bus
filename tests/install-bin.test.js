@@ -205,3 +205,22 @@ test('installer refuses unknown local script then verified backup on explicit ov
   assert.deepEqual(out.notUpdated,['brains']);assert.match(result.stderr,/Not updated: brains/);
   assert.deepEqual(JSON.parse(install(f).stdout).changedBins,[]);
 });
+
+test('an update that is stopped half way says so, leaves no remains, and the next one finishes it', { skip: process.platform !== 'win32' }, (t) => {
+  const f = fixture(t);
+  assert.equal(install(f).status, 0);
+  const target = path.join(f.target, 'bin', 'worker-client.js');
+  for (const name of ['mailbox', 'worker-client']) fs.appendFileSync(path.join(f.root, 'dist', name + '.js'), '\n// new\n');
+  // A program that reads a file without sharing it, as a virus scanner does.
+  const holder = require('node:child_process').spawn('powershell.exe', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${target}','Open','Read','Read');'held';Start-Sleep 20`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => holder.kill());
+  require('node:child_process').execFileSync(process.execPath, ['-e', 'setTimeout(()=>{},1500)']);
+  const stopped = install(f, ['--allow-dirty']);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /stopped half way|nothing was changed/);
+  assert.deepEqual(fs.readdirSync(f.target, { recursive: true }).filter((name) => name.includes('.tmp-')), []);
+  holder.kill();
+  require('node:child_process').execFileSync(process.execPath, ['-e', 'setTimeout(()=>{},500)']);
+  assert.equal(install(f, ['--allow-dirty']).status, 0);
+  assert.match(fs.readFileSync(target, 'utf8'), /\/\/ new/);
+});

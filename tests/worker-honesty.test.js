@@ -172,3 +172,24 @@ test('a long lock whose number now belongs to a younger program is taken over', 
   assert.equal(typeof release, 'function');
   release();
 });
+
+test('many programs that find the same dead lock at the same moment: exactly one gets it', async (t) => {
+  const { root } = await project(t);
+  const lock = path.join(root, 'brain-codex.lock');
+  const gone = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
+  await once(gone, 'exit');
+  // Each one stops for a random moment after it has read the dead lock, as Dot's proof did.
+  const code = `const fs=require('fs'),real=fs.readFileSync;fs.readFileSync=(f,...a)=>{const r=real(f,...a);if(String(f)===${JSON.stringify(lock)})Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.random()*120);return r};
+    const r=require(${JSON.stringify(path.resolve(__dirname, '..', 'dist', 'lock-owner.js'))}).takeLongLock(${JSON.stringify(lock)});console.log(typeof r==='function'?'mine':'other');setTimeout(()=>{},1500)`;
+  for (let round = 0; round < 3; round += 1) {
+    await fs.writeFile(lock, JSON.stringify({ id: 'x', pid: gone.pid, at: new Date(Date.now() - 600_000).toISOString(), mark: 'm' }));
+    const answers = await Promise.all(Array.from({ length: 6 }, async () => {
+      const child = spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+      const [line] = await once(child.stdout, 'data');
+      await once(child, 'exit');
+      return String(line).trim();
+    }));
+    assert.equal(answers.filter((answer) => answer === 'mine').length, 1, answers.join());
+    await fs.rm(lock, { force: true });
+  }
+});

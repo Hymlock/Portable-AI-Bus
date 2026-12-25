@@ -212,3 +212,42 @@ test('names with an accent, deletions and moves are checked for what they are', 
   git('add', '-A', 'grok.md', 'taken.md');
   assert.throws(commit, (error) => /grok\.md\s+claimed by grok/.test(`${error.stdout}${error.stderr}`));
 });
+
+test('the hook works with a relative folder, refuses when nobody can tell who holds what, and lets an honest merge pass', (t) => {
+  const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-bus-hook-')));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  const repo = path.join(folder, 'project');
+  fs.mkdirSync(repo);
+  const env = { ...process.env, BUS_SEAT: 'claude' };
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd: repo, encoding: 'utf8', stdio: 'pipe', env });
+  const write = (name, text) => fs.writeFileSync(path.join(repo, name), text);
+  git('init', '-q', '-b', 'main');
+  for (const name of ['mine.txt', 'theirs.txt', 'package-lock.json']) write(name, 'start\n');
+  git('add', '-A'); git('commit', '-qm', 'start');
+  git('checkout', '-qb', 'other');
+  write('mine.txt', 'other\n'); write('theirs.txt', 'other\n'); git('commit', '-qam', 'other');
+  git('checkout', '-q', 'main');
+  const { filesystemIdentityMaterial } = require('../dist/workspace-key.js');
+  const claim = (name) => { const s = fs.statSync(path.join(repo, name), { bigint: true }); return { path: name, root: repo, identity: filesystemIdentityMaterial(s.dev, s.ino) }; };
+  const mailbox = path.join(repo, '.ai-bus', 'runtime', 'mailbox'), state = path.join(mailbox, 'state.json');
+  fs.mkdirSync(mailbox, { recursive: true });
+  const hold = (claims) => fs.writeFileSync(state, JSON.stringify({ claims }));
+  hold({ claude: [claim('mine.txt')], grok: [claim('theirs.txt'), claim('package-lock.json')] });
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'claim-guard-cli.js'), '--root', 'project', '--repo', 'project', '--seat', 'claude', '--install-hook'], { cwd: folder, stdio: 'pipe' });
+  const refused = (pattern) => assert.throws(() => git('commit', '-qm', 'x'), (error) => pattern.test(`${error.stdout}${error.stderr}`));
+
+  write('theirs.txt', 'taken\n'); git('add', 'theirs.txt'); refused(/claimed by grok/);
+  git('reset', '-q', '--hard');
+  write('package-lock.json', 'taken\n'); git('add', 'package-lock.json'); refused(/claimed by grok/);
+  git('reset', '-q', '--hard');
+
+  hold({ claude: [claim('mine.txt')], grok: [claim('theirs.txt')] });
+  write('mine.txt', 'main\n'); git('add', 'mine.txt'); git('commit', '-qm', 'main');
+  assert.throws(() => git('merge', 'other'));
+  hold({ claude: [claim('mine.txt')], grok: [claim('theirs.txt')] });
+  write('mine.txt', 'both\n'); git('add', 'mine.txt'); git('commit', '-qm', 'merged');
+
+  write('mine.txt', 'again\n'); git('add', 'mine.txt');
+  fs.writeFileSync(state, '{"claims":'); refused(/nobody knows who holds/);
+  fs.rmSync(state); refused(/nobody knows who holds/);
+});

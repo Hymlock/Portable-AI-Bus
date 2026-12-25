@@ -17,10 +17,9 @@ You need Node.js 22 or newer. Linux also needs Python, `make` and a C++ compiler
 npm ci
 npm run check:release
 npm run package
-node scripts/check-vsix.js
 ```
 
-This makes `portable-ai-bus-0.10.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one checks that the file has everything it needs to run.
+This makes `portable-ai-bus-0.10.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 

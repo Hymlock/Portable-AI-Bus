@@ -160,31 +160,42 @@ function main() {
     }
     manifest.scriptBackup = path.relative(busDir,backupDir).split(path.sep).join('/');
   }
-  for (const entry of plan) {
-    manifest.files[entry.rel] = sha256(entry.from);
-    if (!args.dryRun) {
-      fs.mkdirSync(path.dirname(entry.to), { recursive: true });
-      const tmp = entry.to+".tmp-"+crypto.randomUUID();
-      fs.copyFileSync(entry.from, tmp, fs.constants.COPYFILE_EXCL);
-      fs.renameSync(tmp, entry.to);
-    }
-  }
-  for(const entry of scriptPlan) {
-    manifest.scripts[entry.rel]=sha256(entry.from);
-    if(!args.dryRun) {
-      fs.mkdirSync(path.dirname(entry.to),{recursive:true});
-      const tmp=entry.to+'.tmp-'+crypto.randomUUID();
-      fs.copyFileSync(entry.from,tmp,fs.constants.COPYFILE_EXCL); fs.renameSync(tmp,entry.to);
-    }
-  }
+  for (const entry of plan) manifest.files[entry.rel] = sha256(entry.from);
+  for (const entry of scriptPlan) manifest.scripts[entry.rel] = sha256(entry.from);
   if (!args.dryRun) {
-    const temporary=manifestFile+'.tmp-'+crypto.randomUUID();
-    fs.writeFileSync(temporary,JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
-    fs.renameSync(temporary,manifestFile);
+    // First all new files under other names, then the changes of name. So a full disk changes nothing.
+    const ready = [];
+    const prepare = (to, write) => {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      const tmp = to + '.tmp-' + crypto.randomUUID();
+      ready.push({ tmp, to });
+      write(tmp);
+    };
+    let done = 0;
+    try {
+      for (const entry of [...plan, ...scriptPlan]) prepare(entry.to, (tmp) => fs.copyFileSync(entry.from, tmp, fs.constants.COPYFILE_EXCL));
+      prepare(manifestFile, (tmp) => fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' }));
+      for (const { tmp, to } of ready) { patientRename(tmp, to); done += 1; }
+    } catch (error) {
+      throw new Error(done === 0 ? `nothing was changed: ${error.message}`
+        : `stopped half way: ${done} of ${ready.length} files are new. Don't start the bus. Run the same command again. (${error.message})`);
+    } finally {
+      for (const { tmp } of ready) try { fs.rmSync(tmp, { force: true }); } catch { /* still held; it does no harm */ }
+    }
   }
   console.log(JSON.stringify({ dryRun: args.dryRun, binDir, commit: manifest.commit, files: Object.keys(manifest.files).length, scripts: Object.keys(manifest.scripts).length, conflictScripts: conflictScripts.map(entry=>entry.rel), scriptBackup: manifest.scriptBackup, changedBins: changedBins.map(entry=>entry.rel), binBackup: manifest.binBackup, notUpdated }, null, 2));
   if (inUse && !args.dryRun) console.error('The bus of this project is running with the older programs. Run bus-restart.js so that it uses the new ones.');
   if (notUpdated.length) console.error('Not updated: '+notUpdated.join(', ')+'. To update them too, use Initialize Workspace in VS Code with the new extension.');
+}
+
+/** On Windows a virus scanner or a synchronised folder can hold a file for a moment. */
+function patientRename(from, to) {
+  for (const until = Date.now() + 2000; ;) {
+    try { return fs.renameSync(from, to); } catch (error) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() >= until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    }
+  }
 }
 
 function validateTarget(root, target) {

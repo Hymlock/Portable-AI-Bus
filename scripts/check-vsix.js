@@ -17,6 +17,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const REQUIRED = [
   { prefix: 'extension/node_modules/node-pty/', why: 'the extension would throw when it spawns a brain' },
@@ -78,10 +79,32 @@ function zipEntryNames(file) {
   return names;
 }
 
+const repo = path.resolve(__dirname, '..');
+
+/** The file of the present version. Older ones stay in the folder, because Git doesn't show them. */
 function findVsix(dir) {
-  const found = fs.readdirSync(dir).filter((f) => f.endsWith('.vsix')).sort();
-  if (found.length === 0) throw new Error(`no .vsix found in ${dir}`);
-  return path.join(dir, found[0]);
+  const { name, version } = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+  const file = path.join(dir, `${name}-${version}.vsix`);
+  if (!fs.existsSync(file)) throw new Error(`${name}-${version}.vsix is not in ${dir}`);
+  return file;
+}
+
+/** Everything that "Initialize Workspace" copies into a project. It stops at the first one that is missing. */
+function stagedParts() {
+  const source = fs.readFileSync(path.join(repo, 'src', 'bus.ts'), 'utf8');
+  const parts = [...source.matchAll(/\{ from: '([^']+)'/g)].map((match) => match[1]);
+  if (parts.length < 20) throw new Error('the list of copied parts was not found in src/bus.ts');
+  return parts;
+}
+
+/** Files that nobody put into Git, such as notes or the output of a deleted source. The package takes them along. */
+function unknownFiles(names, tracked) {
+  const known = new Set(tracked.map((file) => `extension/${file}`.toLowerCase()));
+  // The packing tool writes this one itself.
+  known.add('extension/license.txt');
+  return names.map((name) => name.toLowerCase()).filter((name) => name.startsWith('extension/') && !name.endsWith('/')
+    && !name.startsWith('extension/node_modules/') && !known.has(name)
+    && !known.has(name.replace(/^extension\/dist\/(.+?)(\.d\.ts|\.js)(\.map)?$/, 'extension/src/$1.ts')));
 }
 
 function main() {
@@ -92,17 +115,26 @@ function main() {
   // A zip that parsed to zero entries would satisfy nothing below for the wrong reason.
   if (names.length === 0) throw new Error(`${vsix} lists no entries at all`);
 
-  const missing = REQUIRED.filter((r) => !names.some((n) => n.startsWith(r.prefix)));
+  const parts = stagedParts().map((part) => ({ prefix: `extension/${part}`, why: 'Initialize Workspace copies it into the project' }));
+  // The packing tool may change capitals, as in readme.md.
+  const lower = names.map((name) => name.toLowerCase());
+  const has = (prefix) => lower.some((name) => name === prefix || name.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`));
+  const missing = [...REQUIRED, ...parts].filter((r) => !has(r.prefix.toLowerCase()));
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\0').filter(Boolean);
+  const unknown = unknownFiles(names, tracked);
   const label = `${path.basename(vsix)} (${names.length} entries)`;
 
   if (missing.length > 0) {
     for (const m of missing) {
       console.error(`::error::${label} is missing ${m.prefix} - ${m.why}`);
     }
-    process.exit(1);
   }
+  for (const name of unknown) {
+    console.error(`::error::${label} takes along ${name.slice('extension/'.length)}, which is not in Git. It may be private. Remove it, or empty dist and compile again.`);
+  }
+  if (missing.length > 0 || unknown.length > 0) process.exit(1);
 
-  console.log(`${label} carries node-pty and a compiled entry point`);
+  console.log(`${label} has every part it needs, and no file that isn't in Git`);
 }
 
 if (require.main === module) {
@@ -114,4 +146,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { zipEntryNames };
+module.exports = { zipEntryNames, unknownFiles, stagedParts };
