@@ -37,6 +37,7 @@ const {
   bootstrapCoordinationRoot,
   listNodeProcesses,
   processesForRoot,
+  onSyncedDrive,
   samePath
 } = require('./bus-processes');
 
@@ -184,6 +185,31 @@ if(checkOnly){
   log('kept         '+(kept.join(', ')||'none'));
   process.exit(0);
 }
+// Before anything starts: with other settings the bus would only get half of what was asked for.
+const supervisors = processesForRoot(listNodeProcesses(), root)
+  .filter((item) => item.type === 'supervisor');
+const matchingSupervisors = supervisors.filter((item) =>
+  samePath(item.workdir, workdir)
+  && samePath(item.brain, brainFile)
+  && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','));
+if (supervisors.length > 0 && !(supervisors.length === 1 && matchingSupervisors.length === 1)) throw otherSettings();
+
+function otherSettings() {
+  const given = process.argv.slice(2);
+  if (!given.includes('--root')) given.unshift('--root', root);
+  const words = [path.join(REPO, 'scripts', 'bus-restart.js'), ...given].map((word) => /^[\w./:-]+$/.test(word) ? word : `"${word}"`);
+  return new Error('The bus is already running in this project with other settings.\n'
+    + `To use the new settings, run: node ${words.join(' ')}\n`
+    + 'This ends the running workers. Let them finish first.');
+}
+
+if (!fs.existsSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')) && onSyncedDrive(root)) {
+  log('This project is in a folder that is copied to the cloud (OneDrive, Dropbox, iCloud or Google Drive).\n'
+    + "The copying can disturb the bus, and it copies your assistants' messages too.\n"
+    + "Better: move the project to a normal folder on this computer's own disk.\n"
+    + 'Never run the bus on two computers in the same synced folder. The bus starts now.\n');
+}
+
 // --- 1. runtime kit and seats ----------------------------------------------------
 
 const stagedRepo = path.basename(REPO).toLowerCase() === '.ai-bus';
@@ -218,13 +244,28 @@ function harnessAlive() {
     .find((item) => item.type === 'harness' && item.pid === pid);
   if (!processInfo) return false;
   if (!samePath(processInfo.workdir, workdir)) {
-    throw new Error(`Harness ${pid} uses --workdir ${processInfo.workdir}; requested ${workdir}. Run bus-restart.`);
+    throw otherSettings();
   }
   return true;
 }
 
+/** The server that VS Code runs inside itself: alive, but not one of the bus's own programs. */
+function otherServer() {
+  let owner;
+  try {
+    owner = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', 'harness', 'server.lock'), 'utf8'));
+  } catch { return undefined; }
+  if (!Number.isSafeInteger(owner?.pid) || !require(path.join(DIST, 'lock-owner.js')).lockOwnerAlive(owner)) return undefined;
+  return processesForRoot(listNodeProcesses(), root).some((item) => item.type === 'harness' && item.pid === owner.pid) ? undefined : owner.pid;
+}
+
+const otherPid = otherServer();
 if (harnessAlive()) {
   log('harness      already serving');
+} else if (otherPid) {
+  throw new Error(`Another program (process ${otherPid}) already runs the server of this project. This is nearly always VS Code.\n`
+    + 'Stop it there: open the Command Palette and choose "Portable AI Bus: Stop Harness". Then run this command again.\n'
+    + "If VS Code isn't open, restart the computer and try again.");
 } else {
   launchHidden(
     process.execPath,
@@ -318,10 +359,7 @@ function brainRunning(seat) {
   if (matches.length === 0) return false;
   const exact = matches.filter((item) => samePath(item.workdir, workdir) && samePath(item.brain, brainFile));
   if (exact.length === 1 && matches.length === 1) return true;
-  throw new Error(
-    `brain:${seat} has ${matches.length} process(es) for this root but not exactly one matching ` +
-    `--workdir ${workdir} and --brain ${brainFile}. Run bus-restart.`
-  );
+  throw otherSettings();
 }
 
 for (const seat of brainSeats) {
@@ -342,21 +380,10 @@ for (const seat of brainSeats) {
 // path brought up brains and then left their deaths invisible. bus-up owns the exact root,
 // workdir, brain module and detached-seat set, so it is also the one place that can launch the
 // correct monitor without asking the operator to repeat configuration by hand.
-const supervisors = processesForRoot(listNodeProcesses(), root)
-  .filter((item) => item.type === 'supervisor');
-const matchingSupervisors = supervisors.filter((item) =>
-  samePath(item.workdir, workdir)
-  && samePath(item.brain, brainFile)
-  && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','));
 if (!brainSeats.length && !supervisors.length) {
   log('supervisor   not needed: no assistant works in the background');
-} else if (supervisors.length === 1 && matchingSupervisors.length === 1) {
-  log('supervisor   already running');
 } else if (supervisors.length > 0) {
-  throw new Error(
-    `Found ${supervisors.length} supervisor process(es) for this root, but not exactly one for `
-    + `--workdir ${workdir}, --brain ${brainFile}, --seats ${brainSeats.join(',')}. Run bus-restart.`
-  );
+  log('supervisor   already running');
 } else {
   const supervisorLog = path.join(root, '.ai-bus', 'runtime', 'bus-supervise.log');
   const supervisorPid = launchHidden(process.execPath, [

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { PHASES, type Phase, WorkspaceBus } from './bus';
 import { parseChatAction, type ChatAction } from './chat-action';
-import { BusMessage, MailboxStatus, MailboxStore } from './mailbox';
+import { BusMessage, MailboxStatus, MailboxStore, plainMessage } from './mailbox';
 import { CapabilityRunner } from './capabilities';
 import { runVscodeLmWorker } from './vscode-lm-worker';
 import { HarnessManager } from './harness-manager';
@@ -966,7 +966,7 @@ function helpText() {
 }
 
 function asErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return plainMessage(error);
 }
 
 function asMarkdownError(error: unknown) {

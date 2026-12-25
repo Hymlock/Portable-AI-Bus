@@ -1,0 +1,65 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { spawn, spawnSync } = require('node:child_process');
+const { listNodeProcesses, onSyncedDrive, processesForRoot, stopExactProcesses } = require('../scripts/bus-processes');
+const BUS_UP = path.join(__dirname, '..', 'scripts', 'bus-up.js');
+
+function setup(t, folder = 'project') {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-ai-bus-start-'));
+  const root = path.join(base, folder);
+  fs.mkdirSync(root);
+  t.after(async () => {
+    await stopExactProcesses(processesForRoot(listNodeProcesses(), root));
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+  fs.writeFileSync(path.join(base, 'none.js'), 'process.exit(0);'); // so no real worker can start
+  // 14 s ends bus-up before its own
+  // 15 s wait for a server is over.
+  const up = (...args) => spawnSync(process.execPath, [BUS_UP, '--root', root, '--brain', path.join(base, 'none.js'), ...args], {
+    encoding: 'utf8', timeout: 14_000, env: { ...process.env, HOME: base, USERPROFILE: base }
+  });
+  const owner = (pid) => {
+    const dir = path.join(root, '.ai-bus', 'runtime', 'harness');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'server.lock'), JSON.stringify({ instanceId: 'other', pid }));
+  };
+  return { base, root, up, owner };
+}
+
+test('a server inside another program is named at once', (t) => {
+  const { up, owner } = setup(t);
+  owner(process.pid);
+  const result = up();
+  assert.equal(result.status, 1, 'bus-up must end by itself');
+  assert.match(result.stderr, new RegExp(`process ${process.pid}\\) already runs the server`));
+  assert.match(result.stderr, /Stop Harness/);
+});
+
+test('other settings are refused before anything starts, with the command to use', async (t) => {
+  const { base, root, up, owner } = setup(t);
+  owner(process.pid);
+  const fake = path.join(base, 'bus-supervise.js');
+  fs.writeFileSync(fake, 'console.log("up"); setInterval(() => {}, 1000);');
+  const child = spawn(process.execPath, [fake, '--root', root, '--workdir', root,
+    '--brain', path.join(base, 'none.js'), '--seats', 'codex,grok'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise((resolve) => child.stdout.once('data', resolve));
+  const result = up('--console', 'codex');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /already running in this project with other settings/);
+  assert.match(result.stderr, /bus-restart\.js.* --console codex/);
+});
+
+test('a synced folder gets a warning at the first start only, and no refusal', (t) => {
+  const { root, up, owner } = setup(t, 'OneDrive - Firm');
+  owner(process.pid); // ends the run early, after the warning
+  assert.match(up().stdout, /copied to the cloud[\s\S]*workdir/, 'the start must go on after the warning');
+  fs.writeFileSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log'), '');
+  assert.doesNotMatch(up().stdout, /copied to the cloud/);
+  for (const parts of [['Users', 'a', 'Library', 'CloudStorage', 'Dropbox', 'p'], ['Users', 'a', 'iCloudDrive', 'p'], ['Users', 'a', 'Dropbox (Personal)', 'p']])
+    assert.equal(onSyncedDrive(parts.join('/')), true, parts.join('/'));
+  for (const parts of [['Users', 'a', 'onedrive-tools', 'p'], ['Users', 'a', 'My Drivers', 'p']])
+    assert.equal(onSyncedDrive(parts.join('\\')), false, parts.join('/'));
+});

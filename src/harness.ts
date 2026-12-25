@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CapabilityRunner } from './capabilities';
 import { EvidencePromotionError } from './evidence';
-import { BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError } from './mailbox';
+import { BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError, plainMessage } from './mailbox';
 import { credentialWorkspaceKey } from './workspace-key';
 import { SpecialistJobs, NewSpecialist } from './specialist-jobs';
 import { RewardAccounts, Disposition } from './reward-accounts';
@@ -1458,7 +1458,7 @@ function summarize(value: unknown) {
 }
 
 function asMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return plainMessage(error);
 }
 
 function boundedInteger(value: number, minimum: number, maximum: number, name: string) {

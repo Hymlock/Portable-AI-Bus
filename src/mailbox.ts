@@ -490,6 +490,16 @@ function delayUntil(ms: number, signal?: AbortSignal) {
   });
 }
 
+/** The one place that turns a system error into words for the user. */
+export function plainMessage(error: unknown): string {
+  // Linux also says ENOSPC when too many files are watched. That is not a full disk.
+  if (errorCode(error) === 'ENOSPC' && (error as NodeJS.ErrnoException).syscall !== 'watch') {
+    return "The disk is full, so the bus can't save anything new. What it saved before is still there. "
+      + 'Free some space, then try again. If the workers stay away, run bus-restart.js.';
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null && 'code' in error
     ? String((error as NodeJS.ErrnoException).code)
@@ -1105,7 +1115,8 @@ export class MailboxStore {
     });
   }
 
-  async park(agent: string, seq: number, reason: string): Promise<BusMessage> {
+  /** `alreadyParked`: somebody set this message aside before, and nothing was changed now. */
+  async park(agent: string, seq: number, reason: string): Promise<BusMessage & { alreadyParked?: boolean }> {
     this.assertAgent(agent, 'agent');
     if (!Number.isSafeInteger(seq) || seq < 1) throw new Error('message sequence must be a positive integer');
     if (!reason.trim()) throw new Error('parking reason must not be empty');
@@ -1117,6 +1128,7 @@ export class MailboxStore {
       }
       const message = await this.readJson<BusMessage>(messagePath);
       if (message.to !== agent) throw new Error(`message #${seq} is addressed to ${message.to}, not ${agent}`);
+      if (message.parkedAt) return { ...message, alreadyParked: true };
       const wasUnread = isUnreadMessage(message);
       const parkedAt = nowIso();
       message.read = true;
@@ -3420,6 +3432,7 @@ export class MailboxStore {
     state.maxRounds = state.round;
     if (!state.halted) state.stopReason = UPGRADE_SENTINEL;
     await this.atomicJson(this.paths.statePath, state);
+    this.stateSeen = true;
   }
 
   /** Lock-free full scan. Tolerates files that vanish (archive) or are briefly locked (AV). */
@@ -4486,7 +4499,7 @@ if (require.main === module) {
       process.exitCode = exitCode;
     })
     .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
+      console.error(plainMessage(error));
       process.exitCode =
         typeof error === 'object' && error !== null && 'exitCode' in error
           ? Number((error as { exitCode: number }).exitCode)

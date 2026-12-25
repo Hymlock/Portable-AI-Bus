@@ -727,3 +727,18 @@ test('cleaning up old requests never turns a completed call into a failed one', 
   await servers[0].storeRequest({ requestId: 'sent', principal: 'codex', status: 'completed' });
   assert.ok((await fs.readdir(servers[0].requestsDir)).filter((name) => name.endsWith('.json')).length <= 1_000 + 45);
 });
+
+test('a full disk is reported in plain words', async (t) => {
+  const { plainMessage } = require('../dist/mailbox.js');
+  const { root, server, request } = await setup(['codex', 'grok']);
+  t.after(async () => { await server.stop(); await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+  const full = (syscall) => Object.assign(new Error(`ENOSPC: no space left on device, ${syscall}`), { code: 'ENOSPC', syscall });
+  server.mailbox.renameFile = async () => { throw full('rename'); };
+  const answer = await request('/v1/tool', {
+    method: 'POST',
+    body: JSON.stringify({ requestId: 'full-disk', name: 'mailbox_send', input: { from: 'codex', to: 'grok', subject: 's', body: 'b' } })
+  });
+  assert.equal(answer.status, 500);
+  assert.match(answer.body.error.message, /^The disk is full/);
+  assert.match(plainMessage(full('watch')), /^ENOSPC/, 'too many watched files is not a full disk');
+});

@@ -51,6 +51,11 @@ const runtime = path.join(root, '.ai-bus', 'runtime');
 const { readStaleCodeNotices, readDeadSeatNotices, readSpentSeatNotices, inspectSeatHealth, observeLocalProcesses } = require('./bus-supervise');
 const { recordBeat, heartbeatNotice } = require('./operator-heartbeat');
 
+/** The bus's own list of failures. Before the first compile there is none, and no worker either. */
+function failureKind(detail) {
+  try { return require('../dist/brain/chain').classifyFailure(detail ?? ''); } catch { return undefined; }
+}
+
 /** Courtesy kinds, matching the runner's `ackKinds` and the brain's `RECEIPT_KINDS`. */
 const RECEIPT_KINDS = new Set(['ack', 'receipt', 'ping']);
 
@@ -132,7 +137,7 @@ function noticeLines(coordinationRoot, live = liveBrains()) {
   if (spent.seats.length > 0) {
     const fmt = (item) => (item.since ? `${item.seat}(since ${String(item.since).slice(11, 19)})` : item.seat);
     // More credit doesn't help somebody who isn't signed in.
-    const signedOut = spent.seats.filter((item) => /not (?:signed|logged) in|unauthor|\b401\b|authentication|\bauth\b/i.test(item.detail ?? ''));
+    const signedOut = spent.seats.filter((item) => failureKind(item.detail) === 'auth');
     const empty = spent.seats.filter((item) => !signedOut.includes(item));
     if (signedOut.length > 0) lines.push(`NOT-SIGNED-IN ${signedOut.map(fmt).join(',')} - alive, but its program is not signed in. Sign in there; it goes on by itself with the next message`);
     if (empty.length > 0) {
@@ -223,6 +228,14 @@ function busState() {
 
 let beatCount = 0;
 
+/** The error text reaches only whoever is working right now. This line is for a user who looks here. */
+function fullDiskLines(space = () => fs.statfsSync(root)) {
+  try {
+    const { bavail, bsize } = space();
+    return bavail * bsize < 1024 * 1024 ? ["DISK FULL - the bus can't save anything new. Free some space."] : [];
+  } catch { return []; }
+}
+
 function tick() {
   const processes = observeLocalProcesses(root);
   const brains = liveBrains(processes);
@@ -237,7 +250,8 @@ function tick() {
   // hours, while `STALL? codex holds the baton with no live brain` printed correctly into a
   // stream no living reader was attached to.
   const heartbeat = heartbeatNotice(root);
-  recordBeat(root, { seat, tick: ++beatCount });
+  const disk = fullDiskLines();
+  try { recordBeat(root, { seat, tick: ++beatCount }); } catch (error) { if (disk.length === 0) throw error; }   // this line must still come out
 
   if (bus.error) {
     /**
@@ -250,7 +264,7 @@ function tick() {
      * reason for one failure to hide the other. Still a beat, and still the mailbox error
      * first, because that is the more urgent fact.
      */
-    const parts = [`tick ${stamp}`, `MAILBOX UNREADABLE: ${bus.error}`,
+    const parts = [`tick ${stamp}`, ...disk, `MAILBOX UNREADABLE: ${bus.error}`,
                    ...(heartbeat ? [heartbeat] : []), ...noticeLines(root)];
     console.log(parts.join('  '));
     return;
@@ -278,7 +292,7 @@ function tick() {
     && (item.status !== 'external-opaque' || item.pending || item.openCheckpoints));
   if (workStates.length) parts.push(`work:${workStates.map((item) =>
     `${item.seat}=${item.status}(${item.pending} unread/${item.openCheckpoints} open)`).join(',')}`);
-  parts.push(...noticeLines(root, brains));
+  parts.push(...disk, ...noticeLines(root, brains));
   console.log(parts.join('  '));
 }
 
@@ -302,4 +316,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { noticeLines, liveBrains };
+module.exports = { noticeLines, liveBrains, fullDiskLines };

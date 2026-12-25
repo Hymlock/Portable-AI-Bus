@@ -83,6 +83,8 @@ export type BrainTools = {
    */
   send(input: {
     to: string; kind: string; subject: string; body: string; keepBaton?: boolean;
+    /** Leave the baton exactly as it is, also when somebody else holds it. Not together with keepBaton. */
+    preserveBaton?: boolean;
     supersedes?: number; supersedeReason?: string;
   }): Promise<unknown>;
   /** Replace an earlier message sent by this seat with a newer message from the same seat. */

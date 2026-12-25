@@ -137,7 +137,7 @@ async function reportParked(
   const kind = String(message.kind ?? '').toLowerCase();
   if (message.from === seat || kind === 'report' || COURTESY_SEND_KINDS.has(kind)) return;
   try {
-    await bus.tools(seat).send({
+    const sent = await bus.tools(seat).send({
       to: message.from,
       kind: 'report',
       subject: `NOT DONE: #${message.seq} ${message.subject}`.slice(0, 200),
@@ -145,8 +145,10 @@ async function reportParked(
         + `Reason: ${reason.slice(0, 600)}\n`
         + `If ${seat}'s program is missing, not signed in or out of credit, that has to be put right first.\n`
         + `To try again: node .ai-bus/bin/mailbox.js requeue --root . --for ${seat} --seq ${message.seq}`,
-      keepBaton: true
-    });
+      preserveBaton: true
+    }) as { refused?: unknown } | undefined;
+    // A full inbox is an answer here, not an error. The task itself stays in `mailbox parked`.
+    if (sent?.refused) log('parked-report-failed', { seat, seq: message.seq, to: message.from, error: `refused: ${String(sent.refused)}` });
   } catch (error) {
     log('parked-report-failed', { seat, seq: message.seq, error: error instanceof Error ? error.message : String(error) });
   }
@@ -666,13 +668,14 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
           if (attempts >= maxBlockedAttempts) {
             const detail = result.note?.trim() || 'external condition remained blocked';
             const parkReason = `blocked after ${attempts} cycles: ${detail}`;
-            if (bus.park) await bus.park(seat, message.seq, parkReason);
-            else await commit(seat, [message.seq]);
+            const parked = await bus.park?.(seat, message.seq, parkReason) as { alreadyParked?: boolean } | undefined;
+            if (!bus.park) await commit(seat, [message.seq]);
             blockedAttempts.delete(message.seq);
             failedAttempts.delete(message.seq);
             await brain.settleMessages?.([message.seq], 'parked');
             summary.parkedMessages += 1;
-            await reportParked(bus, seat, message, attempts, parkReason, log);
+            // A second delivery of the same message must not send the same report again.
+            if (!parked?.alreadyParked) await reportParked(bus, seat, message, attempts, parkReason, log);
             blockedEscalated = true;
             if (workId === message.seq) recovery = undefined;
             log('message-blocked-escalated', {
@@ -692,12 +695,13 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
             const parkReason = result.note?.trim() || 'brain did not produce a usable plan';
             // New clients mark the mailbox record explicitly. The acknowledge fallback keeps
             // older transactional clients bounded; either way the original record is retained.
-            if (bus.park) await bus.park(seat, message.seq, parkReason);
-            else await commit(seat, [message.seq]);
+            const parked = await bus.park?.(seat, message.seq, parkReason) as { alreadyParked?: boolean } | undefined;
+            if (!bus.park) await commit(seat, [message.seq]);
             failedAttempts.delete(message.seq);
             await brain.settleMessages?.([message.seq], 'parked');
             summary.parkedMessages += 1;
-            await reportParked(bus, seat, message, attempts, parkReason, log);
+            // A second delivery of the same message must not send the same report again.
+            if (!parked?.alreadyParked) await reportParked(bus, seat, message, attempts, parkReason, log);
             if (workId === message.seq) recovery = undefined;
             log('message-parked', {
               seat,

@@ -363,6 +363,13 @@ async function stopExactProcesses(processes, timeoutMs = 15_000, { platform = pr
   throw new Error(`Timed out stopping exact Bus process(es): ${owned.map((item) => item.pid).join(', ')}`);
 }
 
+// Names only: no request goes out. A renamed folder, or Desktop and Documents in iCloud, are not seen.
+const SYNCED = /^(?:OneDrive|Dropbox|Google ?Drive|My Drive|iCloud ?Drive|CloudStorage|Mobile Documents)(?: - .+| \(.+\))?$/i;
+function onSyncedDrive(folder) {
+  const real = fs.existsSync(folder) ? fs.realpathSync.native(folder) : folder;
+  return [folder, real].some((item) => item.split(/[\\/]/).some((part) => SYNCED.test(part)));
+}
+
 module.exports = {
   FUNDED_SEATS,
   workerSeats,
@@ -370,6 +377,7 @@ module.exports = {
   argvFromPs,
   identifyNodeProcess,
   listNodeProcesses,
+  onSyncedDrive,
   optionFromCommandLine,
   processesForRoot,
   samePath,

@@ -829,9 +829,28 @@ test('whoever gave out a task hears that it was set aside, but nobody gets a rep
     assert.equal(sent.length, expected, kind);
     if (!expected) continue;
     assert.equal(sent[0].to, 'claude');
-    assert.equal(sent[0].keepBaton, true);
+    assert.deepEqual([sent[0].preserveBaton, sent[0].keepBaton], [true, undefined], 'the baton stays with whoever holds it');
     assert.match(sent[0].body, /didn't do message #7\. After 3 tries[^]*Not signed in[^]*requeue --root \. --for codex --seq 7/);
   }
+});
+
+test('a second delivery of a message that was set aside sends no second report', async () => {
+  const sent = [];
+  const fixture = transactionalBus({ seq: 9, from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'x' }, undefined,
+    { async send(input) { sent.push(input); return { ok: true }; } });
+  fixture.client.park = async () => ({ alreadyParked: true });
+  const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
+  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log() {} });
+  assert.equal(sent.length, 0);
+});
+
+test('a report that a full inbox refuses is in the log', async () => {
+  const events = [];
+  const fixture = transactionalBus({ seq: 10, from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'x' }, undefined,
+    { async send() { return { refused: 'queue_full', seat: 'claude' }; } });
+  const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
+  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event, data) => events.push([event, data]) });
+  assert.match(events.find(([event]) => event === 'parked-report-failed')[1].error, /queue_full/);
 });
 
 test('a report that cannot be sent does not stop the worker', async () => {

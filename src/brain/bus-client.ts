@@ -295,7 +295,8 @@ export function cliBusClient(options: CliBusOptions): BusClient {
             kind: String(input?.kind ?? 'note').trim() || 'note',
             subject: String(input?.subject ?? '(no subject)').slice(0, 200),
             body: String(input?.body ?? '').trim() || '(empty)',
-            ...(typeof input?.keepBaton === 'boolean' ? { keepBaton: input.keepBaton } : {}),
+            ...(input?.preserveBaton === true ? { preserveBaton: true }
+              : typeof input?.keepBaton === 'boolean' ? { keepBaton: input.keepBaton } : {}),
             // Item 18, audit finding: a brain could not retract its own stale instruction,
             // because `supersedes` stopped at MailboxStore.send and never reached this
             // surface. Still model output, so accept only a positive integer and drop

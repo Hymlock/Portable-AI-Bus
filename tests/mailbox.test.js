@@ -1151,12 +1151,26 @@ test('operation send resumes lost durable receipt, archive and exact replay; con
  assert.equal((await store.send(input)).seq,1);
 });
 
+test('setting a message aside twice changes it once, and says so', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-parked-twice-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }));
+  const store = new MailboxStore(root);
+  await store.ensureInitialized(['claude', 'codex']);
+  const { seq } = await store.send({ from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'b' });
+  assert.equal((await store.park('codex', seq, 'first')).alreadyParked, undefined);
+  const second = await store.park('codex', seq, 'second');
+  assert.deepEqual([second.alreadyParked, second.parkedReason], [true, 'first']);
+  assert.equal((await store.show(seq)).alreadyParked, undefined, 'never saved');
+  await store.requeue('codex', seq);
+  assert.equal((await store.park('codex', seq, 'third')).alreadyParked, undefined, 'a new try may be set aside again');
+});
+
 test('a state that vanishes while the program runs is a loss, never a new empty bus', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-vanished-'));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }));
   const store = new MailboxStore(root);
   await store.ensureInitialized(['claude', 'codex']);
-  await store.send({ from: 'claude', to: 'codex', kind: 'note', subject: 's', body: 'b' });
+  // Also right after the setup, before this program has read anything back.
   await fs.rm(path.join(root, '.ai-bus'), { recursive: true, force: true });
   await assert.rejects(store.send({ from: 'claude', to: 'codex', kind: 'note', subject: 's', body: 'b' }), /were deleted while it was running/);
   await new MailboxStore(root).ensureInitialized(['claude']);   // a program that starts now may set the bus up again
