@@ -15,7 +15,7 @@ function build(catalog) {
   const facts = Object.fromEntries(catalog.map((c) => [c.id, c]));
   for (const g of GROUPS) {
     g.i = g.i.filter((i) => !i.fromList);
-    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', page: facts[i.id]?.source ?? '' });
+    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? i.s ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', page: facts[i.id]?.source ?? '' });
     if (g.list) g.i = g.i.flatMap((i) => [i, ...models.items.filter((m) => i.use && m.use === i.use).map((m) => ({
       id: m.id, n: m.name, d: m.text, s: m.files.reduce((a, f) => a + f.bytes, 0) / 1e9, p: i.id, g: m.gpuGb ?? 0, m: 1, fromList: 1, lic: m.licence, about: m.gpuFrom !== 'maker', page: m.licensePage ?? m.page, src: m.page, free: m.business !== false, kind: m.group ?? m.use }))]);
   }
@@ -108,6 +108,10 @@ function space() {
 }
 const team = () => ALL.filter((i) => i.ai && (has(i.id) || i.own && S.state.other));
 const seatOf = (i) => (i.own ? 'helper' : i.id);
+// Which assistants take part in a call is the user's own choice, so their assistant asks and fills in the settings.
+const voiceText = () => { const v = S.pc.have.voice; return `Prepare joint voice for this project. The guide is ${S.bus}\\docs\\JOINT-VOICE.md. The setting "python" is ${v.python}, and "models" is ${v.models}. Ask me which voice assistants take part, show me the settings before you save them, and don't turn joint voice on until I say so.`; };
+const voice = () => (S.pc?.have?.voice?.python ? `<h2 style="margin:26px 0 0">Joint voice</h2>
+<div class="way"><p>Joint voice needs a few settings once in each project. When the bus runs there, paste this to your assistant:</p><blockquote id="sayvoice">${esc(voiceText())}</blockquote><p>${btn('voicecopy', 'Copy')} <span id="saidvoice" role="status" class="ok"></span></p></div>` : '');
 function ways() {
   const t = team(), me = t[0] ?? BY.claude, bg = t.filter((i) => i !== me && !i.own), names = bg.map((i) => i.n).join(' and '), own = me.own;
   const say = `Start the Portable AI Bus in this project and connect to ${own ? 'a seat of your own' : `the seat "${me.id}"`}.${bg.length ? ` Start ${names} in the background.` : ''} The bus is installed in ${S.bus}.`;
@@ -117,6 +121,7 @@ function ways() {
   return `${intro}<p style="margin-top:4px">You only need one of these ways. After you restart your computer, start the bus again.</p>${t.length ? '' : '<p class="warn">Add an assistant first: open this setup again and choose one. The text below uses Claude Code as an example.</p>'}
 <div class="way first"><h2>Tell your assistant <span class="tag">Easiest</span></h2><p>Open your project in ${own ? 'your assistant' : me.n} and paste this:</p><blockquote id="say">${esc(say)}</blockquote><p>${btn('saycopy', 'Copy', 'go')} <span id="said" role="status" class="ok"></span></p><p class="dim">A seat is an assistant's own place on the bus, where it gets its messages. Next time, "Start the bus and connect to your seat" is enough.</p></div>
 <div class="way"><h2>Use the small window</h2><p>${S.icon ? 'Double-click the Portable AI Bus icon on your desktop' : 'Open Portable AI Bus in the Start menu'}, choose your project and press "Start the bus". This is optional. You never need this window if you use another way.</p></div>
+${voice()}
 <h2 style="margin:26px 0 0">For power users</h2>
 <div class="way"><h3>VS Code</h3><p>Needs VS Code and the bus window for it. Open your project, press Ctrl+Shift+P and run these two commands. The first is only needed once for each project.</p><p><code>Portable AI Bus: Initialize Workspace</code><br><code>Portable AI Bus: Start Server</code></p><p class="dim">This doesn't start assistants in the background. Your assistant or the command below does that.</p></div>
 <div class="way"><h3>Type a command</h3>${own ? '<p>Your assistant can give you the right command for its seat.</p>' : `<p>Open a terminal and type this, with your own project's folder:</p><p><code>${esc(cmd).replace(/--\w+/g, '<span style="white-space:nowrap">$&</span>')}</code></p><p class="dim">"console" is the assistant you chat with. "brains" are the ones that work in the background.</p>`}</div>${S.look ? '' : `<div class="way"><h3>Add more later</h3><p>Open Portable AI Bus in the Start menu${S.icon ? ' or use the desktop icon' : ''}.${has('comfy') && !ALL.some((i) => i.fromList && has(i.id)) ? ' ComfyUI needs at least one model before it can make anything.' : ''}</p></div>`}`;
@@ -257,6 +262,7 @@ const A = {
   all() { for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.on = []; draw(); },
   text: textDialog, check() { ask('Has your assistant finished?', 'Setup now looks for each tool. Anything that is missing is listed, and you can let setup install it.', 'Check now', check, 'Not yet'); },
   async back2() { clearInterval(timer); S.asst = false; await call('handBack'); S.step = 2; draw(1); },
+  async voicecopy() { await call('copy', $('#sayvoice').textContent); $('#saidvoice').textContent = 'Copied'; },
   async saycopy() { await call('copy', $('#say').textContent); $('#said').textContent = 'Copied'; },
   open: (b) => call('open', b.dataset.url), close: () => call('close'),
   x() {

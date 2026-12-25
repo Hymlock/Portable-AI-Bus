@@ -11,7 +11,7 @@ Create one private specification outside the project. The following uses illustr
       "projectId": "example",
       "providerId": "claude-duet",
       "root": "/absolute/project/example",
-      "rosterSeat": "helper",
+      "rosterSeat": "planner",
       "templatePath": "/private/verified-relay-route.json",
       "outputDirectory": "/private/example-activation",
       "appId": 123456,

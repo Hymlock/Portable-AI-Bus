@@ -16,7 +16,9 @@ const MODELS = 'https://raw.githubusercontent.com/Hymlock/Portable-AI-Bus/main/s
 const RELEASES = 'https://api.github.com/repos/Hymlock/Portable-AI-Bus/releases/latest';
 const DOWNLOADS = 'https://github.com/Hymlock/Portable-AI-Bus/releases/download/';
 const KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PortableAIBus';
-app.setPath('userData', path.join(DATA, 'window'));
+// The downloaded file gives its window a temporary folder, so that Cancel leaves nothing behind. The installed window keeps its own.
+const WINDOW = path.join(DATA, 'window');
+app.setPath('userData', process.env.PORTABLE_AI_BUS_SETUP_WINDOW || WINDOW);
 
 let win, busy = null, found = null, offer = null, uninstaller = null;
 const empty = { bus: '', icon: false, projects: [], me: '', waiting: null };
@@ -87,6 +89,8 @@ async function takeBusAway() {
   for (const link of [start, desk]) if (ownLink(link, bus)) fs.rmSync(link, { force: true });
   if (app.isPackaged) await run('reg.exe', ['delete', KEY, '/f']).catch(() => {});
   if (inside && fs.existsSync(own)) uninstaller = own;
+  // This window's own files are still open. The cleaner takes them.
+  if (path.resolve(app.getPath('userData')) !== path.resolve(WINDOW)) fs.rmSync(WINDOW, { recursive: true, force: true });
   save({ bus: '', icon: false });
   return left;
 }
@@ -180,7 +184,7 @@ const ACTIONS = {
   }),
   pause: (root) => alone(() => busTool('pause', root)),
   resume: (root) => alone(() => busTool('resume', root)),
-  addProject: (root) => alone(async () => { const answer = await busTool('add', root); remember(root); return answer; }),
+  addProject: (root) => alone(async () => { const answer = await busTool('add', root, '--to', backups()); remember(root); return answer; }),
   updateProject: (root) => alone(() => { mustKnow(root); return busTool('update', root, '--to', backups()); }),
   removeProject: (root, keep) => alone(async () => {
     mustKnow(root);

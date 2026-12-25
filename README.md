@@ -4,7 +4,7 @@ Portable AI Bus lets different AI assistants work together on one project on you
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.11.0.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.12.0.
 
 ## Try it in a few minutes, without an assistant
 
@@ -71,7 +71,17 @@ Know this before you start:
 - **Messages are kept on your computer,** in the folder `.ai-bus`. Each assistant sends what it reads to its own company. A remote helper, if you turn one on, gets its messages through GitHub.
 - **You can take it out again.** [Remove](docs/DISTRIBUTION.md#remove) lists what is deleted and what stays.
 
-If you have VS Code, take the first way, even if you chat in another window. It also gives your assistants their instructions.
+On Windows, the setup program is the easiest way. On a Mac or Linux, or if you like to do it yourself, take one of the two ways below it. If you have VS Code, take the one with VS Code, even if you chat in another window. It also gives your assistants their instructions.
+
+### With the setup program (Windows)
+
+1. On this project's GitHub page, open "Releases" and download `Portable AI Bus Setup 0.12.0.exe`. Windows may say that it doesn't know this program: choose "More info", then "Run anyway".
+2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install.
+3. The last page shows how to start the bus. The easiest way is to paste one sentence to your assistant.
+
+You can let setup install what you ticked, or get a text for an assistant that you already use, so that it fits the install to your computer.
+
+Setup puts the bus in a folder that you choose, for example `C:\Portable AI Bus`. Open it again from the Start menu to start or pause the bus, to add tools, to update, or to uninstall. Uninstalling asks what to remove. Your projects and their Git history always stay.
 
 ### With VS Code
 

@@ -3,7 +3,7 @@
 // p = needs this item, ai = command to sign in, own = the user installs it, use = where its models belong
 const GROUPS = [
   { t: 'The bus', d: 'These two are always installed.', i: [
-    { id: 'bus', n: 'Portable AI Bus', d: 'Lets your AI assistants leave each other messages and share the work on one project.', req: 1 },
+    { id: 'bus', n: 'Portable AI Bus', d: 'Lets your AI assistants leave each other messages and share the work on one project.', req: 1, s: 0.4 },
     { id: 'node', n: 'Node.js', d: 'The bus runs on it.', req: 1 }] },
   { t: 'Your assistants', d: 'Choose at least one. The bus isn\'t limited to the ones named here.', i: [
     { id: 'claude', n: 'Claude Code', d: 'By Anthropic. Can also work in the background.', ai: 'claude auth login' },

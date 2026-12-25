@@ -43,6 +43,8 @@ Section
   SetOutPath $TEMP
   HideWindow
   ${GetParameters} $0
+  ; The window's own temporary files. Windows' installer kit deletes this folder when this program ends.
+  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_AI_BUS_SETUP_WINDOW", t "$PLUGINSDIR\window")'
   ClearErrors
   ExecWait '"$INSTDIR\Portable AI Bus.exe" $0' $1
   ${If} ${Errors}
@@ -76,6 +78,9 @@ Section "Uninstall"
   SetOutPath $TEMP
   !include "${OWN}"
   RMDir "$INSTDIR"
+  ; The window's browser files, a folder that only this program uses.
+  RMDir /r "$LOCALAPPDATA\Portable AI Bus\window"
+  RMDir "$LOCALAPPDATA\Portable AI Bus"
   ; The bus's folder goes too, but only if nothing is left in it.
   RMDir "$INSTDIR\.."
 SectionEnd

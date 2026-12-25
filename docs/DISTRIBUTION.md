@@ -19,22 +19,24 @@ npm run check:release
 npm run package
 ```
 
-This makes `portable-ai-bus-0.11.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
+This makes `portable-ai-bus-0.12.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.11.0.vsix
+sha256sum portable-ai-bus-0.12.0.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.11.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.11.0.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.12.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.12.0.vsix`.
 
 ## Install
+
+**With the setup program (Windows):** see the [README](../README.md#with-the-setup-program-windows). It needs no other program first.
 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.11.0.vsix
+code --install-extension portable-ai-bus-0.12.0.vsix
 ```
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
@@ -53,10 +55,20 @@ In PowerShell: `Copy-Item .ai-bus ..\ai-bus-backup-1 -Recurse`.
 
 The copy holds private messages, so don't publish it. A development kit in `.ai-bus/toolchains` can be several gigabytes. You may leave it out.
 
+## Update with the setup program
+
+1. Open Portable AI Bus in the Start menu, choose "Your projects" and press "Check for updates".
+2. If there is a new version, press "Update the bus and all projects". Setup downloads the new file from this project's GitHub page and checks it, ends the bus, makes a backup of each project's bus and updates it.
+3. Start the bus again as usual.
+
+"All projects" means the ones on that page. Add a project there if it is missing.
+
+Files in the bus's folder that you changed are moved to "Kept files" in that folder, not overwritten.
+
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.11.0.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.12.0.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 
@@ -109,6 +121,8 @@ The safe way is to put back the older version together with the backup that you 
 
 This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
 
+**With the setup program:** in "Your projects", take the bus out of each project first, if you want that. It makes a backup if you leave that ticked. Then choose Uninstall. It removes only what you tick, and only tools that setup installed itself. Files that you changed or added stay.
+
 **With VS Code:** end the bus, then run **Portable AI Bus: Remove Workspace Bus** and confirm.
 
 | Deleted | Kept |
@@ -132,6 +146,16 @@ The command and `/remove` in the chat ask before they delete anything.
 - **`.portable-ai-bus` in your home folder:** shared by all projects. It holds the talent directory and the device registry, so delete it only when no project uses the bus any more.
 - **The claim guard:** if you installed it, delete `.git/hooks/pre-commit`, because it would refuse your commits. If you have added checks of your own to that file, take out only the call to the bus.
 - **A remote helper:** close its GitHub issue or pull request, and take back the access that you gave it.
+
+## Build the setup program
+
+You need Windows, an unpacked copy of [Electron](https://github.com/electron/electron/releases) and [NSIS](https://nsis.sourceforge.io). After `npm run package`:
+
+```bash
+node setup/build.cjs --electron path/to/electron --makensis path/to/makensis.exe --out path/to/an/empty/folder
+```
+
+It makes `Portable AI Bus Setup 0.12.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
 
 ## Release folder with the Skyrim kit
 
