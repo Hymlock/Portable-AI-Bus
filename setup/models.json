@@ -21,7 +21,8 @@
       ],
       "gpuSource": "https://stability.ai/news-updates/stable-diffusion-sdxl-1-announcement",
       "gpuNote": "Publisher recommends 8 GB VRAM; actual resolution and workflow matter.",
-      "checked": "2026-12-25"
+      "checked": "2026-12-25",
+      "gpuFrom": "maker"
     },
     {
       "id": "fluxs",
@@ -42,7 +43,8 @@
       ],
       "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
       "gpuNote": "8 GB is an unverified planning estimate with ComfyUI offload, not the minimum or a guarantee.",
-      "checked": "2026-12-25"
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
     },
     {
       "id": "fluxf",
@@ -81,7 +83,8 @@
       ],
       "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
       "gpuNote": "24 GB VRAM is an unverified planning estimate; official example recommends >32 GB system RAM for FP16 T5.",
-      "checked": "2026-12-25"
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
     },
     {
       "id": "fluxd",
@@ -121,7 +124,8 @@
       "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
       "gpuNote": "24 GB VRAM is an unverified planning estimate; official example recommends >32 GB system RAM for FP16 T5.",
       "checked": "2026-12-25",
-      "licensePage": "https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/45d95c497444bbaebe766e1528792fc9158c0c3a/LICENSE.md"
+      "licensePage": "https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/45d95c497444bbaebe766e1528792fc9158c0c3a/LICENSE.md",
+      "gpuFrom": "estimate"
     },
     {
       "id": "wan5",
@@ -154,7 +158,8 @@
       ],
       "gpuSource": "https://docs.comfy.org/tutorials/video/wan/wan2_2",
       "gpuNote": "ComfyUI documentation says 5B fits 8 GB with native offloading.",
-      "checked": "2026-12-25"
+      "checked": "2026-12-25",
+      "gpuFrom": "maker"
     },
     {
       "id": "wan14",
@@ -205,7 +210,8 @@
       ],
       "gpuSource": "https://docs.comfy.org/tutorials/video/wan/wan2_2",
       "gpuNote": "16 GB is an unverified planning estimate for ComfyUI FP8 + CPU offload. Upstream full precision example asks 80 GB; not interchangeable.",
-      "checked": "2026-12-25"
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
     },
     {
       "id": "ace",
@@ -226,171 +232,8 @@
       ],
       "gpuSource": "https://github.com/ACE-Music/ace-step-skills/blob/main/skills/acestep-docs/guides/GPU_COMPATIBILITY.md",
       "gpuNote": "12 GB is a conservative planning estimate for AIO, not a tested floor. Upstream standalone guide has 1.7B LM tier 12–16 GB; ComfyUI runtime differs.",
-      "checked": "2026-12-25"
-    },
-    {
-      "id": "tts6",
-      "name": "Qwen3-TTS, small voices (0.6B)",
-      "use": "sound",
-      "text": "Official voice model files; requires the separate Qwen3-TTS runtime.",
-      "gpuGb": 4,
-      "business": true,
-      "licence": "apache-2.0",
-      "page": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
-      "files": [
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/config.json",
-          "bytes": 4908,
-          "sha256": "81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455",
-          "to": "qwen3-tts/0.6B-CustomVoice/config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/generation_config.json",
-          "bytes": 245,
-          "sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa",
-          "to": "qwen3-tts/0.6B-CustomVoice/generation_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/merges.txt",
-          "bytes": 1671839,
-          "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
-          "to": "qwen3-tts/0.6B-CustomVoice/merges.txt"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/model.safetensors",
-          "bytes": 1811626576,
-          "sha256": "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb",
-          "to": "qwen3-tts/0.6B-CustomVoice/model.safetensors"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/preprocessor_config.json",
-          "bytes": 127,
-          "sha256": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119",
-          "to": "qwen3-tts/0.6B-CustomVoice/preprocessor_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/speech_tokenizer/config.json",
-          "bytes": 2336,
-          "sha256": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
-          "to": "qwen3-tts/0.6B-CustomVoice/speech_tokenizer/config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/speech_tokenizer/configuration.json",
-          "bytes": 76,
-          "sha256": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
-          "to": "qwen3-tts/0.6B-CustomVoice/speech_tokenizer/configuration.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/speech_tokenizer/model.safetensors",
-          "bytes": 682293092,
-          "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
-          "to": "qwen3-tts/0.6B-CustomVoice/speech_tokenizer/model.safetensors"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/speech_tokenizer/preprocessor_config.json",
-          "bytes": 234,
-          "sha256": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
-          "to": "qwen3-tts/0.6B-CustomVoice/speech_tokenizer/preprocessor_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/tokenizer_config.json",
-          "bytes": 7344,
-          "sha256": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670",
-          "to": "qwen3-tts/0.6B-CustomVoice/tokenizer_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/vocab.json",
-          "bytes": 2776833,
-          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
-          "to": "qwen3-tts/0.6B-CustomVoice/vocab.json"
-        }
-      ],
-      "gpuSource": "https://github.com/QwenLM/Qwen3-TTS",
-      "gpuNote": "4 GB planning estimate, not a proven minimum. Publisher recommends FlashAttention 2 to reduce GPU memory, no universal threshold.",
       "checked": "2026-12-25",
-      "runtimePage": "https://github.com/QwenLM/Qwen3-TTS"
-    },
-    {
-      "id": "tts17",
-      "name": "Qwen3-TTS, large voices (1.7B)",
-      "use": "sound",
-      "text": "Official voice model files; requires the separate Qwen3-TTS runtime.",
-      "gpuGb": 8,
-      "business": true,
-      "licence": "apache-2.0",
-      "page": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-      "files": [
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/config.json",
-          "bytes": 4908,
-          "sha256": "17a07f527a1c25ea30b4e023a184482a23d3e279d697b1dc81b1bde498d29cf9",
-          "to": "qwen3-tts/1.7B-CustomVoice/config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/generation_config.json",
-          "bytes": 245,
-          "sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa",
-          "to": "qwen3-tts/1.7B-CustomVoice/generation_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/merges.txt",
-          "bytes": 1671839,
-          "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
-          "to": "qwen3-tts/1.7B-CustomVoice/merges.txt"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/model.safetensors",
-          "bytes": 3833402552,
-          "sha256": "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137",
-          "to": "qwen3-tts/1.7B-CustomVoice/model.safetensors"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/preprocessor_config.json",
-          "bytes": 127,
-          "sha256": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119",
-          "to": "qwen3-tts/1.7B-CustomVoice/preprocessor_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/speech_tokenizer/config.json",
-          "bytes": 2336,
-          "sha256": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
-          "to": "qwen3-tts/1.7B-CustomVoice/speech_tokenizer/config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/speech_tokenizer/configuration.json",
-          "bytes": 76,
-          "sha256": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
-          "to": "qwen3-tts/1.7B-CustomVoice/speech_tokenizer/configuration.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/speech_tokenizer/model.safetensors",
-          "bytes": 682293092,
-          "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
-          "to": "qwen3-tts/1.7B-CustomVoice/speech_tokenizer/model.safetensors"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/speech_tokenizer/preprocessor_config.json",
-          "bytes": 234,
-          "sha256": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
-          "to": "qwen3-tts/1.7B-CustomVoice/speech_tokenizer/preprocessor_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/tokenizer_config.json",
-          "bytes": 7344,
-          "sha256": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670",
-          "to": "qwen3-tts/1.7B-CustomVoice/tokenizer_config.json"
-        },
-        {
-          "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/resolve/0c0e3051f131929182e2c023b9537f8b1c68adfe/vocab.json",
-          "bytes": 2776833,
-          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
-          "to": "qwen3-tts/1.7B-CustomVoice/vocab.json"
-        }
-      ],
-      "gpuSource": "https://github.com/QwenLM/Qwen3-TTS",
-      "gpuNote": "8 GB planning estimate, not a proven minimum. Publisher recommends FlashAttention 2 to reduce GPU memory, no universal threshold.",
-      "checked": "2026-12-25",
-      "runtimePage": "https://github.com/QwenLM/Qwen3-TTS"
+      "gpuFrom": "estimate"
     }
   ]
 }
