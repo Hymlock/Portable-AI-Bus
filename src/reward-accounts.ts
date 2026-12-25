@@ -247,11 +247,12 @@ export class RewardAccounts{
     req(a.account==='seat:'+work.to&&roster.seats.includes(a.account.slice(5))&&e.statement.startsWith('reward:'+a.disposition+':'),'seat_work_or_disposition_not_bound');
    }else{
     const id=a.account.slice(11),s=roster.specialists.find(x=>x.id===id);
-    req(s&&s.sha256===a.specialistRevision&&hex(a.specialistRevision),'current_approved_specialist_revision_required');
+    req(s&&hex(a.specialistRevision),'current_approved_specialist_revision_required');
     req(uuid(input.artifactProofId)&&input.artifactProofId!==e.id&&e.trust==='untrusted'&&!e.verifier,'separate_artifact_proof_and_subjective_review_required');
     const proof=await store.get(input.artifactProofId),latestProof=await store.current(a.workId,proof.subject),v=proof.verifier;
     req(proof.workId===a.workId&&proof.recordedBy===work.to&&proof.trust==='verified'&&!proof.supersededBy&&!proof.invalidateReason&&latestProof?.id===proof.id&&v&&String(v.kind)==='artifact-digest','current_verified_artifact_proof_required');
     const observed=obj(v.observed);
+    req(s.sha256===a.specialistRevision||(require('./specialist-jobs') as typeof import('./specialist-jobs')).delegatedArtifactReviewer(this.root,a.workId,a.reviewer,proof,{id,revision:a.specialistRevision!}),'current_approved_specialist_revision_required');
     req(observed.recordId===proof.id&&observed.workId===a.workId&&observed.reviewer===a.reviewer&&(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.root,a.workId,a.reviewer,work.from,proof,{id,revision:a.specialistRevision!})&&typeof observed.relativePath==='string'&&hex(observed.sha256)&&typeof observed.bytes==='number'&&Number.isSafeInteger(observed.bytes)&&observed.bytes>=0&&date(observed.observedAt)&&proof.subject==='artifact:'+observed.relativePath&&proof.statement==='sha256:'+observed.sha256,'artifact_proof_not_bound_to_work_reviewer_or_hash');
     // Re-observe the exact bytes now. Stored proof is point-in-time and cannot stand in for current artifact identity.
     const freshArtifact=obj((await observeArtifactDigest(this.root,proof,a.reviewer)).observed);

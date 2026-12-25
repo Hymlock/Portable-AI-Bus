@@ -99,10 +99,10 @@ export class ProjectSpecialists{
   return this.enrollValidated(parseProfile(JSON.parse(bytes.toString('utf8'))),profileSha256,previousSha256);
  }
  /** Owner-authorized orchestration can enroll an exact validated memoryless profile. */
- enrollMemoryless(value:unknown,confirm:boolean){
+ enrollMemoryless(value:unknown,confirm:boolean,previousSha256:string|null=null){
   requireValue(confirm===true,'operator_approval_required');const p=parseProfile(value);
   requireValue(!p.memory&&!p.restartTemplate,'memoryless_profile_required');
-  return this.enrollValidated(p,hash(Buffer.from(JSON.stringify(p))),null);
+  return this.enrollValidated(p,hash(Buffer.from(JSON.stringify(p))),previousSha256);
  }
  private enrollValidated(p:Profile,profileSha256:string,previousSha256:string|null){
   const rows=this.revisions(p.id);requireValue((rows.at(-1)?.sha256??null)===previousSha256&&rows.length<MAX_REVISIONS,'specialist_revision_changed');

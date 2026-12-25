@@ -227,7 +227,7 @@ export class TalentDirectory{
   return{value:value as ProjectLink,sha:hash(bytes)};
  }
  /** Owner approves a single exact project/account link; later verified payouts reuse it. */
- async linkProject(talentId:string,projectRoot:string,profileId:string,confirmed:boolean){
+ async linkProject(talentId:string,projectRoot:string,profileId:string,confirmed:boolean,preserveRevoked=false){
   need(confirmed===true&&path.isAbsolute(projectRoot)&&slug(profileId),'talent_link_confirmation_required');
   const root=realDir(projectRoot),key=this.accountKey(root,profileId);
   this.transact(db=>this.find(db,talentId));
@@ -235,7 +235,7 @@ export class TalentDirectory{
   const result=this.transact(db=>{
    this.find(db,talentId);const prior=db.links?.find(x=>x.key===key),local=this.readLink(root,profileId);
    need(!db.sources.some(s=>s.key===key&&s.talentId!==talentId),'talent_link_account_conflict');
-   if(prior){need(prior.talentId===talentId&&local?.sha===prior.policySha256,'talent_link_policy_conflict');if(prior.active)return{status:'already-linked',policySha256:prior.policySha256};prior.active=true;return{status:'reactivated',policySha256:prior.policySha256};}
+   if(prior){need(prior.talentId===talentId&&local?.sha===prior.policySha256,'talent_link_policy_conflict');if(prior.active)return{status:'already-linked',policySha256:prior.policySha256};if(preserveRevoked)return{status:'revoked-preserved',policySha256:prior.policySha256};prior.active=true;return{status:'reactivated',policySha256:prior.policySha256};}
    need(!local,'talent_link_unpinned_local_policy');
    const dir=this.linkDirectory(root,true);need(dir,'talent_project_runtime_missing');
    const policy:ProjectLink={version:1,workspace:credentialWorkspaceKey(root),profileId,talentId,activationId:randomUUID()};
@@ -246,7 +246,7 @@ export class TalentDirectory{
    db.links.push({key,talentId,policySha256:sha,active:true});
    return{status:'linked',policySha256:sha};
   },true);
-  return {...result,sync:await this.syncLinkedProject(root,profileId)};
+  return result.status==='revoked-preserved'?result:{...result,sync:await this.syncLinkedProject(root,profileId)};
  }
  revokeProjectLink(projectRoot:string,profileId:string,confirmed:boolean){
   need(confirmed===true&&path.isAbsolute(projectRoot)&&slug(profileId),'talent_link_confirmation_required');

@@ -61,3 +61,28 @@ avoidable failure explicitly, use needs-improvement and demeritPoints (1–25);
 justified rejection and hold do not become penalties. If a policy is off,
 the review remains recorded with no points. No additional tools or authority.
 Ambiguous mailbox send reservations hold for reconciliation, not blind retries.
+
+For repeat hires, each job pins the exact approved role revision. A changed
+role for the same previously hired specialist creates a new revision of the
+same linked virtual account; older jobs retain their own review proof/revision.
+A revoked talent link stays revoked and is reported, while project work can
+continue. Hire and review-request mail preserve the existing baton.
+
+Private artifact reviews are limited to the owner-approved localReviewers
+list pinned on hire. If no list is supplied, registered built-in local seat
+names are the compatibility default; custom names require explicit operator
+approval as local. Durable relay remote identities and known remote names
+are excluded even if listed. Unknown seats that have a live lease are not
+automatically local. A live eligible local seat is preferred, then the
+eligible issuer; reviewerKnownAwake=false means wake status not demonstrated.
+No local candidate leaves the job pending with a diagnosis.
+
+Operator may use specialist_job_reassign with id, reviewer, confirm:true, or
+specialist-jobs reassign ROOT JSON, to replace an unanswered review with an
+eligible local reviewer. This appends a new delegation and refuses the old
+reviewer. If an evidence proof is already promoted or a review is recorded,
+the reassignment is held rather than rewriting the proof. If a job lock
+remains after a process stops, verify process death and review current
+reservation, mailbox messages, proof and settlement receipts manually;
+do not auto-remove locks or replay ambiguous sends. A missing send receipt
+requires operator reconciliation rather than duplicate dispatch.

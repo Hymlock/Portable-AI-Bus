@@ -112,3 +112,10 @@ the reviewer provides an actual scored recommendation and constructive lesson,
 and the existing evidence/settlement gates remain authoritative. An avoidable
 negative result is an explicit separate demerit assessment, not a penalty
 inferred from rejection or absence of review.
+
+Specialist jobs pin the profile revision, not merely the currently latest
+profile. A later authorized hire can update the same specialist's role
+without replacing its account; settlement of the earlier job still requires
+its exact immutable delegation, current artifact proof, and selected reviewer.
+Direct reviews outside named jobs continue to require the current profile.
+Revoked cross-project talent synchronization stays revoked.

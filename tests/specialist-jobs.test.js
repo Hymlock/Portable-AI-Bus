@@ -10,10 +10,10 @@ async function fixture(t,reviewers){
  const file=path.join(tmp,'template.json');fs.writeFileSync(file,bytes);talent.enroll(file,hash(bytes),true);
  const bus=new MailboxStore(root);await bus.ensureInitialized(['lead','host','reviewer']);
  const rewards=new RewardAccounts(root);if(reviewers)await rewards.configure({active:reviewers!=='off',reviewers:reviewers==='off'?'all-registered':reviewers,confirm:true});
- const jobs=new SpecialistJobs(root,talent),hire={id:'job-a',talentId:'cinema-critic',profileId:'critic',issuer:'lead',host:'host',role:'Check continuity against current approved scene.',confirm:true};
+ const jobs=new SpecialistJobs(root,talent),hire={id:'job-a',talentId:'cinema-critic',profileId:'critic',issuer:'lead',host:'host',localReviewers:['lead','reviewer'],role:'Check continuity against current approved scene.',confirm:true};
  const content='fixture output';fs.writeFileSync(path.join(root,'clip.txt'),content);
  const report={id:'job-a',reviewer:'reviewer',disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'Checked actual continuity.',lesson:'Repeat frame boundary checks.'};
- return {root,bus,rewards,jobs,hire,report,artifactSha:hash(content)};
+ return {root,bus,rewards,jobs,hire,report,talent,artifactSha:hash(content)};
 }
 test('hire is idempotent; selected independent reviewer not issuer settles exact artifact once',async t=>{
  const f=await fixture(t,['reviewer']);const first=await f.jobs.hire(f.hire);assert.equal(first.status,'hired');assert.equal((await f.jobs.hire(f.hire)).workId,first.workId);
@@ -50,4 +50,30 @@ test('separate explicit avoidable-failure review settles existing demerit gate, 
  const f=await fixture(t);await f.jobs.hire(f.hire);const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);
  const r=await f.jobs.review({...f.report,reviewer:d.reviewer,disposition:'needs-improvement',demeritPoints:5,reason:'Found an avoidable boundary error.',lesson:'Compare start and end frame.'});
  assert.equal(r.result.entry.event.type,'demerit');assert.equal(r.result.entry.event.points,-5);
+});
+
+test('second job same specialist creates pinned new revision; first remains payable; preserves baton and revocation',async t=>{
+ const f=await fixture(t,['reviewer']);const initial=(await f.bus.snapshot()).baton;
+ const first=await f.jobs.hire(f.hire);assert.deepEqual((await f.bus.snapshot()).baton,initial);
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);
+ f.talent.revokeProjectLink(f.root,'critic',true);
+ const second=await f.jobs.hire({...f.hire,id:'job-b',role:'Inspect timing on next scene.'});
+ assert.notEqual(first.revision,second.revision);assert.equal(second.talentLinkStatus,'revoked-preserved');
+ assert.equal((await f.jobs.review(f.report)).status,'settled');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+});
+test('unclassified and custom configured remote seat never receive artifact; live known local reviewer preferred',async t=>{
+ const f=await fixture(t);await f.bus.registerAgents(['stranger','cloud-artist']);
+ const folder=path.join(f.root,'.ai-bus','runtime','shared-relay-results');fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'policy.json'),JSON.stringify({remoteSeat:'cloud-artist'}));
+ await f.jobs.hire({...f.hire,localReviewers:['lead','reviewer','cloud-artist']});
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha,['stranger','cloud-artist','reviewer']);
+ assert.equal(d.reviewer,'reviewer');assert.equal(d.reviewerKnownAwake,true);
+ assert.equal((await f.bus.read('cloud-artist',true)).length,0);assert.equal((await f.bus.read('stranger',true)).length,0);
+});
+test('operator replacement revokes first unanswered reviewer; new reviewer settles on pinned evidence',async t=>{
+ const f=await fixture(t);await f.jobs.hire(f.hire);let d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);
+ assert.equal(d.reviewer,'lead');assert.equal(d.reviewerKnownAwake,false);
+ await assert.rejects(f.jobs.reassign('job-a','reviewer',false),/operator_reassignment_required/);
+ d=await f.jobs.reassign('job-a','reviewer',true,['reviewer']);assert.equal(d.reviewerKnownAwake,true);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'lead'}),/only_selected_independent_reviewer/);
+ assert.equal((await f.jobs.review(f.report)).status,'settled');await assert.rejects(f.jobs.reassign('job-a','lead',true),/review_already_answered/);
 });
