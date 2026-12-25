@@ -281,8 +281,8 @@ export async function callSeatTool(
   // A legacy server silently drops an unknown informational-send flag. Verify
   // the advertised boolean on this exact discovered authenticated endpoint
   // before this side effect, not against a cached schema or another instance.
-  if (name === 'mailbox_send' && input.preserveBaton === true) {
-    await verifyPreserveBatonSupport(connection, options, runtime);
+  if (name === 'mailbox_send' && (input.preserveBaton === true || input.resumeDeferred !== undefined)) {
+    await verifyPreserveBatonSupport(connection, options, runtime, input.resumeDeferred === true);
   }
   const value = await requestJson(connection, '/v1/tool', {
     method: 'POST',
@@ -301,7 +301,7 @@ export async function assertPreserveBatonSupport(options: WorkerClientOptions, r
   const connection = await discoverConnection(options);
   await verifyPreserveBatonSupport(connection, options, runtime);
 }
-async function verifyPreserveBatonSupport(connection: Connection, options: WorkerClientOptions, runtime: WorkerClientRuntime): Promise<void> {
+async function verifyPreserveBatonSupport(connection: Connection, options: WorkerClientOptions, runtime: WorkerClientRuntime, resumeDeferred=false): Promise<void> {
   const value = await requestJson(connection, '/v1/tools', {
     method: 'GET', redirect: 'error', signal: options.signal
   }, runtime, CONTROL_REQUEST_TIMEOUT_MS);
@@ -311,7 +311,44 @@ async function verifyPreserveBatonSupport(connection: Connection, options: Worke
       matching[0]?.inputSchema?.properties?.preserveBaton?.type !== 'boolean') {
     throw new Error('serving_harness_preserve_baton_unsupported');
   }
+  if(resumeDeferred && matching[0]?.inputSchema?.properties?.resumeDeferred?.type !== 'boolean')
+    throw new Error('serving_harness_deferred_send_unsupported');
 }
+
+/** The receipt identity remains canonical across original and resumed transport. */
+export function harnessRequestFingerprint(request: unknown) {
+  const stableJson=(value:unknown):string=>{
+    if(Array.isArray(value))return `[${value.map(stableJson).join(',')}]`;
+    if(value&&typeof value==='object')return `{${Object.entries(value).sort(([left],[right])=>left.localeCompare(right))
+      .map(([key,item])=>`${JSON.stringify(key)}:${stableJson(item)}`).join(',')}}`;
+    return JSON.stringify(value);
+  };
+  return createHash('sha256').update(stableJson(request)).digest('hex');
+}
+export type RelayDeferralReason='bus_halted'|'queue_full';
+export function relayTypedRefusal(error:unknown):RelayDeferralReason|undefined {
+  if(!(error instanceof HarnessRequestError))return undefined;
+  return error.status===423&&error.code==='bus_halted'?'bus_halted':
+    error.status===429&&error.code==='queue_full'?'queue_full':undefined;
+}
+export function verifiedDeferredReceipt(value:unknown,principal:string,requestId:string,fingerprint:string):RelayDeferralReason|undefined {
+  const r=value as Record<string,unknown>|undefined;
+  if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).sort().join('|')!=='fingerprint|finishedAt|principal|refusalCode|requestId|schemaVersion|startedAt|state|tool'||
+    r.schemaVersion!==1||r.principal!==principal||r.requestId!==requestId||r.fingerprint!==fingerprint||r.tool!=='mailbox_send'||r.state!=='failed'||
+    typeof r.startedAt!=='string'||typeof r.finishedAt!=='string'||!Number.isFinite(Date.parse(r.startedAt))||
+    !Number.isFinite(Date.parse(r.finishedAt))||Date.parse(r.finishedAt)<Date.parse(r.startedAt))return undefined;
+  return r.refusalCode==='queue_full'||r.refusalCode==='bus_halted'?r.refusalCode:undefined;
+}
+/** Authenticated status is a hint only. Unknown/malformed status fails closed. */
+export function relayDeferralReason(raw:unknown,sender:string,recipient:string):RelayDeferralReason|undefined {
+  const s=raw as {brief?:unknown;halted?:unknown;agents?:unknown;unread?:Record<string,unknown>;queue?:{unread?:Record<string,unknown>;maxUnreadPerSeat?:unknown}};
+  const unread=s?.unread?.[recipient], cap=s?.queue?.maxUnreadPerSeat;
+  if(s?.brief!==true||typeof s.halted!=='boolean'||!Array.isArray(s.agents)||!s.agents.includes(sender)||!s.agents.includes(recipient)||
+    typeof unread!=='number'||!Number.isSafeInteger(unread)||unread<0||s.queue?.unread?.[recipient]!==unread||
+    typeof cap!=='number'||!Number.isSafeInteger(cap)||cap<=0)throw new Error('invalid_authenticated_relay_status');
+  return s.halted?'bus_halted':unread>=cap?'queue_full':undefined;
+}
+
 async function discoverConnection(options: WorkerClientOptions): Promise<Connection> {
   throwIfAborted(options.signal);
   const root = path.resolve(options.root);

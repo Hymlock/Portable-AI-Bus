@@ -17,7 +17,7 @@ test('host adapter re-reads authenticated exact task, exports only approved send
   validateDispatchTask:(_p,_sha,_id,sender,m)=>({assignmentSha256:assignment,seq:m.seq,project:'p',from:sender}),
   dispatchRelay:async req=>{calls.push(req);if(req.operation==='export')return {status:'exported'};if(req.operation==='discover')return {status:'discovered',candidates:[{commentId:99,kind:'progress'},{commentId:100,kind:'result'},{commentId:101,kind:'result'}],truncated:false};return {status:'imported',kind:req.commentId===99?'progress':'result',commentId:req.commentId,mailSeq:101};}
  };
- await runRemoteHost(args,{dispatcher,now:()=>now,share:async(root,repoId,commentId)=>{shared.push([root,repoId,commentId]);return {status:'shared',commentId,mailSeq:101,requester:'alice'};},call:async(o,name,input,requestId)=>{assert.equal(o.seat,'duet');if(name==='mailbox_read'){acknowledged.push([input,requestId]);return {result:{messages:[rows[0]]}};}assert.equal(name,'mailbox_inbox');assert.equal(input.all,false);return {result:{messages:rows}};},
+ await runRemoteHost(args,{dispatcher,now:()=>now,share:async(root,repoId,commentId)=>{shared.push([root,repoId,commentId]);return {status:'shared',commentId,mailSeq:101,requester:'alice'};},call:async(o,name,input,requestId)=>{assert.equal(o.seat,'duet');if(name==='mailbox_read'){acknowledged.push([input,requestId]);return {result:{messages:[rows[0]]}};}if(name==='mailbox_status')return {result:{brief:true,halted:false,agents:['duet','alice'],unread:{alice:0},queue:{unread:{alice:0},maxUnreadPerSeat:200}}};assert.equal(name,'mailbox_inbox');assert.equal(input.all,false);return {result:{messages:rows}};},
  controller:(membership,a)=>({run:async opts=>{
   assert.equal(opts.seat,'duet');assert.equal(a.eventHealthy(),false);assert.equal(membership.pollMs,300000);
   assert.equal(await a.select(2),undefined);const r=await a.select(1);assert.equal(r.sender,'alice');
@@ -47,7 +47,7 @@ test('only published terminal result acknowledges exact unread task; failures an
   let active=true,digest=assignment,reads=0,imports=0,shares=0;const acks=[];
   const original={seq:7,from:'alice',createdAt:new Date(now).toISOString()};
   const dispatcher={readActivationRouting:()=>{if(!active)throw Error('paused');return {activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']};},validateDispatchTask:(_p,_sha,_id,sender,m)=>({assignmentSha256:digest,seq:m.seq,project:'p',from:sender}),dispatchRelay:async()=>{imports++;if(mode==='import-error')throw Error('uncertain');return {status:'imported',commentId:71,mailSeq:81,kind:['blocked','ack','progress'].includes(mode)?mode:'result'};}};
-  await runRemoteHost(args,{dispatcher,now:()=>now,share:async()=>{shares++;if(mode==='share-error')throw Error('failed');if(mode==='paused')active=false;if(mode==='changed-task')digest='c'.repeat(64);return {status:mode==='inactive'?'inactive':mode==='already-shared'?'already-shared':'shared',commentId:mode==='share-mismatch'?72:71,mailSeq:81,requester:'alice'};},call:async(_o,name,input,requestId)=>{if(name==='mailbox_inbox'){reads++;return {result:{messages:mode==='already-read'&&reads>1?[]:[original]}};}assert.equal(name,'mailbox_read');acks.push({input,requestId});if(mode==='ack-error')throw Error('uncertain receipt');return {result:{messages:[original]}};},controller:(_m,a)=>({run:async()=>{
+  await runRemoteHost(args,{dispatcher,now:()=>now,share:async()=>{shares++;if(mode==='share-error')throw Error('failed');if(mode==='paused')active=false;if(mode==='changed-task')digest='c'.repeat(64);return {status:mode==='inactive'?'inactive':mode==='already-shared'?'already-shared':'shared',commentId:mode==='share-mismatch'?72:71,mailSeq:81,requester:'alice'};},call:async(_o,name,input,requestId)=>{if(name==='mailbox_inbox'){reads++;return {result:{messages:mode==='already-read'&&reads>1?[]:[original]}};}if(name==='mailbox_status')return {result:{brief:true,halted:false,agents:['duet','alice'],unread:{alice:0},queue:{unread:{alice:0},maxUnreadPerSeat:200}}};assert.equal(name,'mailbox_read');acks.push({input,requestId});if(mode==='ack-error')throw Error('uncertain receipt');return {result:{messages:[original]}};},controller:(_m,a)=>({run:async()=>{
     const r=await a.select(7);const signal=new AbortController().signal;
     if(mode==='import-error'){await assert.rejects(a.import(r,71,signal));return;}
     const state=await a.import(r,71,signal);
@@ -60,4 +60,21 @@ test('only published terminal result acknowledges exact unread task; failures an
   assert.equal(acks.length,['already-shared','ack-error'].includes(mode)?1:0,mode);
   if(acks.length)assert.deepEqual(acks[0].input,{agent:'duet',seqs:[7]});
  }
+});
+
+test('host preflight defers exact recipient and accepts only exact verified deferred child',async()=>{
+ let halted=true,unread=0,attempts=0,reason='queue_full',comment=71;
+ const original={seq:7,from:'alice',createdAt:new Date(now).toISOString()};
+ const dispatcher={readActivationRouting:()=>({activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']}),validateDispatchTask:()=>({assignmentSha256:assignment,seq:7,project:'p',from:'alice'}),dispatchRelay:async()=>{attempts++;return {status:'deferred',commentId:comment,reason};}};
+ await runRemoteHost(args,{dispatcher,now:()=>now,call:async(_o,name)=>{
+   if(name==='mailbox_inbox')return {result:{messages:[original]}};
+   assert.equal(name,'mailbox_status');return {result:{brief:true,halted,agents:['duet','alice'],unread:{alice:unread},queue:{unread:{alice:unread},maxUnreadPerSeat:1}}};
+ },controller:(_m,a)=>({run:async()=>{
+   const r=await a.select(7),signal=new AbortController().signal;
+   assert.equal(await a.import(r,71,signal),'deferred');assert.equal(attempts,0);
+   halted=false;unread=1;assert.equal(await a.import(r,71,signal),'deferred');assert.equal(attempts,0);
+   unread=0;assert.equal(await a.import(r,71,signal),'deferred');assert.equal(attempts,1);
+   comment=72;await assert.rejects(a.import(r,71,signal),/invalid_deferred_receipt/);
+   comment=71;reason='raw failure';await assert.rejects(a.import(r,71,signal),/invalid_deferred_receipt/);
+ }})});
 });

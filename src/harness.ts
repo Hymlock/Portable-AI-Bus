@@ -11,6 +11,7 @@ import { credentialWorkspaceKey } from './workspace-key';
 import { SpecialistJobs } from './specialist-jobs';
 import { RewardAccounts, Disposition } from './reward-accounts';
 import { listSharedResults, readSharedResult } from './shared-relay-results';
+import { harnessRequestFingerprint, verifiedDeferredReceipt } from './worker-client';
 
 type ToolDefinition = {
   name: string;
@@ -34,6 +35,7 @@ type StoredRequest = {
   finishedAt?: string;
   result?: unknown;
   error?: string;
+  refusalCode?: 'queue_full'|'bus_halted';
   principal: string;
 };
 
@@ -420,6 +422,7 @@ export class HarnessServer {
             // dropped on the HTTP path - which is the only path agents actually use.
             keepBaton: { type: 'boolean', description: 'Explicitly assign the sender (true) or recipient (false).' },
             preserveBaton: { type: 'boolean', description: 'True sends without changing the existing baton holder, since or reason (including unheld). Cannot be combined with keepBaton.' },
+            resumeDeferred: { type: 'boolean', description: 'Only exact authenticated relay sends with durable typed non-send refusal may resume. Never starts an absent request.' },
               operationId:{type:'string',description:'Optional stable exact operation number; requires preserveBaton and no supersession.'},
             // Item 18, audit finding - and it is the SAME defect the keepBaton note above
             // records, made twice. `supersedes` reached only MailboxStore.send, so the
@@ -599,8 +602,24 @@ export class HarnessServer {
       }
     }
     const principalKey = `${principal.kind}:${principal.id}`;
+    // Retry marker is transport-only. Preserve the exact original canonical
+    // send fingerprint consumed by the relay and the shared result board.
+    const marker = request.input?.resumeDeferred;
+    const resume = marker === true;
+    if (marker !== undefined) {
+      if (!resume || request.name !== 'mailbox_send') throw new InputValidationError('Invalid deferred-send marker.');
+      const { resumeDeferred: _, ...input } = request.input!;
+      request = { ...request, input };
+    }
+    const input = request.input ?? {};
+    const relaySend = principal.kind === 'seat' && request.name === 'mailbox_send' && /^relay:[a-f0-9]{64}$/.test(request.requestId) &&
+      Object.keys(input).sort().join('|') === 'body|from|kind|preserveBaton|subject|to' && input.from === principal.id &&
+      input.kind === 'note' && input.preserveBaton === true && isSeatName(input.to) && input.to !== input.from &&
+      typeof input.subject === 'string' && /^\[remote relay: unverified (ack|progress|result|blocked)\] assignment #[1-9]\d*$/.test(input.subject) &&
+      typeof input.body === 'string' && input.body.length > 0;
+    if (resume && !relaySend) throw new InputValidationError('Deferred resume requires an exact relay send.');
     const cacheKey = `${principalKey}:${request.requestId}`;
-    const fingerprint = requestFingerprint({ principal: principalKey, request });
+    const fingerprint = harnessRequestFingerprint({ principal: principalKey, request });
     const active = this.inFlight.get(cacheKey);
     if (active) {
       this.assertMatchingFingerprint(request.requestId, fingerprint, active.fingerprint);
@@ -615,6 +634,8 @@ export class HarnessServer {
       const stored = await this.loadStoredRequest(request.requestId, principalKey);
       if (stored) {
         this.assertMatchingFingerprint(request.requestId, fingerprint, stored.fingerprint);
+        if(resume&&(stored.schemaVersion!==1||stored.principal!==principalKey||stored.requestId!==request.requestId||stored.tool!=='mailbox_send'))
+          throw new HarnessHttpError(409,'invalid_deferred_receipt','Exact durable receipt identity mismatch.');
         if (stored.state === 'completed') {
           this.rememberCompleted(cacheKey, fingerprint, stored.result);
           return stored.result;
@@ -622,7 +643,11 @@ export class HarnessServer {
         if (stored.state === 'in_progress') {
           throw new HarnessHttpError(409, 'indeterminate_request', `Request ${request.requestId} was interrupted while in progress; inspect its evidence before choosing a new request id.`);
         }
-        throw new HarnessHttpError(409, 'recorded_failure', stored.error ?? `Request ${request.requestId} previously failed.`);
+        if (!(resume && relaySend && verifiedDeferredReceipt(stored,principalKey,request.requestId,fingerprint))) {
+          throw new HarnessHttpError(409, 'recorded_failure', stored.error ?? `Request ${request.requestId} previously failed.`);
+        }
+      } else if (resume) {
+        throw new HarnessHttpError(409, 'deferred_receipt_missing', 'Exact durable deferred-send proof is missing.');
       }
       const startedAt = new Date().toISOString();
       await this.storeRequest({ schemaVersion: 1, requestId: request.requestId, fingerprint, tool: request.name, state: 'in_progress', startedAt, principal: principalKey });
@@ -635,6 +660,15 @@ export class HarnessServer {
         await this.audit({ event: 'tool_complete', principal: principalKey, requestId: request.requestId, tool: request.name, result: summarize(result) }).catch(() => undefined);
         return result;
       } catch (error) {
+        if (relaySend && (error instanceof QueueFullError || error instanceof BusHaltedError)) {
+          // Both typed guards run before a send is allocated or persisted.
+          // Keep the exact pinned failure receipt; absence is never proof.
+          const refusalCode = error instanceof QueueFullError ? 'queue_full' : 'bus_halted';
+          await this.storeRequest({schemaVersion:1,requestId:request.requestId,fingerprint,tool:request.name,
+            state:'failed',startedAt,finishedAt:new Date().toISOString(),principal:principalKey,refusalCode});
+          await this.audit({event:'tool_refused',principal:principalKey,requestId:request.requestId,tool:request.name,code:refusalCode}).catch(()=>undefined);
+          throw error;
+        }
         if (error instanceof QueueFullError) {
           // Not a recorded failure: the same requestId must be retriable after the backoff.
           await fs.rm(this.storedRequestPath(request.requestId, principalKey), { force: true }).catch(() => undefined);
@@ -1278,21 +1312,6 @@ function httpFailure(error: unknown) {
   if (error instanceof EvidencePromotionError) return new HarnessHttpError(409, 'evidence_not_promoted', error.message);
   if (error instanceof SyntaxError) return new HarnessHttpError(400, 'invalid_json', error.message);
   return new HarnessHttpError(500, 'internal_error', asMessage(error), true);
-}
-
-function requestFingerprint(request: unknown) {
-  return createHash('sha256').update(stableJson(request)).digest('hex');
-}
-
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function requireAgent(value: unknown) {

@@ -61,7 +61,7 @@ function makeFixture(t,relayConfig=config){
   const runChild=(args,env)=>{
     state.child++;
     assert.deepEqual(args,[input.operation,'--root',fs.realpathSync(root),'--config',fs.realpathSync(cfgPath),'--config-sha256',
-      crypto.createHash('sha256').update(JSON.stringify(relayConfig)).digest('hex'),'--seq','123',...(input.page===undefined?[]:['--page',String(input.page)]),'--confirm']);
+      crypto.createHash('sha256').update(JSON.stringify(relayConfig)).digest('hex'),'--seq','123',...(input.commentId===undefined?[]:['--comment-id',String(input.commentId)]),...(input.page===undefined?[]:['--page',String(input.page)]),'--confirm']);
     assert.equal(env.PAB_GITHUB_TOKEN,state.minted.token);
     assert.equal(Object.keys(env).some(k=>['node_path','node_options'].includes(k.toLowerCase())),false);
     assert.equal(process.env.PAB_GITHUB_TOKEN,undefined);
@@ -211,4 +211,13 @@ test('only exact read-only transient child diagnostic with confirmed revocation 
  await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
  f.input.operation='discover';f.state.childStderr+='unexpected extra text';
  await assert.rejects(f.execute(),e=>e.message==='app_token_or_relay_failed_token_revoked');
+});
+
+test('deferred import receipt permits only exact bounded reason and comment ID',async t=>{
+ const f=makeFixture(t);f.input.operation='import';f.input.commentId=51;
+ f.state.childReceipt={status:'deferred',commentId:51,reason:'queue_full'};
+ const r=await f.execute();assert.equal(r.status,'deferred');assert.equal(r.reason,'queue_full');assert.equal(r.commentId,51);assert.equal(r.tokenRevocation,'revoked');
+ for(const invalid of [{status:'deferred',commentId:51,reason:'raw error'},{status:'deferred',commentId:51,reason:'bus_halted',body:'untrusted'},{status:'deferred',commentId:-1,reason:'bus_halted'},{status:'deferred',commentId:52,reason:'bus_halted'}]){
+   f.state.childReceipt=invalid;await assert.rejects(f.execute(),/failed_token_revoked/);
+ }
 });

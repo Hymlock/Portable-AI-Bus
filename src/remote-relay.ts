@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { assertPreserveBatonSupport, callSeatTool } from './worker-client';
+import { assertPreserveBatonSupport, callSeatTool, harnessRequestFingerprint, relayDeferralReason, RelayDeferralReason, verifiedDeferredReceipt, relayTypedRefusal } from './worker-client';
 
 type Row = Record<string, unknown>;
 export type RelayConfig = {
@@ -385,7 +385,9 @@ export class RemoteRelay {
         const reserve=j.read(fresh.name+'.json'),done=j.read(fresh.name+'-done.json');
         if(reserve||done){
           if(reserve&&equalRecord(reserve,fresh.receipt)&&done&&positive(done.mailSeq)&&equalRecord(done,{...fresh.receipt,mailSeq:done.mailSeq}))continue;
-          heldCommentIds.push(c.id);continue;
+          if(!(reserve&&equalRecord(reserve,fresh.receipt)&&!done&&this.deferredProof(fresh))){
+            heldCommentIds.push(c.id);continue;
+          }
         }
         candidates.push({commentId:c.id,kind:fresh.kind});
         // Deliberately return the same partially considered page so a later
@@ -404,22 +406,53 @@ export class RemoteRelay {
     const x=await this.response(seq,commentId);
     const prior=x.j.read(x.name+'.json');
     invariant(prior||!x.j.read(x.name+'-done.json'),'orphan_import_receipt_hold');
+    let priorProof:{reason:RelayDeferralReason;digest:string}|undefined;
     if(prior){
       invariant(equalRecord(prior,x.receipt),'import_replay_or_content_conflict');
       const done=x.j.read(x.name+'-done.json');
       if(done&&positive(done.mailSeq)&&equalRecord(done,{...x.receipt,mailSeq:done.mailSeq}))return {status:'already-imported',commentId,mailSeq:done.mailSeq,kind:x.kind};
-      throw new Error('import_indeterminate_use_adopt_import');
+      priorProof=this.deferredProof(x);
+      invariant(priorProof,'import_indeterminate_use_adopt_import');
     }
+    const options={root:this.root,seat:this.cfg.seat};
+    const reason=relayDeferralReason((await this.bus(options,'mailbox_status',{})).result,this.cfg.seat,this.cfg.recipient);
+    if(reason)return {status:'deferred',commentId,reason};
     // Unsupported serving harness must refuse before an import reservation or
     // local side effect. callSeatTool repeats this preflight on the actual
     // discovered endpoint before sending to fence a serving-instance change.
-    await this.assertFeature({root:this.root,seat:this.cfg.seat});
+    await this.assertFeature(options);
     assertActivationGuard(this.activationGuard);
-    invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
+    if(!prior)invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
     assertActivationGuard(this.activationGuard);
-    const result=await this.bus({root:this.root,seat:this.cfg.seat},'mailbox_send',
-      {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,preserveBaton:true},x.requestId);
-    return this.recordImported(x,result.result,commentId);
+    try {
+      const result=await this.bus(options,'mailbox_send',
+        {...this.sendInput(x),...(prior?{resumeDeferred:true}:{})},x.requestId);
+      return this.recordImported(x,result.result,commentId);
+    } catch(error) {
+      // No HTTP message or generic failure is proof. Only the local harness's
+      // exact durable typed refusal record says this attempt sent nothing.
+      const deferred=this.deferredProof(x);
+      if(deferred&&(deferred.digest!==priorProof?.digest||relayTypedRefusal(error)===deferred.reason))return {status:'deferred',commentId,reason:deferred.reason};
+      throw error;
+    }
+  }
+  private sendInput(x:{subject:string;body:string}){
+    return {from:this.cfg.seat,to:this.cfg.recipient,kind:'note',subject:x.subject,body:x.body,preserveBaton:true};
+  }
+  private deferredProof(x:{requestId:string;subject:string;body:string}):{reason:RelayDeferralReason;digest:string}|undefined {
+    const root=fs.realpathSync(this.root),principal='seat:'+this.cfg.seat;
+    const file=path.join(root,'.ai-bus','runtime','harness','requests',hash(principal+'\0'+x.requestId)+'.json');
+    try {
+      const actual=fs.realpathSync(file);
+      invariant(inside(root,actual)&&actual===file,'unsafe_request_receipt');
+      const r=obj(safeRead(actual,256*1024));
+      const fingerprint=harnessRequestFingerprint({principal,request:{requestId:x.requestId,name:'mailbox_send',input:this.sendInput(x)}});
+      const reason=verifiedDeferredReceipt(r,principal,x.requestId,fingerprint);
+      if(reason)return {reason,digest:hash(JSON.stringify(r))};
+    } catch(error) {
+      if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+    }
+    return undefined;
   }
   private recordImported(x:Awaited<ReturnType<RemoteRelay['response']>>,raw:unknown,commentId:number):Row{
     const m=obj(raw);

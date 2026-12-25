@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import { callSeatTool, WorkerClientOptions } from './worker-client';
+import { callSeatTool, WorkerClientOptions, relayDeferralReason } from './worker-client';
 import { RemoteHostController, Membership, HostAdapters, CommentSignal, queueRemoteHint, subscribeRemoteHints } from './remote-host-controller';
 import { shareImportedResult } from './shared-relay-results';
 
@@ -115,7 +115,14 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
       }catch{console.error('remote-host: exact terminal task acknowledgement pending or uncertain; reconcile local receipt without repeating remote work.');return 'pending';}
     },
     import:async(receipt,commentId,signal)=>{
+      invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
+      const reason=relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,receipt.sender);
+      if(reason)return 'deferred';
       const result=await dispatch(receipt,'import',signal,commentId);
+      if(result.status==='deferred'){
+        invariant(result.commentId===commentId&&(result.reason==='bus_halted'||result.reason==='queue_full'),'invalid_deferred_receipt');
+        return 'deferred';
+      }
       if(['imported','already-imported'].includes(String(result.status))){
         // The imported note is already durable. Sharing is local and
         // idempotent under the SAME activation; it cannot re-export or
