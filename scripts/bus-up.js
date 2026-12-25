@@ -130,8 +130,9 @@ uniqueSeatNames([consoleSeat,...brainSeats]);
 for(const [label,dir] of [['--root',root],['--workdir',workdir],['--claim-repo',claimRepo]]){
   if(!fs.statSync(dir,{throwIfNoEntry:false})?.isDirectory())throw new Error(label+' is not a directory: '+dir);
 }
-for(const file of [brainFile,...['mailbox.js','harness.js','worker-client.js','brain/cli.js','seat-name.js','lock-owner.js'].map(name=>path.join(DIST,name))]){
-  if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile())throw new Error('Required startup file is missing: '+file);
+// Without workers their program isn't needed. An installation without VS Code doesn't have it.
+for(const file of [...(brainSeats.length?[brainFile]:[]),...['mailbox.js','harness.js','worker-client.js','brain/cli.js','seat-name.js','lock-owner.js'].map(name=>path.join(DIST,name))]){
+  if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile())throw new Error('Required startup file is missing: '+file+(file===brainFile?'. Start the bus with the scripts in your copy of the repository, or use --brains none.':''));
 }
 if(samePath(brainFile,path.join(REPO,'brains','agent-seat.js'))&&brainSeats.some(s=>!FUNDED_SEATS.includes(s))){
   throw new Error('Default agent-seat brain requires a funded seat; custom seats need their own brain.');

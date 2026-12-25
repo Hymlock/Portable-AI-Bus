@@ -40,6 +40,14 @@ export function submitEventHint(args:string[],runtime:CliRuntime={}){
   const d:Dispatcher=runtime.dispatcher??require('./relay-dispatch');const route=d.readActivationRouting(v['--manifest'],v['--activation-sha256'],(runtime.now??Date.now)());
   return {status:queueRemoteHint(membershipFor(route,v['--activation-sha256']),{repoId:ids[0],issueId:ids[1],commentId:ids[2]})?'queued':'already-queued'};
 }
+/** Fixed words only: nothing of the task's own text goes into the notice. */
+const REFUSED:Record<string,string>={
+  task_outside_approved_activation_policy:'its kind of work, content or abilities are not in the owner\'s approval. Do not label it differently. Send a task that fits, or ask the owner to widen the approval',
+  task_not_explicit_remote_intent_or_too_large:'it is too long, or it does not have the form of a task for a remote helper',
+  unsafe_or_oversized_text:'it is too long, or something in it looks like a password or key',
+  invalid_remote_task_envelope:'it does not have the form of a task for a remote helper',
+  task_local_or_sensitive_reference_held:'it names a local folder or something else that has to stay on this computer'
+};
 /** Fixed bounded defaults. No CLI override can silently expand approved task scope. */
 export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Promise<void>{
   invariant(typeof options.manifestPath==='string'&&hex(options.activationSha256),'invalid_host_options');
@@ -60,12 +68,25 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     invariant(matches.length<=1,'duplicate_mailbox_sequence');
     return matches[0];
   };
+  const told=new Set<number>();
+  // A refused task used to be skipped in silence, and its sender waited for an answer that could not come.
+  const tellRefused=async(sender:string,seq:number,error:unknown)=>{
+    const code=error instanceof Error?error.message:'';
+    if(told.has(seq)||!Object.prototype.hasOwnProperty.call(REFUSED,code))return;
+    try{
+      if(relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,sender))return;
+      await call(worker,'mailbox_send',{from:routing.remoteSeat,to:sender,kind:'note',preserveBaton:true,
+        subject:'REMOTE-REFUSED task '+seq,body:'Task '+seq+' was not sent to the remote helper: '+REFUSED[code]+'. (This note comes from the connection on this computer, not from the helper.)'},'remote-refused:'+options.activationSha256.slice(0,16)+':'+seq);
+      told.add(seq);
+    }catch{/* It is said at the next look. A notice must never stop the connection. */}
+  };
   const select:HostAdapters['select']=async(seq)=>{
     const m=await readCurrent(seq);
     if(!m||typeof m.from!=='string'||!routing.senders.includes(m.from)||typeof m.createdAt!=='string')return;
     const createdAt=Date.parse(m.createdAt);
     if(!positive(createdAt)||createdAt<membership.acceptedAt)return;
-    let task;try{task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,m.from,m,now());}catch{return;}
+    let task;try{task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,m.from,m,now());}
+    catch(error){if(m.kind==='task'||m.kind==='handoff')await tellRefused(m.from,seq,error);return;}
     invariant(task.seq===seq&&task.from===m.from&&hex(task.assignmentSha256)&&task.project===routing.project,'invalid_exact_dispatch_metadata');
     return {id:task.assignmentSha256,seq,digest:task.assignmentSha256,sender:task.from,createdAt};
   };
