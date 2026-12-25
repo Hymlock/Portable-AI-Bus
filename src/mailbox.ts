@@ -579,21 +579,21 @@ export class MailboxStore {
     };
   }
 
-  async ensureInitialized(agents: string[] = [], maxRounds = DEFAULT_MAX_ROUNDS): Promise<MailboxState> {
+  async ensureInitialized(agents: string[] = [], maxRounds = DEFAULT_MAX_ROUNDS, addAgents = false): Promise<MailboxState> {
     return this.withLock(async () => {
       const alreadyInitialized = await this.exists(this.paths.statePath);
       const existing = await this.loadStateUnsafe();
-      // The roster PASSED IN is the roster - not an addition to whatever accumulated before.
+      // Explicit operator init replaces the roster unless additive startup mode is requested.
       // Union semantics made ghost seats permanent: once `hymlock` and `worker` were seated by a
       // mistaken run, no later correct run could evict them, and reports piled up unread against a
       // seat no human could read.
       //
       // An EMPTY list means "do not touch the roster", never "retire everyone". `init` with no
       // --agents is a real thing operators type by accident, and it must stay harmless.
-      const normalizedAgents = agents.length === 0
-        ? this.uniqueAgents(existing.agents)
-        : this.uniqueAgents(agents);
-      if (agents.length > 0) {
+      const normalizedAgents = addAgents
+        ? this.uniqueAgents([...existing.agents, ...agents])
+        : agents.length === 0 ? this.uniqueAgents(existing.agents) : this.uniqueAgents(agents);
+      if (!addAgents && agents.length > 0) {
         const retiring = existing.agents.filter((agent) => !normalizedAgents.includes(agent));
         // Retiring a seat mid-flight would orphan its claims and let another seat edit the same
         // file. Refuse and make the operator resolve it deliberately.
@@ -620,7 +620,7 @@ export class MailboxStore {
       const next = {
         ...existing,
         agents: normalizedAgents,
-        maxRounds: alreadyInitialized ? Math.max(existing.maxRounds, maxRounds) : maxRounds
+        maxRounds: alreadyInitialized ? (addAgents ? existing.maxRounds : Math.max(existing.maxRounds, maxRounds)) : maxRounds
       };
       await this.writeStateUnsafe(next);
       if (!(await this.exists(this.paths.transcriptPath))) {
@@ -3899,9 +3899,11 @@ async function runCli(argv = process.argv.slice(2)) {
 
   switch (command) {
     case 'init': {
+      if (args['add-agents'] !== undefined && args['add-agents'] !== true) throw new Error('--add-agents is a standalone flag.');
       const state = await store.ensureInitialized(
         listArg(args, 'agents'),
-        intArg(args, 'max-rounds', DEFAULT_MAX_ROUNDS)
+        intArg(args, 'max-rounds', DEFAULT_MAX_ROUNDS),
+        args['add-agents'] === true
       );
       console.log(json ? JSON.stringify(state, null, 2) : `mailbox initialized for ${state.agents.join(', ')}`);
       return 0;

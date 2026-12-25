@@ -75,3 +75,26 @@ test('bus-up refuses to give the pilot a brain as well', () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /also in --brains/i);
 });
+
+
+test('startup additive init preserves existing custom/remote seats, mail, baton and configured limit; restart delegates it', async t=>{
+  require('./helpers/require-fresh-dist')();
+  const os=require('node:os'),root=fs.mkdtempSync(path.join(os.tmpdir(),'pab-roster-startup-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
+  const {MailboxStore}=require('../dist/mailbox'),bus=new MailboxStore(root);
+  await bus.ensureInitialized(['claude','custom-role','duet'],123);
+  const mail=await bus.send({from:'claude',to:'duet',kind:'task',subject:'Fixture pending remote work',body:'Preserve this exact task.'});
+  const before=await bus.snapshot(),beforeMail=await bus.show(mail.seq);
+  const cli=path.join(__dirname,'..','dist','mailbox.js');
+  const invoke=(args)=>spawnSync(process.execPath,[cli,'init','--root',root,...args],{encoding:'utf8',windowsHide:true});
+  const result=invoke(['--add-agents','--agents','claude,codex,grok','--max-rounds','6000']);
+  assert.equal(result.status,0,result.stderr);
+  const after=await bus.snapshot();
+  assert.deepEqual(new Set(after.agents),new Set(['claude','custom-role','duet','codex','grok']));
+  assert.deepEqual(after.baton,before.baton);assert.equal(after.maxRounds,before.maxRounds);
+  assert.deepEqual(await bus.show(mail.seq),beforeMail);
+  assert.notEqual(invoke(['--add-agents','false','--agents','claude']).status,0);
+  assert.deepEqual((await bus.snapshot()).agents,after.agents);
+  assert.match(defaultsOf('bus-up.js').source,/mailbox\(\['init', '--add-agents'/);
+  assert.match(defaultsOf('bus-restart.js').source,/path.join\(repo, 'scripts', 'bus-up.js'\)/);
+ });
