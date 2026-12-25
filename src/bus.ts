@@ -707,6 +707,7 @@ export class WorkspaceBus {
     const copies = [
       { from: 'bin', to: path.join(paths.busDir, 'bin') },
       { from: 'templates/tool-catalog.json', to: path.join(paths.busDir, 'bin', 'tool-catalog.defaults.json') },
+      { from: 'dist/foreign-text.js', to: path.join(paths.busDir, 'bin', 'foreign-text.js') },
       { from: 'dist/seat-name.js', to: path.join(paths.busDir, 'bin', 'seat-name.js') },
       { from: 'dist/lock-owner.js', to: path.join(paths.busDir, 'bin', 'lock-owner.js') },
       { from: 'dist/mailbox.js', to: path.join(paths.busDir, 'bin', 'mailbox.js') },

@@ -94,6 +94,7 @@ async function run() {
   await new MailboxStore(first).registerAgents(['helper']);
   // A new task keeps a copy of the last one's files, and a bus is only removed when it is one and nothing else runs it.
   const staged = new WorkspaceBus({});
+  await fs.access(path.join(first, '.ai-bus/bin/foreign-text.js'));
   const price = '$10, $& and $1,000';
   assert.equal(staged.replaceSection('## Cost\nold', 'Cost', price), '## Cost\n' + price + '\n');
   await fs.writeFile(path.join(first, 'docs', 'ai-review.md'), 'a review by hand\n', 'utf8');
