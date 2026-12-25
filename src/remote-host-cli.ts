@@ -97,6 +97,23 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
         return {repoId:routing.repoId,issueId:routing.issueId,commentId:row(c)!.commentId as number,assignmentId:receipt.id};
       });
     },
+    complete:async(receipt,signal)=>{
+      const commentId=receipt.sharedResultCommentId;
+      invariant(positive(commentId)&&receipt.matchedCommentIds.includes(commentId),'terminal_ack_receipt_unknown');
+      try{
+        invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
+        const original=await readCurrent(receipt.seq);
+        if(!original)return 'pending';
+        const task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,receipt.sender,original,now());
+        invariant(task.seq===receipt.seq&&task.from===receipt.sender&&task.assignmentSha256===receipt.digest&&task.project===routing.project,'terminal_ack_assignment_changed');
+        invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
+        const requestId='terminal-ack-'+createHash('sha256').update(JSON.stringify([options.activationSha256,receipt.digest,receipt.seq,commentId])).digest('hex');
+        const acknowledgement=await call(worker,'mailbox_read',{agent:routing.remoteSeat,seqs:[receipt.seq]},requestId);
+        const acknowledged=row(acknowledgement.result)?.messages;
+        invariant(Array.isArray(acknowledged)&&acknowledged.length===1&&row(acknowledged[0])?.seq===receipt.seq,'terminal_ack_receipt_unknown');
+        return 'acknowledged';
+      }catch{console.error('remote-host: exact terminal task acknowledgement pending or uncertain; reconcile local receipt without repeating remote work.');return 'pending';}
+    },
     import:async(receipt,commentId,signal)=>{
       const result=await dispatch(receipt,'import',signal,commentId);
       if(['imported','already-imported'].includes(String(result.status))){
@@ -111,26 +128,9 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
             invariant(['shared','already-shared'].includes(published.status)&&published.commentId===commentId&&result.commentId===commentId&&positive(result.mailSeq)&&published.mailSeq===result.mailSeq&&published.requester===receipt.sender,'shared_result_receipt_mismatch');
             shared=true;
           }catch{console.error('remote-host: shared result publication pending; reconcile exact local import receipt.');}
-          // Queue hygiene only for an exact verified terminal result published to
-          // the shared board. Do not close or transfer the underlying work.
-          if(shared&&result.kind==='result'){
-            try{
-              invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
-              const original=await readCurrent(receipt.seq);
-              if(original){
-                const task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,receipt.sender,original,now());
-                invariant(task.seq===receipt.seq&&task.from===receipt.sender&&task.assignmentSha256===receipt.digest&&task.project===routing.project,'terminal_ack_assignment_changed');
-                invariant(!signal.aborted&&!options.signal?.aborted,'host_stopped');route();
-                const requestId='terminal-ack-'+createHash('sha256').update(JSON.stringify([options.activationSha256,receipt.digest,receipt.seq,commentId])).digest('hex');
-                const acknowledgement=await call(worker,'mailbox_read',{agent:routing.remoteSeat,seqs:[receipt.seq]},requestId);
-                const acknowledged=row(acknowledgement.result)?.messages;
-                invariant(Array.isArray(acknowledged)&&acknowledged.length===1&&row(acknowledged[0])?.seq===receipt.seq,'terminal_ack_receipt_unknown');
-              }
-            }catch{console.error('remote-host: exact terminal task acknowledgement pending or uncertain; reconcile local receipt without repeating remote work.');}
-          }
+          if(result.kind==='result')return shared?'result-shared':'result-received';
+          return 'blocked';
         }
-        if(result.kind==='result')return 'result-received';
-        if(result.kind==='blocked')return 'held';
         invariant(result.kind==='ack'||result.kind==='progress','invalid_verified_response_kind');return 'outstanding';
       }
       return 'held';

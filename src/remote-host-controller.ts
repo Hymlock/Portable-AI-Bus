@@ -11,7 +11,7 @@ export type Membership = {
 };
 export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
 export type CommentSignal = { repoId: number; issueId: number; commentId: number; assignmentId?: string };
-type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; pendingCommentId?: number; discoveryFailures?: number; nextDiscoveryAt?: number; discoveryHoldReason?: 'transient_exhausted'|'refused_or_unverified' };
+type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; pendingCommentId?: number; responseWindowUntil?:number; resultCommentId?:number; sharedResultCommentId?:number; lastResponse?:'blocked'|'result'|'progress-or-ack'; importHoldReason?:'import_refused_or_indeterminate'|'comment_budget_exhausted'; completionAck?:'pending'|'acknowledged'; discoveryFailures?: number; nextDiscoveryAt?: number; discoveryHoldReason?: 'transient_exhausted'|'refused_or_unverified' };
 export type HostAdapters = {
   /** Local trusted operator configuration. Never supplied by remote messages. */
   membership: () => Membership | Promise<Membership>;
@@ -20,7 +20,9 @@ export type HostAdapters = {
   /** Must revalidate exact receipt/digest and current authority immediately before external effect. */
   export: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<'outstanding'|'held'>;
   /** Remote event signals are hints only; fetch and validate actual response through existing relay. */
-  import: (receipt: Readonly<Receipt>, commentId: number, signal: AbortSignal) => Promise<'outstanding'|'completed'|'held'|'ignored'|'result-received'>;
+  import: (receipt: Readonly<Receipt>, commentId: number, signal: AbortSignal) => Promise<'outstanding'|'completed'|'held'|'ignored'|'result-received'|'result-shared'|'blocked'>;
+  /** Local acknowledgement only after the bounded response window closes and a result was shared. */
+  complete?: (receipt:Readonly<Receipt>,signal:AbortSignal)=>Promise<'acknowledged'|'pending'>;
   /** This observer must be read-only, bounded, and return metadata, not message content. */
   discover?: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<CommentSignal[]>;
   /** True only when verified provider event delivery is currently available. */
@@ -133,8 +135,8 @@ export class RemoteHostController {
     // A hard stop between reserving an import and recording its outcome
     // is not a confirmed ignored message. Hold it for exact receipt
     // reconciliation after the operator has cleared the stale lock.
-    for(const receipt of this.receipts())if(receipt.pendingCommentId!==undefined&&receipt.state==='outstanding'){
-      receipt.state='held';write(this.file(receipt.id),receipt,true);
+    for(const receipt of this.receipts())if(receipt.pendingCommentId!==undefined&&this.receiving(receipt)){
+      receipt.state='held';receipt.importHoldReason='import_refused_or_indeterminate';write(this.file(receipt.id),receipt,true);
     }
   }
   private async active() {
@@ -153,6 +155,14 @@ export class RemoteHostController {
     requireValue(r.discoveryFailures===undefined||(Number.isSafeInteger(r.discoveryFailures)&&r.discoveryFailures>=0&&r.discoveryFailures<=r.polls),'invalid_discovery_failure_count');
     requireValue(r.nextDiscoveryAt===undefined||positive(r.nextDiscoveryAt),'invalid_discovery_backoff');
     requireValue(r.discoveryHoldReason===undefined||['transient_exhausted','refused_or_unverified'].includes(r.discoveryHoldReason)&&r.state==='held','invalid_discovery_hold');
+    requireValue(new Set(r.commentIds).size===r.commentIds.length&&new Set(r.matchedCommentIds).size===r.matchedCommentIds.length,'duplicate_comment_receipt');
+    requireValue(r.responseWindowUntil===undefined||r.responseWindowUntil===r.acceptedAt+this.approved.windowMs,'invalid_response_window');
+    requireValue(r.state!=='result-received'||r.responseWindowUntil===undefined||positive(r.resultCommentId),'missing_draining_result_receipt');
+    requireValue(r.resultCommentId===undefined||(positive(r.resultCommentId)&&r.matchedCommentIds.includes(r.resultCommentId)),'invalid_result_receipt');
+    requireValue(r.sharedResultCommentId===undefined||(positive(r.sharedResultCommentId)&&r.matchedCommentIds.includes(r.sharedResultCommentId)&&r.resultCommentId!==undefined),'invalid_shared_result_receipt');
+    requireValue(r.lastResponse===undefined||['blocked','result','progress-or-ack'].includes(r.lastResponse),'invalid_last_response');
+    requireValue(r.importHoldReason===undefined||r.state==='held'&&['import_refused_or_indeterminate','comment_budget_exhausted'].includes(r.importHoldReason),'invalid_import_hold');
+    requireValue(r.completionAck===undefined||r.state==='completed'&&['pending','acknowledged'].includes(r.completionAck),'invalid_completion_receipt');
     requireValue(this.file(r.id)===p,'receipt_identity_mismatch');
     return r;
   }
@@ -175,33 +185,71 @@ export class RemoteHostController {
     // Persist the immutable accepted time and reservation before any effect. A crash or
     // ambiguous result leaves a reserved receipt; never blindly repeat an export.
     const r:Receipt={id:a.id,seq:a.seq,digest:a.digest,sender:a.sender,createdAt:a.createdAt,acceptedAt:this.now(),polls:0,lastPollAt:0,state:'reserved',commentIds:[],matchedCommentIds:[]};
+    r.responseWindowUntil=r.acceptedAt+this.approved.windowMs;
     write(p,r);
     if(!await this.active())return 'stopped';
     r.state=await this.adapters.export(Object.freeze({...r}),this.stop.signal);
     requireValue(r.state==='outstanding'||r.state==='held','invalid_export_outcome');write(p,r,true);return r.state;
   });}
+  /** Old result-received receipts were already terminal/possibly read. Never
+   * reinterpret them as a permitted new drain. New results pin the original
+   * acceptance deadline; no reply extends it. */
+  private receiving(r:Receipt){return r.state==='outstanding'||r.state==='result-received'&&r.responseWindowUntil!==undefined;}
+  private deadline(r:Receipt){return r.responseWindowUntil??r.acceptedAt+this.approved.windowMs;}
+  private async closeWindow(r:Receipt){
+    if(!this.receiving(r)||this.now()<this.deadline(r))return;
+    if(r.state!=='result-received'){r.state='held';write(this.file(r.id),r,true);return;}
+    r.state='completed';
+    if(r.sharedResultCommentId&&this.adapters.complete)r.completionAck='pending';
+    write(this.file(r.id),r,true);
+    if(r.completionAck==='pending'&&await this.active()){
+      // The window is durably closed before queue hygiene. Failure/ambiguity
+      // leaves the exact local acknowledgement pending, never restarts import.
+      let acknowledged:false|true=false;
+      try{acknowledged=(await this.adapters.complete!(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal))==='acknowledged';}catch{}
+      if(acknowledged){r.completionAck='acknowledged';write(this.file(r.id),r,true);}
+    }
+  }
   private async acceptComment(c:CommentSignal) {
     if(!await this.active()||c.repoId!==this.approved.repoId||c.issueId!==this.approved.issueId||!positive(c.commentId))return;
     const receipts=this.receipts();
     if(receipts.some(r=>r.matchedCommentIds.includes(c.commentId)))return;
     for(const r of receipts){
-      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId)||(c.assignmentId!==undefined&&c.assignmentId!==r.id))continue;
-      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      if(!this.receiving(r)||r.commentIds.includes(c.commentId)||c.assignmentId!==r.id)continue;
+      if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
       // Persist attempt before import; ambiguous delivery cannot be repeated automatically.
-      requireValue(r.commentIds.length<1000,'comment_budget_exhausted');
+      if(r.commentIds.length>=1000){r.state='held';r.importHoldReason='comment_budget_exhausted';write(this.file(r.id),r,true);continue;}
       r.commentIds.push(c.commentId);r.pendingCommentId=c.commentId;write(this.file(r.id),r,true);
       if(!await this.active())return;
-      let result:Awaited<ReturnType<HostAdapters['import']>>; try { result=await this.adapters.import(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),c.commentId,this.stop.signal); } catch(error) { r.state='held';write(this.file(r.id),r,true);throw error; }
-      requireValue(['outstanding','completed','held','ignored','result-received'].includes(result),'invalid_import_outcome');
+      let result:Awaited<ReturnType<HostAdapters['import']>>;
+      try{
+        result=await this.adapters.import(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),c.commentId,this.stop.signal);
+        requireValue(['outstanding','completed','held','ignored','result-received','result-shared','blocked'].includes(result),'invalid_import_outcome');
+      }catch{
+        // Only this assignment is uncertain. Preserve its exact pending
+        // comment; allow the controller to process other approved receipts.
+        r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);return;
+      }
+      if(result==='held'){r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);return;}
       delete r.pendingCommentId;
-      if(result!=='ignored'){r.state=result;r.matchedCommentIds.push(c.commentId);write(this.file(r.id),r,true);return;}
+      if(result!=='ignored'){
+        r.matchedCommentIds.push(c.commentId);
+        if(result==='result-received'||result==='result-shared'){
+          r.state='result-received';r.responseWindowUntil=this.deadline(r);r.resultCommentId??=c.commentId;
+          if(result==='result-shared')r.sharedResultCommentId??=c.commentId;
+          r.lastResponse='result';
+        }else if(result==='completed'){r.state='completed';}
+        else r.lastResponse=result==='blocked'?'blocked':'progress-or-ack';
+        // A later blocked/progress/ack must not erase an already verified result.
+        write(this.file(r.id),r,true);return;
+      }
       write(this.file(r.id),r,true);
     }
   }
-  onComment(c:CommentSignal){return this.serial(()=>this.acceptComment(c));}
+  onComment(c:CommentSignal){return c.assignmentId===undefined?this.onHint(c):this.serial(()=>this.acceptComment(c));}
   /** A read-only discovery failure is scoped to this assignment. Persist the
-   * attempt first; never swallow a local journal failure, or any import/export
-   * error. Unknown, policy and authentication failures hold without retry. */
+   * attempt first; never swallow a local journal failure. Import and export effects have
+   * separate exact durable reservations. Unknown, policy and authentication failures hold without retry. */
   private async discoverReceipt(r:Receipt):Promise<CommentSignal[]|undefined>{
     let candidates:CommentSignal[];
     try{
@@ -211,8 +259,8 @@ export class RemoteHostController {
       if(!await this.active())return;
       const transient=transientDiscoveryFailure(error);
       r.discoveryFailures=(r.discoveryFailures??0)+1;
-      if(transient&&r.polls<this.approved.maxPolls&&this.now()<r.acceptedAt+this.approved.windowMs){
-        r.nextDiscoveryAt=Math.min(r.acceptedAt+this.approved.windowMs,this.now()+Math.min(30*60000,this.approved.pollMs*2**Math.min(r.discoveryFailures-1,5)));
+      if(transient&&r.polls<this.approved.maxPolls&&this.now()<this.deadline(r)){
+        r.nextDiscoveryAt=Math.min(this.deadline(r),this.now()+Math.min(30*60000,this.approved.pollMs*2**Math.min(r.discoveryFailures-1,5)));
       }else{
         r.state='held';r.discoveryHoldReason=transient?'transient_exhausted':'refused_or_unverified';delete r.nextDiscoveryAt;
       }
@@ -231,8 +279,8 @@ export class RemoteHostController {
     if(receipts.some(r=>r.matchedCommentIds.includes(c.commentId)))return true;
     let deferred=false;
     for(const r of receipts){
-      if(r.state!=='outstanding'||r.commentIds.includes(c.commentId))continue;
-      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      if(!this.receiving(r)||r.commentIds.includes(c.commentId))continue;
+      if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
       if(r.polls>=this.approved.maxPolls)continue;
       if(this.now()-r.lastPollAt<10000||this.now()<(r.nextDiscoveryAt??0)){deferred=true;continue;}
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
@@ -240,9 +288,8 @@ export class RemoteHostController {
       const candidates=await this.discoverReceipt(r);
       if(!candidates){
         // Preserve this local hint across a transient backoff; definitive holds
-        // do not block other outstanding assignments. Import failures remain
-        // outside discovery isolation and retain fail-closed semantics.
-        if(r.state==='outstanding')deferred=true;
+        // do not block other outstanding or draining assignments.
+        if(this.receiving(r))deferred=true;
         continue;
       }
       // Discovery pagination must not skip otherwise verified replies; process
@@ -256,8 +303,8 @@ export class RemoteHostController {
   tick(){return this.serial(async()=>{
     if(!await this.active())return;
     for(const r of this.receipts()) {
-      if(r.state!=='outstanding')continue;
-      if(this.now()>=r.acceptedAt+this.approved.windowMs){r.state='held';write(this.file(r.id),r,true);continue;}
+      if(!this.receiving(r))continue;
+      if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
       if(this.adapters.eventHealthy()||!this.adapters.discover||r.polls>=this.approved.maxPolls||this.now()-r.lastPollAt<this.approved.pollMs||this.now()<(r.nextDiscoveryAt??0))continue;
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
       if(!await this.active()||this.adapters.eventHealthy())return;

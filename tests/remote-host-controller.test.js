@@ -24,8 +24,8 @@ test('single standing membership handles multiple authenticated senders; idle/ev
  f.add(1,'alice');f.add(2,'bob');
  await c.onMailbox(1);await c.onMailbox(2);await c.onMailbox(1);await c.tick();
  await c.onComment({repoId:99,issueId:2,commentId:11});
- await c.onComment({repoId:1,issueId:2,commentId:11});
- await c.onComment({repoId:1,issueId:2,commentId:11});
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});
  assert.deepEqual(f.calls,[['export',1,'alice'],['export',2,'bob'],['import',1,11]]);
 });
 test('provider polling fallback only outstanding, bounded and persists restart',async t=>{
@@ -38,7 +38,7 @@ test('provider polling fallback only outstanding, bounded and persists restart',
 });
 test('expiry is per assignment rather than standing membership',async t=>{
  const f=fixture(t),c=f.open();f.add(1);await c.onMailbox(1);f.advance(300001);
- await c.onComment({repoId:1,issueId:2,commentId:11});f.add(2);await c.onMailbox(2);await c.onComment({repoId:1,issueId:2,commentId:12});
+ await c.onComment({repoId:1,issueId:2,commentId:11,assignmentId:'assignment-1'});f.add(2);await c.onMailbox(2);await c.onComment({repoId:1,issueId:2,commentId:12,assignmentId:'assignment-2'});
  assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',2,12]]);
 });
 test('pause, changed approval digest, old mail and duplicate controller refuse',async t=>{
@@ -68,7 +68,7 @@ test('hard interruption after import reservation holds exact assignment on resta
  assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',2,12]]);
 });
 
-test('fallback discovery is bound to the exact outstanding receipt; result received stops only that receipt',async t=>{
+test('fallback discovery is bound to exact receipt; repeated discovered result deduplicates during bounded drain',async t=>{
  const f=fixture(t);f.health(false);f.add(1,'alice');f.add(2,'bob');
  f.adapter.discover=async r=>r.seq===2?[{repoId:1,issueId:2,commentId:12}]:[];
  f.adapter.import=async(r,commentId)=>{f.calls.push(['import',r.seq,commentId]);assert.equal(r.seq,2);return 'result-received';};
@@ -153,12 +153,49 @@ test('event hint uses the same durable discovery isolation, preserving transient
  assert.equal(f.calls.filter(x=>x[0]==='poll'&&x[1]===2).length,1,'definitive failure not retried');
 });
 
-test('run hint callback survives transient discovery while genuine import errors still fail closed',async t=>{
+test('run hint callback keeps watching after scoped discovery and import holds',async t=>{
  const f=fixture(t);f.health(true);f.add(1);f.add(2);f.adapter.discover=async r=>{if(r.seq===1)throw Error('github_http_503');return [{repoId:1,issueId:2,commentId:r.seq+10}];};
  const c=f.open();await c.onMailbox(1);await c.onMailbox(2);let callback;
  c.watch=async()=>{assert.equal(await callback({repoId:1,issueId:2,commentId:11}),false);assert.equal(await c.onMailbox(1),'outstanding');assert.equal(await c.onMailbox(2),'completed');};
  await c.run({root:f.membership.root,seat:f.membership.seat},undefined,async receive=>{callback=receive;return ()=>{};});
- const g=fixture(t);g.health(true);g.add(1);g.adapter.discover=async()=>[{repoId:1,issueId:2,commentId:11}];g.adapter.import=async()=>{throw Error('uncertain-import');};const d=g.open();await d.onMailbox(1);
- d.watch=async()=>{await callback({repoId:1,issueId:2,commentId:11});};
- await assert.rejects(d.run({root:g.membership.root,seat:g.membership.seat},undefined,async receive=>{callback=receive;return ()=>{};}),/uncertain-import/);
+ const g=fixture(t);g.health(true);g.add(1);g.add(2);g.adapter.discover=async r=>[{repoId:1,issueId:2,commentId:r.seq+10}];g.adapter.import=async r=>{if(r.seq===1)throw Error('uncertain-import');return 'completed';};const d=g.open();await d.onMailbox(1);
+ d.watch=async()=>{await callback({repoId:1,issueId:2,commentId:11});assert.equal(await d.onMailbox(1),'held');await d.onMailbox(2);await callback({repoId:1,issueId:2,commentId:12});assert.equal(await d.onMailbox(2),'completed');};
+ await d.run({root:g.membership.root,seat:g.membership.seat},undefined,async receive=>{callback=receive;return ()=>{};});
+});
+
+test('blocked and multiple results drain across same batch and restart; exact completion after fixed window',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);
+ let page=0;f.adapter.discover=async r=>{assert.equal(r.seq,1);page++;return (page===1?[11,12,13]:[12,14]).map(commentId=>({repoId:1,issueId:2,commentId}));};
+ f.adapter.import=async(r,id)=>{f.calls.push(['import',r.seq,id]);return id===11?'blocked':'result-shared';};
+ f.adapter.complete=async r=>{assert.equal(r.sharedResultCommentId,12);assert.deepEqual(r.matchedCommentIds,[11,12,13,14]);f.calls.push(['complete',r.seq]);return 'acknowledged';};
+ let c=f.open();await c.onMailbox(1);await c.tick();
+ assert.equal(await c.onMailbox(1),'result-received');
+ assert.deepEqual(f.calls,[['export',1,'local'],['import',1,11],['import',1,12],['import',1,13]]);
+ await f.close();c=f.open();f.advance(60000);await c.tick();
+ assert.deepEqual(f.calls.slice(-1),[['import',1,14]]);
+ assert.equal(await c.onMailbox(1),'result-received');
+ f.advance(240001);await c.tick();assert.equal(await c.onMailbox(1),'completed');
+ assert.deepEqual(f.calls.slice(-1),[['complete',1]]);
+ await c.onComment({repoId:1,issueId:2,commentId:15,assignmentId:'assignment-1'});await c.tick();assert.deepEqual(f.calls.slice(-1),[['complete',1]]);
+ const dir=path.join(f.membership.root,'.ai-bus','runtime','remote-host'),receipt=fs.readdirSync(dir).filter(n=>/^[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(n)).map(n=>JSON.parse(fs.readFileSync(path.join(dir,n),'utf8')))[0];
+ assert.equal(receipt.completionAck,'acknowledged');assert.equal(receipt.responseWindowUntil,receipt.acceptedAt+f.membership.windowMs);
+});
+test('failed import holds only its exact assignment; unscoped event never imports raw ID, expiry preserves others',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);f.add(2);let scans=0;
+ f.adapter.discover=async r=>{scans++;return [{repoId:1,issueId:2,commentId:r.seq+10}];};
+ f.adapter.import=async(r,id)=>{f.calls.push(['import',r.seq,id]);if(r.seq===1)throw Error('uncertain');return 'result-received';};
+ let c=f.open();await c.onMailbox(1);await c.onMailbox(2);
+ await c.onComment({repoId:1,issueId:2,commentId:999}); // discovery, never raw import
+ assert.equal(scans,2);assert.equal(await c.onMailbox(1),'held');assert.equal(await c.onMailbox(2),'result-received');
+ assert.deepEqual(f.calls,[['export',1,'local'],['export',2,'local'],['import',1,11],['import',2,12]]);
+ await f.close();c=f.open();f.advance(60000);await c.tick();assert.equal(await c.onMailbox(1),'held');assert.equal(await c.onMailbox(2),'result-received');
+ f.setState('paused');await c.onComment({repoId:1,issueId:2,commentId:13,assignmentId:'assignment-2'});assert.equal(f.calls.length,4);
+});
+
+test('legacy terminal receipt without response window is not reopened',async t=>{
+ const f=fixture(t);f.health(false);f.add(1);let c=f.open();await c.onMailbox(1);await f.close();
+ const dir=path.join(f.membership.root,'.ai-bus','runtime','remote-host'),file=path.join(dir,fs.readdirSync(dir).find(n=>/^[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(n)));
+ const r=JSON.parse(fs.readFileSync(file,'utf8'));r.state='result-received';r.commentIds=[11];r.matchedCommentIds=[11];delete r.responseWindowUntil;fs.writeFileSync(file,JSON.stringify(r));
+ c=f.open();await c.tick();await c.onComment({repoId:1,issueId:2,commentId:12,assignmentId:'assignment-1'});
+ assert.equal(await c.onMailbox(1),'result-received');assert.deepEqual(f.calls,[['export',1,'local']]);
 });
