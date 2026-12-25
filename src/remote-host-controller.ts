@@ -130,6 +130,12 @@ function birth(pid:number):string|'absent'|'unknown'{
       const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8'),start=stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],boot=fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
       if(/^\d+$/.test(start)&&/^[a-f0-9-]{36}$/.test(boot))return 'linux:'+boot+':'+start;
     }
+    if(process.platform==='darwin'){
+      // One fixed language and time zone, so that the same program always gives the same answer.
+      const result=spawnSync('/bin/ps',['-o','lstart=','-p',String(pid)],{encoding:'utf8',timeout:4000,maxBuffer:4096,env:{LC_ALL:'C',TZ:'UTC'}});
+      const time=!result.error&&result.status===0?Date.parse(result.stdout.trim()+' UTC'):NaN;
+      if(positive(time))return 'mac:'+time;
+    }
   }catch{}return 'unknown';
 }
 let selfBirth:string|undefined;
@@ -147,7 +153,7 @@ function hostReceipts(h:NonNullable<ReturnType<typeof checkedHost>>){
 function hostStatus(h:NonNullable<ReturnType<typeof checkedHost>>):{state:'running'|'absent'|'unknown';pin?:string}{
   const lock=path.join(h.host,'controller.lock');if(!existsStrict(lock))return {state:'absent'};
   const l=readFile(lock) as {pid?:unknown;pin?:unknown;born?:unknown};
-  if(!positive(l.pid)||!hex(l.pin)||typeof l.born!=='string'||! /^(?:win:\d{15,20}|linux:[a-f0-9-]{36}:\d+)$/.test(l.born))return {state:'unknown'};
+  if(!positive(l.pid)||!hex(l.pin)||typeof l.born!=='string'||! /^(?:win:\d{15,20}|linux:[a-f0-9-]{36}:\d+|mac:\d{12,15})$/.test(l.born))return {state:'unknown'};
   const current=birth(l.pid);return {state:current==='unknown'?'unknown':current===l.born?'running':'absent',pin:l.pin};
 }
 export function connectionStatus(m:Membership){
