@@ -47,11 +47,44 @@ test('a lock that somebody holds for a moment is waited for, and the refusal say
   setTimeout(release, 150);
   (await takeLock(lock, 'x_locked', 5_000))();
   writeWhole(lock, JSON.stringify({ pid: process.pid }));
-  assert.throws(() => takeLockSync(lock, 'x_locked', 50), /^Error: x_locked: program \d+ is still working with it/);
+  assert.throws(() => takeLockSync(lock, 'x_locked', 50), /^Error: x_locked: program \d+ still holds it/);
   assert.throws(() => writeWhole(lock, 'other'), { code: 'EEXIST' });
   fs.writeFileSync(lock, JSON.stringify({ pid: spawnSync(process.execPath, ['-e', '']).pid }));
-  await assert.rejects(takeLock(lock, 'x_locked', 50), /^Error: x_locked: no program holds/);
+  await assert.rejects(takeLock(lock, 'x_locked', 50), /^Error: x_locked: the program that held/);
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, mark: 'another run in a container' }));
+  assert.throws(() => takeLockSync(lock, 'x_locked', 50), /the program that held/);
+  fs.writeFileSync(lock, '{"pi');
+  assert.throws(() => takeLockSync(lock, 'x_locked', 50), /doesn't say which program holds it\. Don't remove it/);
   assert.deepEqual(fs.readdirSync(dir), ['x.lock'], 'never taken away, and nothing left behind');
+});
+
+test('a record that is published stays a success, even if its candidate cannot be removed', (t) => {
+  const { takeLockSync } = require('../dist/lock-owner.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-candidate-'));
+  const remove = fs.rmSync;
+  t.after(() => remove(dir, { recursive: true, force: true }));
+  t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+  const release = takeLockSync(path.join(dir, 'x.lock'), 'x', 50);
+  release();
+  assert.equal(fs.existsSync(path.join(dir, 'x.lock')), false);
+});
+
+test('releasing twice never removes the lock that somebody took in between', (t) => {
+  const { takeLockSync } = require('../dist/lock-owner.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-release-twice-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'x.lock');
+  const first = takeLockSync(lock, 'x');
+  first();
+  const second = takeLockSync(lock, 'x');
+  first();
+  assert.equal(fs.existsSync(lock), true);
+  second();
+  assert.equal(fs.existsSync(lock), false);
+  const third = takeLockSync(lock, 'x');
+  fs.writeFileSync(lock, 'made by somebody else');
+  third();
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'made by somebody else');
 });
 
 test('four programs that change one file under this lock lose nothing', async (t) => {

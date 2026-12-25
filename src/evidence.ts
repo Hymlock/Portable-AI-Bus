@@ -570,7 +570,13 @@ export class EvidenceStore {
     const temporary = `${this.filePath}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
     try {
       await fs.writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
-      await fs.rename(temporary, this.filePath);
+      // On Windows a virus scanner or a reader can hold the old file for a moment.
+      for (const until = Date.now() + 2_000; ;) {
+        try { await fs.rename(temporary, this.filePath); break; } catch (error) {
+          if (!['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') || Date.now() >= until) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }
     } finally {
       await fs.rm(temporary, { force: true });
     }

@@ -27,7 +27,8 @@ export function writeWhole(file: string, text: string): void {
     try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.linkSync(candidate, file);
   } finally {
-    fs.rmSync(candidate, { force: true });
+    // The record is published or it isn't; a scanner that holds the candidate changes nothing about that.
+    try { fs.rmSync(candidate, { force: true, maxRetries: 3, retryDelay: 20 }); } catch { /* a leftover, no failure */ }
   }
 }
 
@@ -35,40 +36,58 @@ export function writeWhole(file: string, text: string): void {
 const LOCK_BUSY = new Set(process.platform === 'win32' ? ['EEXIST', 'EPERM', 'EBUSY'] : ['EEXIST']);
 
 function lockRefusal(lock: string, code: string): Error {
-  let pid: unknown;
-  try { pid = (JSON.parse(readFileSync(lock, 'utf8')) as LockOwner).pid; } catch { /* gone, or not a record */ }
-  let alive = false;
-  try { alive = typeof pid === 'number' && pid > 0 && process.kill(pid, 0); } catch (error) { alive = (error as NodeJS.ErrnoException).code === 'EPERM'; }
-  return new Error(alive
-    ? `${code}: program ${pid} is still working with it. Try again later, and don't remove the lock.`
-    : `${code}: no program holds ${lock} any more. After a crash or a power cut the owner may remove this file.`);
+  let owner: LockOwner | undefined;
+  try {
+    owner = JSON.parse(readFileSync(lock, 'utf8')) as LockOwner;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Error(`${code}: others used it the whole time. Try again.`);
+  }
+  if (!owner || !Number.isSafeInteger(owner.pid) || (owner.pid as number) < 1) {
+    return new Error(`${code}: ${lock} doesn't say which program holds it. Don't remove it while any program of this bus runs.`);
+  }
+  return new Error(lockOwnerAlive(owner)
+    ? `${code}: program ${owner.pid} still holds it. Try again later, and don't remove the lock.`
+    : `${code}: the program that held ${lock} has ended. After a crash or a power cut the owner may remove this file.`);
+}
+
+/** One try. The answer releases exactly this lock, once, and never one that somebody made later. */
+function tryLock(lock: string): (() => void) | undefined {
+  const text = `${JSON.stringify(lockOwner({ id: randomUUID() }))}\n`;
+  try {
+    writeWhole(lock, text);
+  } catch (error) {
+    if (LOCK_BUSY.has((error as NodeJS.ErrnoException).code ?? '')) return undefined;
+    throw error;
+  }
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    try {
+      if (readFileSync(lock, 'utf8') === text) fs.unlinkSync(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  };
 }
 
 /** Waits for a lock that others hold for a few milliseconds. It never takes one away. */
 export async function takeLock(lock: string, code: string, waitMs = 10_000): Promise<() => void> {
   for (const until = Date.now() + waitMs; ;) {
-    try {
-      writeWhole(lock, `${JSON.stringify(lockOwner({}))}\n`);
-      return () => fs.unlinkSync(lock);
-    } catch (error) {
-      if (!LOCK_BUSY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      if (Date.now() >= until) throw lockRefusal(lock, code);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    const release = tryLock(lock);
+    if (release) return release;
+    if (Date.now() >= until) throw lockRefusal(lock, code);
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
 /** The same for code that can't wait in another way. One program never holds such a lock twice. */
 export function takeLockSync(lock: string, code: string, waitMs = 3_000): () => void {
   for (const until = Date.now() + waitMs; ;) {
-    try {
-      writeWhole(lock, `${JSON.stringify(lockOwner({}))}\n`);
-      return () => fs.unlinkSync(lock);
-    } catch (error) {
-      if (!LOCK_BUSY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      if (Date.now() >= until) throw lockRefusal(lock, code);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
+    const release = tryLock(lock);
+    if (release) return release;
+    if (Date.now() >= until) throw lockRefusal(lock, code);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
 }
 
