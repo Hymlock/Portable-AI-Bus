@@ -14,6 +14,7 @@ const fs = require('node:fs'), path = require('node:path'), { spawn } = require(
 const [command, ...rest] = process.argv.slice(2), state = rest[rest.indexOf('--dir') + 1], mark = path.join(state, 'on');
 fs.mkdirSync(state, { recursive: true });
 fs.appendFileSync(path.join(state, 'calls.txt'), command + '\\n');
+if (command === 'on') fs.writeFileSync(path.join(state, 'began'), rest[rest.indexOf('--began') + 1]);
 const mode = fs.existsSync(path.join(state, 'mode')) ? fs.readFileSync(path.join(state, 'mode'), 'utf8') : '';
 if (command === 'on' && mode === 'hang') setInterval(() => {}, 1000);
 else if (command === 'on' && mode === 'slow') {
@@ -79,6 +80,18 @@ test('nobody says Off who could not look: a helper from another place, or one in
   await ask('off', { oldState });
   for (const place of [oldState, state]) await fs.access(path.join(place, 'cancel'));
   assert.match(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), /off/);
+});
+
+test('on passes the time when it was given, and first brings back the sound of an older run', async (t) => {
+  const { root, state, ask } = await setup(t);
+  const oldState = path.join(root, 'old');
+  await fs.mkdir(path.join(oldState, 'gate'), { recursive: true });
+  await fs.writeFile(path.join(oldState, 'gate', 'a.txt'), 'mine\tFirstApp');
+  const before = Date.now();
+  assert.equal((await ask('on', { oldState })).code, 0);
+  const began = Number(await fs.readFile(path.join(state, 'began'), 'utf8'));
+  assert.ok(began >= before && began <= Date.now(), String(began));
+  assert.equal(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), 'off\n');
 });
 
 test('joint voice is off by default: without settings, on refuses and starts nothing', async (t) => {

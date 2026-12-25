@@ -280,8 +280,10 @@ async function jointVoice(command, options = {}) {
     if (!fs.existsSync(path.join(state, PYTHON)) && !maybeOn()) return say(0, 'Off. It has not been used on this PC.');
     return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python isn't known here. Run "${command}" on the bus that turned it on, or check the Windows volume mixer.`);
   }
-  const ask = (what) => run(python, [entry, what, '--config', file, '--dir', state], helper, limits[what]);
-  // An "off" that came while this command was still preparing. The voice program sees only later ones.
+  const ask = (what, place = state) => run(python, [entry, what, '--config', file, '--dir', place, ...(what === 'on' ? ['--began', String(began)] : [])], helper, limits[what]);
+  // After the move to one folder per user, a program may still be silent from the last run with the older one.
+  if (command === 'on' && old && !looksOn(old) && inUse(old)) await ask('off', old);
+  // An "off" that came while this command was still preparing.
   if (command === 'on' && turnedOffSince(state, began)) return say(1, 'Not started. It was turned off while starting.');
   const result = await ask(command);
   if (command === 'on' && (result.timedOut || result.failed)) {
