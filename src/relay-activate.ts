@@ -60,6 +60,24 @@ function parseSpec(value:unknown,now:number):Spec{
   return x as unknown as Spec;
 }
 /** Check only directory ownership/ACL metadata, never credential contents. */
+// Cold Windows PowerShell startup can exceed seven seconds on busy machines.
+// Keep a finite deadline and never accept an incomplete ACL operation.
+export function runAclHelper(executable:string,script:string,variable:string,directory:string,operation:string):string{
+  const timeout=30_000;
+  try{
+    return execFileSync(executable,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+      encoding:'utf8',windowsHide:true,timeout,maxBuffer:8192,
+      env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,[variable]:directory}
+    }).trim();
+  }catch(error){
+    // Never include the command, stderr, or the owner's directory in a receipt.
+    const e=error as NodeJS.ErrnoException & {status?:number,signal?:string};
+    const reason=e.code==='ETIMEDOUT'?'PowerShell timed out after '+timeout+' ms':
+      e.code?'PowerShell '+e.code:e.signal?'PowerShell signal '+e.signal:'PowerShell exit '+(e.status??'unknown');
+    throw new Error(operation+': '+reason);
+  }
+}
+
 export function assertPrivateActivationDirectory(directory:string){
   const canonical=realDir(directory);
   if(process.platform==='win32'){
@@ -74,8 +92,7 @@ export function assertPrivateActivationDirectory(directory:string){
       "$ok=($owner -eq $me -or $owner -eq 'S-1-5-32-544') -and $allow.Count -gt 0 -and (@($allow|Where-Object {$_ -ne $me -and $_ -ne 'S-1-5-18' -and $_ -ne 'S-1-5-32-544'}).Count -eq 0)",
       "if($ok){'PRIVATE'}else{'NOTPRIVATE'}"
     ].join(';');
-    let result:string;try{result=execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true,timeout:7000,maxBuffer:8192,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,PAB_ACTIVATION_ACL_PATH:canonical}}).trim();}
-    catch{throw new Error('activation_output_acl_unverified');}
+    const result=runAclHelper(powershell,script,'PAB_ACTIVATION_ACL_PATH',canonical,'activation_output_acl_unverified');
     need(result==='PRIVATE','activation_output_parent_not_private');
   }else{
     const s=fs.statSync(canonical);

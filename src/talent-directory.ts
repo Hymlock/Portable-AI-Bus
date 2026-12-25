@@ -4,9 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {credentialWorkspaceKey} from './workspace-key';
-import {assertPrivateActivationDirectory} from './relay-activate';
+import {assertPrivateActivationDirectory,runAclHelper} from './relay-activate';
 import {takeLockSync} from './lock-owner';
-import {execFileSync} from 'node:child_process';
 
 type Template={schemaVersion:1;id:string;name:string;role:string;skills:string[]};
 type Reputation={specialistId:string;credits:number;grossCredits:number;demerits:number;demeritCount:number;netScore:number;assessed:number;accepted:number;qualityRate:number|null;acceptedRate:number|null;validRejections:number;validHolds:number;corrections:number;ledgerSha256:string;ledgerSequence:number;ledgerGenerationSha256:string|null};
@@ -92,19 +91,21 @@ function secureNewDirectory(p:string){
  "$a=[System.IO.Directory]::GetAccessControl($p)",
  "$a.SetAccessRuleProtection($true,$false)",
  "$me=[Security.Principal.WindowsIdentity]::GetCurrent().User",
- "$r=New-Object Security.AccessControl.FileSystemAccessRule($me,'FullControl','ContainerInherit, ObjectInherit','None','Allow')",
+ "$r=[Security.AccessControl.FileSystemAccessRule]::new($me,'FullControl','ContainerInherit, ObjectInherit','None','Allow')",
  "$a.SetAccessRule($r)",
  "[System.IO.Directory]::SetAccessControl($p,$a)"
  ].join(';');
- try{execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,timeout:7000,maxBuffer:4096,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,PAB_TALENT_NEW_DIRECTORY:p}});}
- catch{throw new Error('talent_registry_acl_creation_failed');}
+ runAclHelper(powershell,script,'PAB_TALENT_NEW_DIRECTORY',p,'talent_registry_acl_creation_failed');
 }
 function strictDirectory(p:string,create:boolean):string|undefined{
  let made=false;
  if(!exists(p)){if(!create)return;try{fs.mkdirSync(p,{mode:0o700});made=true;}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}}
  const real=realDir(p);need(path.relative(real,p)==='','talent_unsafe_directory_alias');
  if(made)secureNewDirectory(real);
- try{assertPrivateActivationDirectory(real);}catch{throw new Error('talent_registry_not_owner_private');}
+ try{assertPrivateActivationDirectory(real);}catch(error){
+  if(error instanceof Error&&error.message.startsWith('activation_output_acl_unverified:'))throw error;
+  throw new Error('talent_registry_not_owner_private');
+ }
  return real;
 }
 /**
