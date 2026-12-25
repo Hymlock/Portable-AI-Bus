@@ -173,6 +173,7 @@ function listNodeProcesses() {
   if (process.platform === 'win32') {
     const command = [
       "$ErrorActionPreference='Stop'",
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',   // or a folder name with an accent comes back changed
       "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Select-Object ProcessId,CommandLine) | ConvertTo-Json -Compress"
     ].join('; ');
     const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], {

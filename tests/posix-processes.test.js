@@ -95,3 +95,14 @@ test('real programs: found by their whole folder name, and ended even if they ig
   await stopExactProcesses(mine, 3000);
   assert.equal(alive(child.pid), false);
 });
+
+test('a running program of a folder with a space and letters of other languages is found', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pab Café Ж '));
+  const script = path.join(root, 'harness.js');
+  fs.writeFileSync(script, "process.stdout.write('up'); setTimeout(() => {}, 30000)");
+  const child = spawn(process.execPath, [script, 'serve', '--root', root], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const gone = new Promise((resolve) => child.once('exit', resolve));
+  t.after(async () => { child.kill(); await gone; fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }); });
+  await new Promise((resolve) => child.stdout.once('data', resolve));
+  assert.deepEqual(processesForRoot(listNodeProcesses(), root).map((item) => item.pid), [child.pid]);
+});
