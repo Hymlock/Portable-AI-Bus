@@ -46,8 +46,8 @@ $apps=@(Get-AppxPackage | Where-Object {$_.Name -match 'OpenAI|Anthropic|GrokAI|
 $installed=@(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object {$_.DisplayName} | Select-Object DisplayName,DisplayVersion,InstallLocation)
 @{windows=[Environment]::OSVersion.Version.ToString();drives=$drives;cards=$cards;paths=$paths;apps=$apps;pythons=$pythons;installed=$installed;path=$env:Path} | ConvertTo-Json -Depth 5 -Compress`;
 const display={node:/^Node\.js\b/i,code:/^Microsoft Visual Studio Code\b/i,git:/^Git( version [\d.]+)?$/i,gh:/^GitHub CLI\b/i,
-  aud:/^Audacity\b/i,blend:/^Blender\b/i,lms:/^LM Studio\b/i,comfy:/^ComfyUI\b/i,nsis:/^NSIS\b/i,cmake:/^CMake\b/i,
-  jdk:/^Eclipse Temurin JDK (1[7-9]|[2-9]\d)/i};
+  aud:/^Audacity\b/i,blend:/^Blender\b/i,lms:/^LM Studio\b/i,comfy:/^ComfyUI\b/i,nsis:/^(Nullsoft Install System|NSIS)\b/i,cmake:/^CMake\b/i,
+  jdk:/^Eclipse Temurin JDK (with Hotspot )?(1[7-9]|[2-9]\d)\./i};
 const isFile=f=>{try{return fs.statSync(f).isFile()}catch{return false}};
 // npm leaves a small text file with this name if it skipped the step that brings the real program.
 const isExe=f=>{try{const fd=fs.openSync(f,'r'),b=Buffer.alloc(2);try{fs.readSync(fd,b,0,2,0)}finally{fs.closeSync(fd)}return b.toString('latin1')==='MZ'}catch{return false}};
@@ -118,7 +118,7 @@ async function detect(o={}) {
   }
   for(const app of facts.installed||[])for(const [id,re] of Object.entries(display))
     if(id!=='node'&&re.test(app.DisplayName)){
-      const exe=app.InstallLocation&&items.get(id).exe&&path.join(app.InstallLocation,items.get(id).exe);
+      const exe=app.InstallLocation&&items.get(id).exe&&path.join(app.InstallLocation,id==='jdk'?'bin':'',items.get(id).exe);
       put(id,app.DisplayVersion,isFile(exe)?exe:app.InstallLocation,'Installed apps');
     }
   for(const [id,file] of Object.entries({code:'Microsoft VS Code/Code.exe',lms:'LM Studio/LM Studio.exe',comfy:'ComfyUI/ComfyUI.exe'})){

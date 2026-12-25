@@ -64,6 +64,6 @@ async function main(){
  check('a project that nobody saw stops the removal',/Nothing was removed/.test(await u.evaluate('document.body.innerText'))&&[proj2,proj3].every(p=>exists(path.join(p,'.ai-bus')))&&exists(path.join(bus2,'setup-files.json')));
  if(!await u.evaluate("document.getElementById('u-data').checked"))await u.click('#u-data');await u.click(button('douninst'));await u.click('#dyes');await eventually(()=>u.evaluate('/The bus is uninstalled/.test(document.body.innerText)'),240000,'removal with data');await u.screen('09-removed');
  check('bus data is gone, project files stay',[proj2,proj3].every(p=>!exists(path.join(p,'.ai-bus'))&&exists(path.join(p,'mine.txt'))),[proj2,proj3].map(p=>tree(p).map(f=>f.name).slice(0,12)));
- await closeVia(u,button('close'));await eventually(()=>!exists(path.join(bus2,'Setup')),45000,'second cleanup');check('second removal leaves no program files',!exists(bus2),tree(bus2).slice(0,10));
+ await closeVia(u,button('close'));await eventually(()=>!exists(bus2),45000,'second cleanup').catch(()=>{});check('second removal leaves no program files',!exists(bus2),tree(bus2).slice(0,10));
 }
 main().catch(e=>{receipt.errors.push(e.stack||e.message);console.error(e)}).finally(async()=>{for(const ui of active){try{await Promise.race([ui.call("Browser.close"),pause(2000)])}catch{};try{ui.ws.close()}catch{}};receipt.pass=receipt.errors.length===0&&checked.length>=12&&checked.every(c=>c.ok);fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify(receipt,null,2));process.exitCode=receipt.pass?0:1});

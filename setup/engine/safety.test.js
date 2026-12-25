@@ -316,3 +316,18 @@ test('a kit is put together under another name, so nothing in the finished folde
   assert.equal((await api.uninstall(['sky'],o))[0].kept.length,1);
   assert.deepEqual(fs.readdirSync(root),['mine.txt']);
 });
+
+test('programs are found under the names that Windows really lists',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'names-'));
+  try{
+    fs.mkdirSync(path.join(dir,'jdk/bin'),{recursive:true});fs.mkdirSync(path.join(dir,'nsis'));
+    fs.writeFileSync(path.join(dir,'jdk/bin/javac.exe'),'');fs.writeFileSync(path.join(dir,'nsis/makensis.exe'),'');
+    const look=installed=>api.detect({env:{USERPROFILE:dir},root:dir,inventory:{installed}});
+    const {have}=await look([
+      {DisplayName:'Nullsoft Install System',DisplayVersion:'3.13',InstallLocation:path.join(dir,'nsis')},
+      {DisplayName:'Eclipse Temurin JDK with Hotspot 17.0.20.1+1 (x64)',DisplayVersion:'17.0.20.1',InstallLocation:path.join(dir,'jdk')}]);
+    assert.equal(have.nsis.path,path.join(dir,'nsis/makensis.exe'));
+    assert.equal(have.jdk.path,path.join(dir,'jdk/bin/javac.exe'));
+    assert.equal((await look([{DisplayName:'Eclipse Temurin JDK with Hotspot 11.0.2+1 (x64)',InstallLocation:dir}])).have.jdk,undefined);
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
