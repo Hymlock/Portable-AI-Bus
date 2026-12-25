@@ -418,7 +418,7 @@ export async function activate(context: vscode.ExtensionContext) {
               `Provider/model: ${model.vendor} / ${model.id}`,
               `Private tools: ${allowedTools.join(', ') || 'none'}`,
               `Granted capabilities: ${grantedCapabilities.join(', ') || 'none'}`,
-              `Bound: ${maxTurns} model turns. Model and tool use may consume provider quota and send tool results to that provider.`
+              `Bound: ${maxTurns} model turns and 2 minutes. Model and tool use may consume provider quota and send tool results to that provider.`
             ].join('\n')
           },
           'Run'
@@ -434,6 +434,7 @@ export async function activate(context: vscode.ExtensionContext) {
               prompt,
               allowedTools,
               maxTurns,
+              onStopped: (reason, partial) => showMarkdownDocument('Worker stopped', [reason, partial].join('\n\n')),
               token
             })
           );

@@ -92,6 +92,7 @@ export type RunLmWorkerOptions = {
   cancellation: CancellationLike;
   limits?: Partial<LmWorkerLimits>;
   /** Called immediately before every model turn so adapters can enforce external guards. */
+  onText?: (text: string) => void;
   beforeTurn?: (context: Readonly<LmWorkerTurnContext>, cancellation: CancellationLike) => Promise<void> | void;
 };
 
@@ -247,6 +248,7 @@ export async function runLmWorker(options: RunLmWorkerOptions): Promise<LmWorker
         if (responseBytes > limits.maxResponseBytes) {
           fail('response_byte_limit', `Model responses exceeded the ${limits.maxResponseBytes}-byte limit.`);
         }
+        if (part.type === 'text') options.onText?.(part.text);
         assistantParts.push(part);
       }
     } catch (error) {
