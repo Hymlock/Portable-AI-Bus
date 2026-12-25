@@ -86,8 +86,8 @@ test('bus-restart replaces and verifies the supervisor with the rest of the runt
   const source = fs.readFileSync(BUS_RESTART, 'utf8');
   assert.match(source, /item\.type === 'supervisor'/,
     'restart must stop the old monitor rather than leave a mismatched supervisor behind');
-  assert.match(source, /supervisors\.length !== 1/,
-    'restart is not verified unless exactly one configured supervisor came back');
+  assert.match(source, /supervisors\.length !== \(brains\.length \? 1 : 0\)/,
+    'restart is not verified unless exactly one configured supervisor came back, or none when there are no workers');
 });
 
 test('bus-restart verifies a live brain by its matching loaded-code marker, not an active lease', async (t) => {
