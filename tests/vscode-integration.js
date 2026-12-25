@@ -66,8 +66,10 @@ async function run() {
   await fs.writeFile(path.join(first, 'docs', 'ai-plan.md'), 'project-owned plan\n', 'utf8');
   await fs.mkdir(path.join(first, '.ai-bus', 'runtime', 'harness'), { recursive: true });
   const lock = path.join(first, '.ai-bus', 'runtime', 'harness', 'server.lock');
-  await fs.writeFile(lock, 'half a lo', 'utf8');
-  await assert.rejects(staged.remove(first), /still runs in another window/);
+  for (const unreadable of ['half a lo', '0', 'null']) {
+    await fs.writeFile(lock, unreadable, 'utf8');
+    await assert.rejects(staged.remove(first), /still runs in another window/);
+  }
   await fs.writeFile(lock, JSON.stringify({ pid: process.ppid }), 'utf8');
   await assert.rejects(staged.remove(first), /still runs in another window/);
   await assert.rejects(vscode.commands.executeCommand('portableAiBus.remove'), /still runs in another window/);

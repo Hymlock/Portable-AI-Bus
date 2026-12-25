@@ -562,9 +562,9 @@ export class WorkspaceBus {
   async serverRunsElsewhere(root: string): Promise<boolean> {
     // It holds this lock as long as it lives, from before it can be reached until after. A lock that can't be read counts as held.
     const file = path.join(this.getPaths(root).busDir, 'runtime', 'harness', 'server.lock');
-    const owner = await fs.readFile(file, 'utf8').then((text) => (JSON.parse(text) ?? {}) as LockOwner)
+    const owner = await fs.readFile(file, 'utf8').then((text) => Object(JSON.parse(text)) as LockOwner)
       .catch((error: NodeJS.ErrnoException): LockOwner | undefined => (error.code === 'ENOENT' ? undefined : {}));
-    return Boolean(owner) && owner?.pid !== process.pid && lockOwnerAlive(owner as LockOwner);
+    return owner !== undefined && owner.pid !== process.pid && lockOwnerAlive(owner);
   }
 
   private async removeUnlocked(root: string) {
