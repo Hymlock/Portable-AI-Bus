@@ -103,13 +103,22 @@ test('a seat with no claims can commit nothing but shared paths', () => {
 
 test('installed hook refuses to guess the active seat assignment', () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-bus-claim-hook-'));
-  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-  execFileSync(process.execPath, [
+  execFileSync('git', ['init', '-q', repo]);
+  const install = () => execFileSync(process.execPath, [
     path.join(__dirname, '..', 'scripts', 'claim-guard-cli.js'),
     '--root', repo, '--repo', repo, '--seat', 'codex', '--install-hook'
-  ]);
+  ], { stdio: 'pipe' });
+  install();
+  install();   // its own check may be renewed
   const hook = fs.readFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), 'utf8');
   assert.match(hook, /BUS_SEAT names the assignment/);
   assert.doesNotMatch(hook, /BUS_SEAT=/,
     'install-time seat must not become a default identity for future commits');
+  const file = path.join(repo, '.git', 'hooks', 'pre-commit');
+  fs.writeFileSync(file, '#!/bin/sh\necho own check\n');
+  assert.throws(install, /a check of its own/);
+  assert.match(fs.readFileSync(file, 'utf8'), /own check/);
+  fs.rmSync(file); execFileSync('git', ['-C', repo, 'config', 'core.hooksPath', 'my-hooks']);
+  install(); assert.ok(fs.existsSync(path.join(repo, 'my-hooks', 'pre-commit')), 'the place Git really uses');
+  fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5 });
 });

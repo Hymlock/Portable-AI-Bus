@@ -21,7 +21,7 @@ The intended user-facing flow is through the VS Code extension and `@ai-bus` cha
 - `set phase to READY_FOR_IMPLEMENTATION`
 - `suspend the bus`
 - `resume the bus`
-- `remove the bus`
+- `/remove` (asks first)
 - `open settings`
 
 ## Compatibility/debug commands

@@ -130,9 +130,23 @@ function main() {
     throw new Error('Unknown or customized local scripts would change: '+ conflictScripts.map(entry=>entry.rel).join(', ') +
       '. Preserve them first or rerun with --replace-scripts to create a backup before replacing.');
   }
+  // Files in bin that differ from what the last installation wrote were changed here: they are replaced, but kept.
+  const changedBins = plan.filter(entry => fs.existsSync(entry.to) && sha256(entry.to) !== sha256(entry.from) && prior?.files?.[entry.rel] !== sha256(entry.to));
+  // Parts that only the VS Code setup installs. They keep working from the version that wrote them.
+  const notUpdated = ['brains','providers','templates','docs'].filter(name => fs.existsSync(path.join(busDir,name)));
   const manifest = { source: repo, base: BASE, commit, dirty: dirty.length > 0, installedAt: new Date().toISOString(), files: {}, scripts: {} };
+  const backupRoot = path.join(busDir,'upgrade-backups',new Date().toISOString().replace(/[-:.TZ]/g,'')+'-'+crypto.randomUUID());
+  if (!args.dryRun && changedBins.length) {
+    for (const entry of changedBins) {
+      const dst=path.join(backupRoot,'bin',entry.rel);
+      validateTarget(busDir,dst); fs.mkdirSync(path.dirname(dst),{recursive:true});
+      fs.copyFileSync(entry.to,dst,fs.constants.COPYFILE_EXCL);
+      if (sha256(dst)!==sha256(entry.to)) throw new Error('Backup verification failed: '+entry.rel);
+    }
+    manifest.binBackup = path.relative(busDir,path.join(backupRoot,'bin')).split(path.sep).join('/');
+  }
   if (!args.dryRun && conflictScripts.length) {
-    const backupDir = path.join(busDir,'upgrade-backups',new Date().toISOString().replace(/[-:.TZ]/g,'')+'-'+crypto.randomUUID(),'scripts');
+    const backupDir = path.join(backupRoot,'scripts');
     for (const entry of conflictScripts) {
       const dst=path.join(backupDir,entry.rel);
       validateTarget(busDir,dst); fs.mkdirSync(path.dirname(dst),{recursive:true});
@@ -163,7 +177,8 @@ function main() {
     fs.writeFileSync(temporary,JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
     fs.renameSync(temporary,manifestFile);
   }
-  console.log(JSON.stringify({ dryRun: args.dryRun, binDir, commit: manifest.commit, files: Object.keys(manifest.files).length, scripts: Object.keys(manifest.scripts).length, conflictScripts: conflictScripts.map(entry=>entry.rel), scriptBackup: manifest.scriptBackup }, null, 2));
+  console.log(JSON.stringify({ dryRun: args.dryRun, binDir, commit: manifest.commit, files: Object.keys(manifest.files).length, scripts: Object.keys(manifest.scripts).length, conflictScripts: conflictScripts.map(entry=>entry.rel), scriptBackup: manifest.scriptBackup, changedBins: changedBins.map(entry=>entry.rel), binBackup: manifest.binBackup, notUpdated }, null, 2));
+  if (notUpdated.length) console.error('Not updated: '+notUpdated.join(', ')+'. To update them too, use Initialize Workspace in VS Code with the new extension.');
 }
 
 function validateTarget(root, target) {

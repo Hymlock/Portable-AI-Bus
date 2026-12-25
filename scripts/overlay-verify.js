@@ -45,7 +45,7 @@ function verifyOverlay(root,expectedCommit,expected){
       catch(err){failures.push({file:label+'/'+file,reason:err.message});}
     }
   }
-  return{commit:m.commit,checked:Object.keys(expected.files).length+Object.keys(expected.scripts).length,ok:failures.length===0,failures};
+  return{commit:m.commit,checked:Object.keys(expected.files).length+Object.keys(expected.scripts).length,ok:failures.length===0,failures,notChecked:['brains','providers','templates','docs'].filter(name=>fs.existsSync(path.join(bus,name)))};
 }
 function main(argv){
   if(argv.length!==6||argv[0]!=='--root'||argv[2]!=='--commit'||argv[4]!=='--source')throw new Error('usage: node scripts/overlay-verify.js --root <project> --commit <full SHA> --source <clean compiled checkout>');

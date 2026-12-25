@@ -195,4 +195,10 @@ test('installer refuses unknown local script then verified backup on explicit ov
   const manifest=JSON.parse(fs.readFileSync(path.join(f.target,'bin','bin-manifest.json'),'utf8'));
   assert.equal(fs.readFileSync(path.join(f.target,manifest.scriptBackup,'bus-supervise.js'),'utf8'),'custom local script');
   assert.equal(fs.readFileSync(local,'utf8'),fs.readFileSync(path.join(f.root,'scripts','bus-supervise.js'),'utf8'));
+  // A file in bin that was changed here is replaced, but kept; parts from the VS Code setup are named.
+  fs.writeFileSync(path.join(f.target,'bin','harness.js'),'my own change');fs.mkdirSync(path.join(f.target,'brains'));
+  result=install(f);assert.equal(result.status,0,result.stderr);const out=JSON.parse(result.stdout);
+  assert.deepEqual(out.changedBins,['harness.js']);assert.equal(fs.readFileSync(path.join(f.target,out.binBackup,'harness.js'),'utf8'),'my own change');
+  assert.deepEqual(out.notUpdated,['brains']);assert.match(result.stderr,/Not updated: brains/);
+  assert.deepEqual(JSON.parse(install(f).stdout).changedBins,[]);
 });

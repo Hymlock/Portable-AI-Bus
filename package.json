@@ -272,7 +272,7 @@
         },
         "portableAiBus.commandReference": {
           "type": "string",
-          "default": "instructions | initialize the bus for this repo | start task: <task> goal: <goal> validation: <command> | show status | show next prompt | set phase to READY_FOR_REVIEW | mailbox status | inbox for grok | send message | claim | release claims | suspend the bus | resume the bus | remove the bus | open settings",
+          "default": "instructions | initialize the bus for this repo | start task: <task> goal: <goal> validation: <command> | show status | show next prompt | set phase to READY_FOR_REVIEW | mailbox status | inbox for grok | send message | claim | release claims | suspend the bus | resume the bus | open settings",
           "markdownDescription": "Basic chat instruction commands for `@ai-bus`. Use this as the quick in-settings reference for the LLM-facing workflow surface."
         },
         "portableAiBus.providers": {

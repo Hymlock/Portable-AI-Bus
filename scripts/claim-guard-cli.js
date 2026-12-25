@@ -43,9 +43,16 @@ if (!seat || !root) {
 }
 
 if (process.argv.includes('--install-hook')) {
-  const hooksDir = path.join(repo, '.git', 'hooks');
+  // Git itself says where hooks are kept: a second worktree or core.hooksPath keeps them elsewhere.
+  const hooksDir = path.resolve(repo, require('node:child_process').execFileSync('git', ['-C', repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8' }).trim());
   fs.mkdirSync(hooksDir, { recursive: true });
   const hook = path.join(hooksDir, 'pre-commit');
+  if (fs.existsSync(hook) && !/claim-guard-cli\.js/.test(fs.readFileSync(hook, 'utf8'))) {
+    console.error(`claim-guard: this project already has a check of its own, which stays as it is: ${hook}`);
+    console.error('             To use both, add this line to it:');
+    console.error(`             BUS_ROOT="${root}" node "${path.join(__dirname, 'claim-guard-cli.js').replace(/\\/g, '/')}" --repo "$(pwd)" || exit 1`);
+    process.exit(1);
+  }
   const body = [
     '#!/bin/sh',
     '# Installed by Portable AI Bus. Refuses a commit containing another seat\'s files.',

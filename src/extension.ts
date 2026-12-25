@@ -941,7 +941,7 @@ function helpText() {
     `- \`set phase to ${PHASES[3]}\``,
     '- `suspend the bus`',
     '- `resume the bus`',
-    '- `remove the bus`',
+    '- `/remove` (asks first; it deletes the bus and its messages)',
     '- `open settings`',
     '',
     '## Multi-agent mailbox',

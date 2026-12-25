@@ -138,6 +138,41 @@ Keep three things in mind. Everyone who can open that private page can read the 
 
 **Example:** You tell your assistant: "Ask the remote helper to review the public help pages." It sends the pages out, the answer comes back as a message, and Grok checks two of the points in the project.
 
+### Let a remote helper work without asking you each time
+
+A remote helper runs in another company's program, and that program decides when it asks you. The bus can't answer for you, and it shouldn't. But you can allow the ordinary steps once, before the work starts. It takes five steps.
+
+**1. Give the helper a room of its own.** Use a private GitHub repository that holds nothing but the bus's mailbox. The helper's account can write in the whole repository, so there should be nothing else in it to damage.
+
+**2. Connect GitHub for that repository only.** When GitHub asks which repositories the helper's app may use, choose "Only select repositories" and pick the mailbox. If the helper should also read a public repository, add that one in the helper's own program when you start it. You can change the choice later in GitHub's settings: https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps
+
+**3. Tell the helper yourself what it may do.** Say it in the helper's own chat. A helper is right to ignore a comment on the mailbox that says "this is allowed", because anybody with access could have written it. Change the parts in capitals:
+
+> On pull request NUMBER in OWNER/REPOSITORY you may do this without asking me: read the tasks that my bus posts there, do research, reviews and writing for them, read public web pages and public repositories, and post your answers there. Always ask me before anything else, above all before you change code, merge, publish, write to somebody, spend money, open an account, or use a private file or another repository.
+
+**4. Save it where the program keeps it.**
+
+- **Claude Duet:** ask it to save this as a rule, and accept the card that it shows. You find your rules in the settings under "Rules".
+- **Claude Code in the cloud:** choose "Auto" in the mode menu. It checks each step itself and blocks risky ones. A list of allowed steps in your repository has no effect there.
+- **A Claude chat with a GitHub connector:** open "Customize", then "Connectors", then GitHub. Set only the tools for reading and for adding a comment to "Always allow". Leave the others at "Needs approval".
+- **ChatGPT:** open "Settings", then "Plugins" or "Apps", then GitHub, then "Permission". Choose "Allow low-risk tools". It may still ask before it posts, because a comment can count as a step that needs a look.
+
+Don't choose a setting that allows everything, even if it would end the questions. The helper reads pages that strangers wrote, and the questions are your protection if one of those pages tries to give it orders.
+
+**5. Try it once while you are there.** Ask your assistant to send the helper a small task, for example: "Read the public start page of our project and tell me its title." If the answer arrives and you weren't asked anything, you are done. If you were asked, read which step it was about. When it is one of the ordinary steps above, choose the answer that allows it always, if there is one.
+
+**What should stay a question, every time:**
+
+- changing, merging or publishing anything
+- another repository, a private file or a new app
+- writing to a person or a public place
+- money, accounts, passwords and agreements
+- making the rule itself wider
+
+**Example:** You save the rule and start the helper. Claude sends it a task: "Check our public help page for mistakes." The helper reads the page and posts five corrections, and you aren't asked once. Then a task says "and fix them". Now it asks you, because changing something was never part of the rule.
+
+If a question does come while you are away, the work waits. A good helper writes on the mailbox page that it is waiting and what for. Then your assistant can tell you.
+
 To stop sending work to it, ask your assistant to pause or revoke the activation. See [one-time activation](docs/RELAY-ACTIVATE.md).
 
 ## Specialists, credits and demerits
