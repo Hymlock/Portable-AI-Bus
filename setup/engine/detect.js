@@ -51,7 +51,7 @@ const display={node:/^Node\.js\b/i,code:/^Microsoft Visual Studio Code\b/i,git:/
 const isFile=f=>{try{return fs.statSync(f).isFile()}catch{return false}};
 // npm leaves a small text file with this name if it skipped the step that brings the real program.
 const isExe=f=>{try{const fd=fs.openSync(f,'r'),b=Buffer.alloc(2);try{fs.readSync(fd,b,0,2,0)}finally{fs.closeSync(fd)}return b.toString('latin1')==='MZ'}catch{return false}};
-const json=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch{return null}};
+const json=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))}catch{return null}};
 async function detect(o={}) {
   const env=o.env||process.env,home=env.USERPROFILE||os.homedir();
   const have={},cpu=os.cpus()[0]?.model||os.arch(),ramGb=Math.round(os.totalmem()/2**30);
@@ -108,11 +108,12 @@ async function detect(o={}) {
   const ext=path.join(home,'.vscode','extensions');
   let folders=[];try{folders=fs.readdirSync(ext,{withFileTypes:true})}catch{}
   // VS Code takes a removed extension off this list at once, but deletes its folder only later.
-  const listed=json(path.join(ext,'extensions.json')),known=Array.isArray(listed)&&listed.map(e=>String(e?.relativeLocation||path.posix.basename(String(e?.location?.path||''))).toLowerCase());
+  const listed=json(path.join(ext,'extensions.json')),entries=Array.isArray(listed)&&listed.map(e=>{const id=e?.identifier?.id,dir=e?.relativeLocation||path.posix.basename(String(e?.location?.path||''));return typeof id==='string'&&typeof dir==='string'&&dir?(id+'|'+dir).toLowerCase():''});
+  // Only a list that can be read completely says that something is gone.
+  const known=entries&&entries.every(Boolean)&&entries;
   for(const folder of folders){
-    if(known&&!known.includes(folder.name.toLowerCase()))continue;
     const file=path.join(ext,folder.name,'package.json'),p=json(file);
-    if(!p)continue;
+    if(!p||known&&!known.includes((p.publisher+'.'+p.name+'|'+folder.name).toLowerCase()))continue;
     const id=({'openai.chatgpt':'codex','anthropic.claude-code':'claude','xai.grok':'grok','local-dev.portable-ai-bus':'ext'})[(p.publisher+'.'+p.name).toLowerCase()];
     if(id==='ext')put(id,p.version,file,'VS Code');
     if(id==='codex')for(const arch of [process.arch==='arm64'?'windows-aarch64':'windows-x86_64','windows-x86_64','']){

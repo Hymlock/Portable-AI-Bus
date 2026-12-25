@@ -178,7 +178,8 @@ async function uninstall(ids,o={}){
           const after=(await detect(o)).have[rec.key];
           if(after&&(rec.key==='ext'||same(after.path||'.',rec.path||'.')))fail(tool+' is still there. Its own uninstaller stopped.');
           // Grok's own installer keeps the program, the settings and the sign-in in this folder.
-          if(rec.key==='grok'&&after)kept.push(path.dirname(path.dirname(after.path))+', because Grok keeps its program, settings and sign-in there');
+          const own=path.join((o.env||process.env).GROK_HOME||path.join((o.env||process.env).USERPROFILE||require('node:os').homedir(),'.grok'),'bin/grok.exe');
+          if(rec.key==='grok'&&fs.existsSync(own))kept.push(path.dirname(path.dirname(own))+', because Grok keeps its program, settings and sign-in there');
         }
       }else if(rec.kind==='tree'||rec.kind==='model'){
         if(rec.from)await settle(rec,o);

@@ -134,7 +134,9 @@ test('VS Code command shim resolves to the actual program',async t=>{
   assert.ok((await api.detect(o)).have.ext);
   o.run=async()=>({code:0});
   assert.equal((await api.uninstall(['ext'],o))[0].status,'failed');
-  o.run=async()=>{fs.writeFileSync(list,'[]');return {code:0}};
+  // A list that can't be read completely says nothing.
+  for(const odd of ['{','[{"identifier":{"id":"openai.chatgpt"}}]','[null]']){fs.writeFileSync(list,odd);assert.ok((await api.detect(o)).have.ext,odd)}
+  o.run=async()=>{fs.writeFileSync(list,'\uFEFF[]');return {code:0}};
   assert.equal((await api.uninstall(['ext'],o))[0].status,'removed');
 });
 test('old Node is not replaced and a corrupt fallback MSI is never run',async t=>{
@@ -157,9 +159,17 @@ test('a new Windows gets the Visual C++ runtime before joint voice is given up',
     if(args.some(a=>/^Microsoft\.VCRedist/.test(a))){seen.push(args);runtime=o.helps;return {code:0,stdout:'',stderr:''}}
     if(args.includes('venv'))file(path.join(root,'Scripts/python.exe'));
     if(args.includes('pip'))file(path.join(root,'Lib/site-packages/faster_whisper/__init__.py'));
-    if(args[0]==='-c'&&/faster_whisper/.test(args[1])&&!runtime)return {code:1,stdout:'',stderr:''};
+    if(args[0]==='-c'&&/faster_whisper/.test(args[1])&&!runtime)return {code:1,stdout:'',stderr:o.said};
     return base(cmd,args,opt);
   };
+  // Other troubles have nothing to do with the runtime.
+  for(const said of ["ModuleNotFoundError: No module named 'numpy'",'SyntaxError: invalid syntax','PermissionError: [WinError 5] Access is denied','OSError: [WinError 193] %1 is not a valid Win32 application','']){
+    o.said=said;
+    const row=(await api.install(['voice'],o))[0];
+    assert.equal(row.status,'failed');assert.doesNotMatch(row.reason,/Visual C/);if(said)assert.ok(row.reason.endsWith(said));
+  }
+  assert.equal(seen.length,0);
+  o.said="FileNotFoundError: Could not find module 'C:\\v\\ctranslate2.dll' (or one of its dependencies). Try using the full path with constructor syntax.";
   o.helps=false;
   const bad=(await api.install(['voice'],o))[0];
   assert.equal(bad.status,'failed');assert.match(bad.reason,/vc_redist/);assert.equal(fs.existsSync(root),false);

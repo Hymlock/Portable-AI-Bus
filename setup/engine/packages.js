@@ -35,7 +35,7 @@ async function invoke(pc,o,cmd,args,add={},accepted=[0]){
   let r;
   try{r=await (o.run||require('./detect').run)(cmd,args,{env:{...pc.runtime.env,...add},timeout:4*3600000})}
   catch(e){if(e.plain)throw e;fail(e.killed?path.basename(cmd)+' took too long and was ended.':'Setup couldn\'t start '+path.basename(cmd)+'. A virus scanner may have stopped it.')}
-  if(!accepted.includes(r.code>>>0))fail(explain(r.code),{code:r.code>>>0});
+  if(!accepted.includes(r.code>>>0))fail(explain(r.code),{code:r.code>>>0,said:String(r.stderr||'').slice(-4000)});
   return r.code>>>0;
 }
 function system(pc,name){return path.join(pc.runtime.env.SystemRoot||'C:\\Windows','System32',name)}

@@ -18,14 +18,17 @@ const addons=[
   // MIT LICENSE, Jordan Thompson.
   ['WASasquatch/was-node-suite-comfyui','23e1d4ad741c9cb36f2479b604658a7680447478']
 ];
+// A system file is missing, or an old one ended the program. Python writes these words in English on every Windows.
+const native=e=>e.code>=0xC0000000&&e.code!==0xC000013A||/Could not find module '[^'\r\n]*\.dll'|\[WinError (126|127|1114)\]|DLL load failed while importing/.test(e.said||'')&&!/\[WinError (5|193)\]/.test(e.said);
+const words=e=>{const line=String(e.said||'').trim().split(/\r?\n/).pop().trim().slice(0,200);return 'It was installed, but it doesn\'t start.'+(line?' Python says: '+line:' '+e.message)};
 // Tries what was just installed. A new Windows lacks Microsoft's Visual C++ runtime, and an old one can be too old for it.
 async function tryOut(pc,o,python,args){
-  try{return await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e}
+  try{return await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e;if(!native(e))fail(words(e))}
   const winget=pc.runtime.paths['winget.exe']?.path,page='It needs Microsoft\'s Visual C++ runtime. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then try again.';
   if(!winget)fail(page);
   // The user accepted the licenses on the review page. Other programs use this runtime too, so setup never removes it.
   await invoke(pc,o,winget,['install','--id','Microsoft.VCRedist.2015+.x64','-e','--source','winget','--silent','--disable-interactivity','--accept-source-agreements','--accept-package-agreements'],{},ANY);
-  try{await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e;fail('It was installed, but it doesn\'t start. '+page)}
+  try{await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e;fail(native(e)?words(e)+' '+page:words(e))}
 }
 async function checkout(pc,o,root,repo,sha){
   const git=pc.have.git?.path;
