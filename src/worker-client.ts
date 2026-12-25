@@ -830,7 +830,7 @@ function cliUsage() {
     '  read [--all] [--seqs N[,N...]]',
     '  send --to AGENT --subject TEXT (--body-file PATH | --body TEXT) [--kind KIND]',
     '  supersede --seq N --by N --reason TEXT',
-    '  claim --paths PATH[,PATH...] [--why TEXT]',
+    '  claim --paths PATH[,PATH...] --why TEXT',
     '  release [--paths PATH[,PATH...]]',
     '  complete-step --summary TEXT [--evidence ITEM[,ITEM...]]',
     '  record-evidence --subject TEXT --statement TEXT [--work-id N]',

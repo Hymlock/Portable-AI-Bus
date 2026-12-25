@@ -742,3 +742,27 @@ test('a full disk is reported in plain words', async (t) => {
   assert.match(answer.body.error.message, /^The disk is full/);
   assert.match(plainMessage(full('watch')), /^ENOSPC/, 'too many watched files is not a full disk');
 });
+
+test('only mail that the seat itself has read is refused as already_read', async (t) => {
+  const { root, server, request } = await setup(['codex', 'claude']);
+  t.after(async () => { await server.stop(); await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+  const store = new (require('../dist/mailbox.js').MailboxStore)(root);
+  const mail = [];
+  for (const subject of ['read', 'taken back', 'newer', 'set aside', 'open']) mail.push((await store.send({ from: 'claude', to: 'codex', subject, body: 'x' })).seq);
+  await store.acknowledge('codex', [mail[0]]);
+  await store.supersedeMessage(mail[1], mail[2], 'corrected', 'claude');
+  await store.park('codex', mail[3], 'three tries');
+  const read = async (seqs) => (await request('/v1/tool', {
+    method: 'POST', body: JSON.stringify({ requestId: `read-${seqs.join('-')}`, name: 'mailbox_read', input: { agent: 'codex', seqs } })
+  }));
+  const own = await read([mail[0]]);
+  assert.equal(own.status, 409);
+  assert.equal(own.body.error.code, 'already_read');
+  for (const seq of [mail[1], mail[3]]) {
+    const other = await read([seq]);
+    assert.notEqual(other.status, 200);
+    assert.notEqual(other.body.error.code, 'already_read');
+  }
+  await read([mail[0], mail[4]]);
+  assert.ok((await store.inbox('codex')).some((message) => message.seq === mail[4]), 'a refused set leaves the open mail unread');
+});

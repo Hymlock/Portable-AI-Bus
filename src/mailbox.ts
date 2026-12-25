@@ -1012,6 +1012,9 @@ export class MailboxStore {
         if (message.to !== agent) {
           throw new Error(`message #${seq} is addressed to ${message.to}, not ${agent}`);
         }
+        if (message.read && message.supersededBy === undefined && !message.parkedAt && !message.expiredAt) {
+          throw new AlreadyReadError(seq, agent);
+        }
         if (message.read || message.supersededBy !== undefined) {
           throw new Error(`message #${seq} is no longer current unread mail for ${agent}`);
         }
@@ -4026,6 +4029,15 @@ export class WholeRepositoryClaimError extends Error {
       + 'with no expiry. Claim the paths you are actually editing. No claim was recorded.'
     );
     this.name = 'WholeRepositoryClaimError';
+  }
+}
+
+/** This seat itself read the message. Taken back, set aside and expired mail is refused in other words. */
+export class AlreadyReadError extends Error {
+  readonly code = 'already_read';
+  constructor(readonly seq: number, agent: string) {
+    super(`message #${seq} is no longer current unread mail for ${agent}: ${agent} has already read it`);
+    this.name = 'AlreadyReadError';
   }
 }
 

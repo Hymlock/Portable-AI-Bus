@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { CapabilityRunner } from './capabilities';
 import { EvidencePromotionError } from './evidence';
-import { BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError, plainMessage } from './mailbox';
+import { AlreadyReadError, BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError, plainMessage } from './mailbox';
 import { credentialWorkspaceKey } from './workspace-key';
 import { SpecialistJobs, NewSpecialist } from './specialist-jobs';
 import { RewardAccounts, Disposition } from './reward-accounts';
@@ -1317,6 +1317,7 @@ function httpFailure(error: unknown) {
     });
   }
   if (error instanceof ClaimConflictError) return new HarnessHttpError(409, 'claim_conflict', error.message, true);
+  if (error instanceof AlreadyReadError) return new HarnessHttpError(409, 'already_read', error.message);
   if (error instanceof ClaimPathMissingError) return new HarnessHttpError(400, 'claim_path_missing', error.message);
   // Items 7 and 13. Both are bad requests the caller can fix, not server faults — a 500 would
   // tell a seat "the bus is broken" when the answer is "say why" or "claim fewer paths".

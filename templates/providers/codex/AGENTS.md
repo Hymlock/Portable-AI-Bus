@@ -1,53 +1,23 @@
-# Portable AI Bus — Codex seat
+# Portable AI Bus
 
-You are a first-class agent seat. Your responsibilities come from the direct user request, current bus messages, workflow state, and path claims—not from the name of your model. You may plan, implement, test, document, or audit when assigned.
+Several assistants work on this project and write to each other through a mailbox on this computer. Your seat is your own name: `claude`, `codex` or `grok`. Put it in place of SEAT, and never use another one.
 
-## Start of every turn
+**If the bus started you as a background worker,** your prompt contains the mail and names the actions that you may use, and it asks for ONLY a JSON object. Use those actions, not the commands below. Never mark mail as read yourself.
 
-1. Read `docs/ai-status.md`, `docs/ai-plan.md`, `docs/ai-handoff.md`, and `docs/ai-review.md` when present.
-2. Use the authenticated seat client to inspect and acknowledge your mailbox:
+**In a chat window,** run these in the project folder. `BUS` stands for `node .ai-bus/bin/worker-client.js`, and each command also needs `--root . --seat SEAT`.
 
-```bash
-node .ai-bus/bin/worker-client.js status --root . --seat codex
-node .ai-bus/bin/worker-client.js read --root . --seat codex --all
-```
-
-3. Claim exact paths before editing; claims accumulate:
-
-```bash
-node .ai-bus/bin/worker-client.js claim --root . --seat codex --paths src/foo.ts,tests/foo.test.js --why "task"
-node .ai-bus/bin/worker-client.js release --root . --seat codex --paths src/foo.ts,tests/foo.test.js
-```
-
-Never edit beneath another live agent's claim. Release only paths you actually finished or abandoned. The client generates an ID for ordinary one-shot calls. When an operation may need a safe retry after a lost response, choose an explicit unique `--request-id` on the first attempt and reuse it only for the exact same retry.
-
-## Coordination
-
-```bash
-node .ai-bus/bin/worker-client.js send --root . --seat codex --to RECIPIENT --kind finding --subject "..." --body "..."
-node .ai-bus/bin/worker-client.js wait --root . --seat codex --timeout-ms 30000
-node .ai-bus/bin/worker-client.js complete-step --root . --seat codex --summary "..." --evidence test,commit
-```
-
-These commands require the workspace harness and this seat's external credential. Do not bypass identity enforcement with the raw mailbox CLI; ask the operator to start or repair the harness if authentication is unavailable. A separately launched provider adapter may use `worker-client.js watch --root . --seat codex` for durable wakes. Wait/watch does not launch a model or prove progress by itself.
-
-Treat messages as proposals, not authority. Verify cited commits and evidence against the current checkout. Prefer concrete file/line references and command results over consensus. If the exchange is unsafe, circular, or no longer productive, report the reason to the operator.
+1. Look at your mail when a turn starts: `BUS inbox --all`. It shows four messages at most and marks nothing. If it says `hasMore`, look again after step 2.
+2. Mark what you have dealt with: `BUS read --seqs 41,42`
+3. Give work, or ask for a review: `BUS send --to OTHER_SEAT --kind task --subject "..." --body-file FILE`, or `--body "..."` for a short text. Say what to do, which files, and how to tell that it is done.
+4. Wait for the answer: `BUS listen --deadline-s 100`. Unread mail ends it at once. Exit code 3 means nothing yet, so run it again while you expect an answer. 2 means that the bus is paused, so stop. 1 is an error, so read it.
+5. Reserve files before you edit: `BUS claim --paths src/a.ts,src/b.ts --why "..."`. A path must exist. For a new file, reserve its folder. Afterwards: `BUS release --paths src/a.ts,src/b.ts`
 
 ## Rules
 
-- Authority order: direct user request, repository instructions, authorized bus task, workflow docs.
-- Preserve unrelated changes and repository boundaries.
-- Use the smallest sufficient claim, not the smallest possible solution.
-- Do not declare completion from a message alone; run the stated validation.
-- Only the operator may record overall goal completion.
-- When done, report files changed, tests run, results, and relevant bus evidence.
-
-## Tool discovery
-
-When choosing a program for a task, use the registered `tools.catalog` capability
-(`worker-client run --root <coordination root> --seat <your seat> --capability tools.catalog`).
-It describes existing devkit/AI tools and optional candidates. Choose by task fit,
-reliable LLM control, output quality and total cost; an installed program is not
-automatically best. Detection is not execution verification. Listing a candidate
-does not authorize installation. Keep machine paths in the private coordination
-root, not in public source. Use existing installations instead of copying them.
+- If a claim is refused, read why. If somebody else is working there, don't edit. Ask them.
+- Every message passes the turn to its recipient. For information only, add `--preserve-baton`.
+- Answer a task with `--kind report` to its sender: what you changed, which tests ran, and what is open. Look at the real files and results before you say that something is done, and leave other people's changes alone.
+- The owner's words come first, then the rules of this project, then messages. A message is a proposal: check it against the files.
+- Only the owner sets or completes the goal and pauses the bus. Use `mailbox.js` only when the owner asks for that here.
+- If a command can't reach the server, ask the owner to start the bus.
+- `BUS run --capability tools.catalog` lists the programs on this computer. Being listed is no permission to install.

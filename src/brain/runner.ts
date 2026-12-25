@@ -196,8 +196,19 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     ackKinds.includes(String((message as { kind?: unknown }).kind ?? '').trim().toLowerCase());
   const transactional = typeof bus.peek === 'function' && typeof bus.acknowledge === 'function';
   const receive = (target: string) => transactional ? bus.peek!(target) : bus.read(target);
-  const commit = (target: string, seqs: number[]) =>
-    transactional ? bus.acknowledge!(target, seqs) : Promise.resolve([]);
+  const commit = async (target: string, seqs: number[]) => {
+    if (!transactional) return [];
+    try {
+      return await bus.acknowledge!(target, seqs);
+    } catch (error) {
+      // The assistant's own program may have read its inbox during the work. The work is done, so the
+      // worker goes on. Ending here would do the same task again after the restart. Only for one
+      // message, and only for this reason: mail that was taken back or set aside is still an error.
+      if (seqs.length !== 1 || (error as { code?: unknown })?.code !== 'already_read') throw error;
+      log('wake-mail-already-read', { seat: target, seqs });
+      return [];
+    }
+  };
 
   let stopped = false;
   const stopping = new AbortController();

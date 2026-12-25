@@ -99,8 +99,8 @@ To watch brains in one window instead, start only the server (see below) and run
 
 **Before you run `init --agents`,** run `status` and copy the names that it shows. Then give the complete list, with the old names and the new one. A name that you leave out can't send or receive any more. With `--add-agents`, `init` only adds the names you give.
 
-- **Baton and mail.** `--keep-baton` keeps the baton with the sender. `--preserve-baton` leaves it with whoever has it.
-- **Kinds.** Use `task` or `handoff` for work. Brains don't answer `ack`, `receipt` and `ping`.
+- **Baton and mail.** Every message passes the baton to its recipient, except an `ack`. `--preserve-baton` leaves it where it is, so use that for information. `--keep-baton` gives it to the sender, even if another seat had it. In `worker-client.js`, `--keep-baton` stands alone, without `true`.
+- **Kinds.** Use `task` for work and for a review. It is the only kind that a brain must answer. Brains don't answer `ack`, `receipt` and `ping`.
 - **Goals.** Set the goal first, then `assign`. A new goal clears all assignments. An assignment is a pointer; send the details as mail.
 - **Baton.** `reassign` refuses while the holder has had it for less than 300 seconds. `--force` overrides this. Open work moves along with it.
 - **Claims.** The path must exist, and the whole repository can't be claimed.

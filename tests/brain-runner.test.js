@@ -907,3 +907,15 @@ test('a stop while the mail is looked at begins no new work and leaves the mail 
   assert.equal(turns, 0);
   assert.equal((await peek('codex')).length, 1);
 });
+
+test('mail that the assistant itself marked as read does not end the worker', async () => {
+  const fixture = transactionalBus({ seq: 120, from: 'claude', to: 'codex', kind: 'task', subject: 'self-read', body: 'work' });
+  let code = 'already_read';
+  fixture.client.acknowledge = async () => { throw Object.assign(new Error('message #120 is no longer current unread mail for codex'), { code }); };
+  const events = [];
+  const summary = await runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, log: (event) => events.push(event), brain: { name: 'curious', async takeTurn() { return { done: true }; } } });
+  assert.equal(summary.stoppedBy, 'maxWakes');
+  assert.ok(events.includes('wake-mail-already-read'));
+  code = undefined;   // taken back or set aside during the work: that is not the same
+  await assert.rejects(runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
+});
