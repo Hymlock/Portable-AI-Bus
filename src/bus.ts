@@ -1351,7 +1351,7 @@ export class WorkspaceBus {
     if (!pattern.test(markdown)) {
       throw new Error(`Missing section: ${heading}`);
     }
-    return markdown.replace(pattern, block);
+    return markdown.replace(pattern, () => block);
   }
 
   private async readManifest(manifestPath: string) {
