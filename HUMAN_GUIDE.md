@@ -282,7 +282,7 @@ Good to know:
 - **If the assistant for the job isn't there,** the job waits in its mail until it is back. If that takes too long, ask your chat assistant to give the job to another one.
 - **If something stops halfway,** for example because the power goes out, your assistant continues at the same place. It doesn't create or send anything twice. If it can't tell what happened, it stops and says so.
 - **You can always ask where a specialist came from.** The bus keeps a note of the source. If the specialist came from another computer, you read what its file says, which your bus can't check.
-- **Next time** you just say, for example, "Hire Echo for the sounds in level two."
+- **Next time** you just say, for example, "Hire Echo for the sounds in level two." The same approved assistant can book further jobs for Echo without asking for a new hire each time, while the approval and settings still apply. A different assistant needs a new owner-approved hire.
 
 How to set this up: [specialists](docs/PROJECT-SPECIALISTS.md) and [credits and demerits](docs/REWARD-ACCOUNTS.md).
 

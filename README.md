@@ -13,7 +13,7 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
 ```bash
-git clone https://github.com/Hymlock/Portable-AI-Bus.git
+git clone --branch v0.12.0 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
 npm ci
 npm run compile
@@ -250,7 +250,7 @@ It is off until the owner writes its settings and names the one assistant that m
 
 When it starts, the bus sends the rules of the call to each assistant that the settings name for this, and `status` shows whether that assistant has confirmed them. It can't wake an assistant that isn't reading its mail, so you may have to tell that one to check.
 
-It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. If you let the bus send the assistants their call rules, their spoken answers are kept as bus messages. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
+It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. If you let the bus send the assistants their call rules, it asks them to post their spoken answers as bus messages; this depends on each assistant following the rules. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
 
 ## Settings in VS Code
 

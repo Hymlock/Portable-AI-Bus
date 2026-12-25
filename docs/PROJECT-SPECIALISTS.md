@@ -137,6 +137,8 @@ harness tool `specialist_job_continue` and just `id` (a new job ID),
 `talentId`, `profileId`, and `role` (task text, up to 2,000 characters).
 The latest dispatched explicit hire supplies the issuer and pinned local
 reviewers, never the host itself; a continuation never grants new rights.
+A new explicit owner hire for a different host takes over the binding;
+the former host needs fresh owner approval.
 The existing linked profile must still have review-recommendation authority,
 its exact talent link must be active, and specialist credit booking must be
 on. If not, the response tells the host what the owner must enable or approve.

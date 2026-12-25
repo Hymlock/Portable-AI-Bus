@@ -31,7 +31,7 @@ Nothing appears. Stay in this folder for all steps. If you see "File exists", yo
 **3. Get the bus**
 
 ```bash
-git clone --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git bus
+git clone --branch v0.12.0 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git bus
 ```
 
 You should see "Cloning into 'bus'..." and no line with "fatal".

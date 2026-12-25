@@ -140,7 +140,7 @@ because whatever it says while silenced is lost.
 - While it is on, a program on this PC listens to the microphone and turns all speech in the room into text, to find
   names and the stop phrase. It saves and sends neither the sound nor the text. When it is off, it doesn't listen.
 - The assistants' own calls go on as usual: each company hears you, whoever's turn it is.
-- With `rules` set, the assistants write down their spoken answers as bus messages, and an answer can repeat what you
+- With `rules` set, the assistants are asked to write down their spoken answers as bus messages, and an answer can repeat what you
   said. Other assistants read these messages, so their companies get them too. They stay in `.ai-bus`, archive included, until you delete them.
 - A small log with times, turns, the assistants' names and errors stays in the folder `.portable-ai-bus/joint-voice` in
   your user folder. You can delete it when joint voice is off.
