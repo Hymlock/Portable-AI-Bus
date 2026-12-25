@@ -80,6 +80,8 @@ async function install(ids,o={}){
       async function part(key){
         if(pc.have[key])return;
         const tool=items.get(key);
+        if(key==='node'&&pc.runtime.existingNode)fail('Update the existing Node.js installation to version 22 or later first.');
+        if(key==='voice'&&!pc.have.python&&pc.runtime.paths['python.exe']&&!/WindowsApps/i.test(pc.runtime.paths['python.exe'].path))fail('Update the existing Python installation first.');
         if(tool.how==='manual')throw Object.assign(Error('Google asks you to accept its license yourself. Open the official page and get the command line tools there.'),{skip:true});
         if(key==='voice'&&!pc.have.python)await part('python');
         if(['voice','hear','vcpkg','sky','comfy'].includes(key)){
@@ -102,17 +104,26 @@ async function install(ids,o={}){
   });
 }
 async function uninstall(ids,o={}){
-  return batch(ids,o,async(id,tx,progress)=>{
+  // Keep Node, the editor and voice available until their dependants have been removed.
+  const priority=id=>['node','code','voice','git','cpp'].includes(id)?1:0;
+  const ordered=ids.map((id,i)=>({id,i})).sort((a,b)=>priority(a.id)-priority(b.id));
+  const rows=await batch(ordered.map(x=>x.id),o,async(id,tx,progress)=>{
     if(!Object.hasOwn(tx.state.tools,id))return result(id,'skipped','No setup receipt was found.');
     if(id==='voice'&&tx.state.tools.hear)fail('Remove the hearing model first.');
     const list=tx.state.tools[id];
     while(list.length){
       const rec=list.at(-1);
       if(rec.kind==='package'){
-        if(!(kits[id]||[id,...(id==='voice'?['python']:[])]).includes(rec.key)||!items.has(rec.key))fail('Unrecognized receipt.');
+        if(!items.has(id)||!(Object.hasOwn(kits,id)?kits[id]:[id,...(id==='voice'?['python']:[])]).includes(rec.key)||!items.has(rec.key))fail('Unrecognized receipt.');
         const pc=await detect(o),now=pc.have[rec.key];
         if(!rec.stamp||!now||now.path!==rec.path||now.version!==rec.version||now.how!==rec.how||identity(now.path)!==rec.stamp)
           fail('The program has changed or cannot be identified safely.');
+        if(rec.method==='npm'){
+          const base=directory(path.join(require('./packages').npmPath(pc),'node_modules'),false);
+          const expected=path.join(base,items.get(rec.key).how,'package.json');
+          directory(path.dirname(expected),false);
+          if(rec.key==='codex'? !now.path.startsWith(path.join(base,'@openai','codex')):now.path!==expected)fail('The npm folder has changed.');
+        }
         if(rec.key==='node'&&['claude','codex','grok','electron'].some(k=>pc.have[k]?.how==='npm'))fail('Keep Node.js until the commands using it have been removed.');
         await change(rec.key,pc,o,true,progress,rec.method);
         if((await detect(o)).have[rec.key])fail('The program is still present.');
@@ -127,5 +138,8 @@ async function uninstall(ids,o={}){
     }
     return result(id,'removed','Setup removed its own files.');
   });
+  const results=[];
+  ordered.forEach(({i},n)=>{results[i]=rows[n]});
+  return results;
 }
 module.exports={detect,catalog,models,install,readReport,verify,ours,uninstall,run};

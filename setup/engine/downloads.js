@@ -64,7 +64,7 @@ function lookup(id){return (selected||builtIn().items).find(m=>m.id===id)}
 function timeout(signal,ms){const limit=AbortSignal.timeout(ms);return signal?AbortSignal.any([limit,signal]):limit}
 function local(p){
   if(typeof p!=='string'||!path.isAbsolute(p)||/^[\\/]{2}|[\0\r\n]/.test(p)||p===path.parse(p).root)bad('Choose a local folder.');
-  const full=path.resolve(p);if(full===path.parse(full).root)bad('Choose a subfolder.');return full;
+  const full=path.resolve(p);if(full===path.parse(full).root||process.platform==='win32'&&!/^[a-z]:\\/i.test(full))bad('Choose a subfolder.');return full;
 }
 // Refuse links and junctions before creating children. Never replace a user's existing file.
 function directory(p,create=true){

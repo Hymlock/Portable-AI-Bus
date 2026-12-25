@@ -54,7 +54,7 @@ async function installTree(key,pc,o,progress,record){
     root=pc.have.voice.models;
   }
   if(key==='comfy'){
-    if(!/nvidia/i.test(pc.gpu?.name)||process.arch!=='x64')fail('Use the official page for the edition for your graphics card.');
+    if(process.arch!=='x64')fail('Use the official page for the edition for your graphics card.');
     if(!pc.have.git)fail('Install Git for the ComfyUI add-ons first.');
     root=path.join(directory(o.modelDir),'PAB-ComfyUI');
   }
