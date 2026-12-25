@@ -102,6 +102,60 @@ function refuse(reason, remedy) {
   process.exit(1);
 }
 
+// A project with no root TypeScript configuration has no TypeScript compile check.
+// Prove absence in all three views before skipping expensive index materialisation.
+// A deletion of a tracked config or an unstaged config is NOT evidence of absence.
+function gitConfigProbe(args) {
+  return execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
+}
+
+let indexedConfig;
+try {
+  indexedConfig = gitConfigProbe(['ls-files', '--stage', '--', 'tsconfig.json']);
+  if (!indexedConfig) {
+    const top = gitConfigProbe(['rev-parse', '--show-toplevel']);
+    if (!top || path.relative(fs.realpathSync.native(top), fs.realpathSync.native(repo)) !== '') {
+      throw new Error('--repo must identify the Git worktree root');
+    }
+    let headConfig = '';
+    let head;
+    try {
+      head = gitConfigProbe(['rev-parse', '--verify', 'HEAD^{commit}']);
+    } catch {
+      // Distinguish a genuinely unborn branch from a missing/corrupt detached HEAD or
+      // broken repository. show-ref --exists returns 2 ONLY for a missing ref, 1 for
+      // other lookup errors. Older Git without this capability must refuse, not guess.
+      const branch = gitConfigProbe(['symbolic-ref', '--quiet', 'HEAD']);
+      if (!branch.startsWith('refs/heads/')) throw new Error('HEAD is not a local branch');
+      gitConfigProbe(['check-ref-format', branch]);
+      let absent = false;
+      try {
+        gitConfigProbe(['show-ref', '--exists', branch]);
+      } catch (error) {
+        absent = error.status === 2;
+      }
+      if (!absent) throw new Error('HEAD could not be verified as an unborn branch');
+    }
+    if (head) headConfig = gitConfigProbe(['ls-tree', head, '--', 'tsconfig.json']);
+    let workingConfig = false;
+    try {
+      fs.lstatSync(path.join(repo, 'tsconfig.json'));
+      workingConfig = true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (headConfig || workingConfig) {
+      refuse('the index contains no tsconfig.json, but HEAD or the working tree has one',
+        'Restore the staged config or stage the intended config. A tracked deletion is not a non-TypeScript project.');
+    }
+    console.log(`claim-guard: no root tsconfig.json in index, HEAD or working tree; TypeScript compile check not applicable. ${claims === undefined ? 'No mailbox state found.' : 'Claims checked.'}`);
+    process.exit(0);
+  }
+} catch (error) {
+  refuse(`could not prove whether the staged tree has a root tsconfig.json (${error.message.split('\n')[0]})`,
+    'Repair the repository/index or use a Git version that can distinguish an unborn branch.');
+}
+
 let scratch;
 try {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-guard-index-'));

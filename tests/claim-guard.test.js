@@ -113,3 +113,68 @@ test('installed hook refuses to guess the active seat assignment', () => {
   assert.doesNotMatch(hook, /BUS_SEAT=/,
     'install-time seat must not become a default identity for future commits');
 });
+
+test('claim guard skips compile only for a genuine config-free staged Git tree', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-guard-no-ts-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }));
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' });
+  git('init', '--initial-branch=main');
+  const stateDir = path.join(repo, '.ai-bus', 'runtime', 'mailbox');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({
+    claims: { codex: [{ path: 'report.txt' }, { path: 'tsconfig.json' }], grok: [{ path: 'foreign.txt' }] }
+  }));
+  const run = () => {
+    try {
+      return { status: 0, output: execFileSync(process.execPath, [
+        path.join(__dirname, '..', 'scripts', 'claim-guard-cli.js'),
+        '--root', repo, '--repo', repo, '--seat', 'codex'
+      ], { cwd: repo, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, BUS_ALLOW_BROKEN_BUILD: '0' } }) };
+    } catch (error) {
+      return { status: error.status, output: `${error.stdout}\n${error.stderr}` };
+    }
+  };
+  const skip = () => {
+    const result = run();
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /compile check not applicable.*Claims checked/);
+    assert.doesNotMatch(result.output, /compile OK|BROKEN_BUILD=1/);
+  };
+  const refuse = () => {
+    const result = run();
+    assert.equal(result.status, 1, result.output);
+    assert.doesNotMatch(result.output, /compile check not applicable/);
+    return result.output;
+  };
+  fs.writeFileSync(path.join(repo, 'report.txt'), 'new');
+  git('add', 'report.txt');
+  skip(); // genuinely unborn branch
+  fs.writeFileSync(path.join(repo, 'foreign.txt'), 'not mine');
+  git('add', 'foreign.txt');
+  assert.match(refuse(), /claimed by grok/);
+  git('rm', '--cached', 'foreign.txt');
+  const commit = (msg) => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'core.hooksPath=.git/empty-hooks', 'commit', '-m', msg);
+  commit('config-free baseline');
+  fs.writeFileSync(path.join(repo, 'report.txt'), 'updated');
+  git('add', 'report.txt');
+  skip(); // existing valid HEAD
+
+  const config = path.join(repo, 'tsconfig.json');
+  fs.writeFileSync(config, '{}');
+  assert.match(refuse(), /index contains no tsconfig/); // unstaged
+  fs.unlinkSync(config);
+  fs.symlinkSync(path.join(repo, 'missing-config'), config, 'file');
+  assert.match(refuse(), /index contains no tsconfig/); // dangling config still exists
+  fs.unlinkSync(config);
+  fs.writeFileSync(config, '{}');
+  git('add', 'tsconfig.json');
+  assert.match(refuse(), /node_modules is missing/); // normal compile path retained
+  commit('tracked config');
+  git('rm', 'tsconfig.json');
+  assert.match(refuse(), /index contains no tsconfig/); // deliberately deleted config
+  fs.writeFileSync(path.join(repo, '.git', 'refs', 'heads', 'main'), 'corrupt\n');
+  const broken = run();
+  assert.notEqual(broken.status, 0, broken.output);
+  assert.doesNotMatch(broken.output, /compile check not applicable/);
+});
