@@ -15,7 +15,7 @@ const GROUPS = [
     { id: 'gh', n: 'GitHub CLI', d: 'Publishes your work on GitHub.' },
     { id: 'code', n: 'VS Code', d: 'An editor for your project files.' },
     { id: 'ext', n: 'Bus window for VS Code', d: 'Shows the bus inside VS Code.', p: 'code' },
-    { id: 'voice', n: 'Joint voice', d: 'Talk with two or more voice assistants in one conversation and hear them one at a time. Each needs its own app. English only. Installs Python and faster-whisper.' },
+    { id: 'voice', n: 'Joint voice', d: 'Talk with two or more voice assistants in one conversation and hear them one at a time. Each needs its own app. English only. Installs Python and faster-whisper, and Microsoft\'s Visual C++ runtime if it is missing.' },
     { id: 'hear', n: 'Small English speech model', d: 'Joint voice needs a speech model to hear who you are talking to.', p: 'voice', m: 1 }] },
   { t: 'Building kits', d: 'Each kit is separate. Take only the ones for things you want to build.', i: [
     { id: 'cpp', n: 'C++ development kit', d: 'For building programs, libraries and game plugins in C++. Microsoft\'s C++ Build Tools, CMake, Ninja and vcpkg.' },
@@ -23,7 +23,7 @@ const GROUPS = [
     { id: 'apk', n: 'Android app kit', d: 'Android command-line tools and Java, for making APK files.' },
     { id: 'exe', n: 'Windows program kit', d: 'NSIS and Electron, for making setup files and EXE programs.' }] },
   { t: 'Create with AI on this computer', d: 'Models are optional and never ticked for you. You can add them later.', list: 1, i: [
-    { id: 'comfy', n: 'ComfyUI', d: 'The workshop that runs picture, video and sound models. Comes with its Manager and add-ons.' },
+    { id: 'comfy', n: 'ComfyUI', d: 'The workshop that runs picture, video and sound models. Comes with its Manager and add-ons, and Microsoft\'s Visual C++ runtime if it is missing.' },
     { id: 'pic', n: 'Picture generation', d: 'Ready-made picture workflows for ComfyUI.', p: 'comfy', use: 'picture' },
     { id: 'vid', n: 'Video generation', d: 'Ready-made video workflows for ComfyUI.', p: 'comfy', use: 'video' },
     { id: 'snd', n: 'Sound generation', d: 'Ready-made music and voice workflows for ComfyUI.', p: 'comfy', use: 'sound' }] },

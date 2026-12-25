@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node
 const {folder,snapshot,same}=require('./receipts');
 const {isFile}=require('./detect');
 const {directory,download,folders,gone}=require('./downloads');
-const {invoke,system,fail}=require('./packages');
+const {invoke,system,fail,FINE:ANY}=require('./packages');
 const hearing=[
   ['config.json',2227,'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb'],
   ['tokenizer.json',2128466,'929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df'],
@@ -18,6 +18,15 @@ const addons=[
   // MIT LICENSE, Jordan Thompson.
   ['WASasquatch/was-node-suite-comfyui','23e1d4ad741c9cb36f2479b604658a7680447478']
 ];
+// Tries what was just installed. A new Windows lacks Microsoft's Visual C++ runtime, and an old one can be too old for it.
+async function tryOut(pc,o,python,args){
+  try{return await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e}
+  const winget=pc.runtime.paths['winget.exe']?.path,page='It needs Microsoft\'s Visual C++ runtime. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then try again.';
+  if(!winget)fail(page);
+  // The user accepted the licenses on the review page. Other programs use this runtime too, so setup never removes it.
+  await invoke(pc,o,winget,['install','--id','Microsoft.VCRedist.2015+.x64','-e','--source','winget','--silent','--disable-interactivity','--accept-source-agreements','--accept-package-agreements'],{},ANY);
+  try{await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e;fail('It was installed, but it doesn\'t start. '+page)}
+}
 async function checkout(pc,o,root,repo,sha){
   const git=pc.have.git?.path;
   if(!isFile(git))fail('Install Git first.');
@@ -53,6 +62,7 @@ async function comfy(root,pc,o,progress){
     const requirements=path.join(dir,'requirements.txt');
     if(isFile(requirements))await invoke(pc,o,python,['-s','-m','pip','install','--no-input','-r',requirements]);
   }
+  await tryOut(pc,o,python,['-s','-c','import torch']);
   // Without a fitting card the maker's start file stops with an error.
   if(kind==='nvidia'&&!nvidia(pc.gpu)&&!fs.existsSync(path.join(base,'run_cpu.bat')))fs.writeFileSync(path.join(base,'run_cpu.bat'),'@echo off\r\ncd /d "%~dp0"\r\n.\\python_embeded\\python.exe -s ComfyUI\\main.py --cpu --windows-standalone-build\r\npause\r\n',{flag:'wx'});
   fs.writeFileSync(path.join(app,'extra_model_paths.yaml'),'bus:\n  base_path: '+JSON.stringify(o.modelDir)+'\n'+folders.map(p=>'  '+p+': '+p).join('\n')+'\n',{flag:'wx'});
@@ -141,7 +151,7 @@ async function installTree(key,pc,o,progress,tx,id){
       await invoke(pc,o,pc.have.python.path,['-m','venv',root]);
       const python=path.join(root,'Scripts/python.exe');
       await invoke(pc,o,python,['-m','pip','install','--no-input','faster-whisper']);
-      await invoke(pc,o,python,['-c','from faster_whisper import WhisperModel']);
+      await tryOut(pc,o,python,['-c','import onnxruntime; from faster_whisper import WhisperModel']);
       // detect() counts the voice only with this file, so a broken install is never taken for a finished one.
       fs.writeFileSync(path.join(root,'setup-ready.txt'),'Portable AI Bus Setup installed joint voice here and tried it.\nDon\'t keep files of your own in this folder.\n');
     }else if(key==='hear'){

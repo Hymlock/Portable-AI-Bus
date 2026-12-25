@@ -141,6 +141,26 @@ test('old Node is not replaced and a corrupt fallback MSI is never run',async t=
   assert.equal(downloads,2);
   assert.equal(commands,0);
 });
+test('a new Windows gets the Visual C++ runtime before joint voice is given up',async t=>{
+  const o=fixture(t),root=path.join(o.stateDir,'voice'),seen=[];let runtime=false;
+  o.inventory.paths['python.exe']={version:'3.12.0',path:__filename};
+  const base=o.run;
+  o.run=async(cmd,args,opt)=>{
+    if(args.some(a=>/^Microsoft\.VCRedist/.test(a))){seen.push(args);runtime=o.helps;return {code:0,stdout:'',stderr:''}}
+    if(args.includes('venv'))file(path.join(root,'Scripts/python.exe'));
+    if(args.includes('pip'))file(path.join(root,'Lib/site-packages/faster_whisper/__init__.py'));
+    if(args[0]==='-c'&&/faster_whisper/.test(args[1])&&!runtime)return {code:1,stdout:'',stderr:''};
+    return base(cmd,args,opt);
+  };
+  o.helps=false;
+  const bad=(await api.install(['voice'],o))[0];
+  assert.equal(bad.status,'failed');assert.match(bad.reason,/vc_redist/);assert.equal(fs.existsSync(root),false);
+  o.helps=true;
+  assert.equal((await api.install(['voice'],o))[0].status,'installed');
+  assert.equal(seen.length,2);
+  // Other programs use it too, so it isn't in setup's own list.
+  assert.doesNotMatch(fs.readFileSync(path.join(o.stateDir,'installed.json'),'utf8'),/VCRedist/);
+});
 test('a cancelled or failed voice setup leaves nothing, and the next try works',async t=>{
   const o=fixture(t),c=new AbortController();
   o.signal=c.signal;

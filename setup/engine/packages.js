@@ -105,4 +105,4 @@ async function change(id,pc,o,remove,progress,method){
   const code=await invoke(pc,o,winget,args,{},[0,...RESTART,...(remove?[]:PRESENT)]);
   return RESTART.includes(code)?'winget, restart':PRESENT.includes(code)?'present':'winget';
 }
-module.exports={change,invoke,fail,system,npmPath};
+module.exports={change,invoke,fail,system,npmPath,FINE:[0,...RESTART,...PRESENT]};
