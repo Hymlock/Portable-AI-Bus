@@ -1,0 +1,96 @@
+'use strict';
+const fs=require('node:fs'), path=require('node:path'), os=require('node:os');
+const {execFile}=require('node:child_process');
+const {items,kits}=require('./catalog');
+function run(cmd,args,{signal,env=process.env,timeout=3600000}={}) {
+  return new Promise((resolve,reject)=>{
+    execFile(cmd,args,{signal,env,windowsHide:true,timeout,maxBuffer:4*1024*1024},(err,stdout,stderr)=>{
+      if(err && typeof err.code!=='number')return reject(err);
+      resolve({code:err?.code||0,stdout,stderr});
+    });
+  });
+}
+const ps = String.raw`[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$ErrorActionPreference='SilentlyContinue'
+$env:Path=@([Environment]::GetEnvironmentVariable('Path','Machine'),[Environment]::GetEnvironmentVariable('Path','User'),$env:Path) -join ';'
+$cards=@(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\*' | Where-Object {$_.'HardwareInformation.qwMemorySize'} | ForEach-Object {
+ $v=$_.'HardwareInformation.qwMemorySize'
+ if($v -is [byte[]]){$v=[BitConverter]::ToUInt64($v,0)}
+ [pscustomobject]@{name=$_.DriverDesc;gb=[math]::Round($v/1GB,2)}
+})
+$smi=Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if($smi){
+ $nv=@(& $smi.Source --query-gpu=name,memory.total --format=csv,noheader,nounits | ForEach-Object {
+  if($_ -match '^(.+),\s*(\d+)$'){[pscustomobject]@{name=$Matches[1];gb=[math]::Round([double]$Matches[2]/1024,2)}}
+ })
+ if($nv.Count){$cards=$nv}
+}
+$drives=@{}
+[IO.DriveInfo]::GetDrives() | Where-Object {$_.DriveType -eq 'Fixed' -and $_.IsReady} | ForEach-Object {$drives[$_.Name.Substring(0,1)]=@{freeGb=[math]::Floor($_.AvailableFreeSpace/1e9)}}
+$paths=@{}
+foreach($n in ($env:PAB_NAMES -split ';')){
+ $f=Get-Command $n -CommandType Application | Select-Object -First 1
+ if($f){$paths[$n]=@{path=$f.Source;version=[string]$f.Version}}
+}
+$apps=@(Get-AppxPackage | Where-Object {$_.Name -match 'OpenAI|Anthropic|GrokAI|xAI\.Grok'} | Select-Object Name,InstallLocation,Version)
+$installed=@(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object {$_.DisplayName} | Select-Object DisplayName,DisplayVersion,InstallLocation)
+@{windows=[Environment]::OSVersion.Version.ToString();drives=$drives;cards=$cards;paths=$paths;apps=$apps;installed=$installed;path=$env:Path} | ConvertTo-Json -Depth 5 -Compress`;
+const display={node:/^Node\.js\b/i,code:/^Microsoft Visual Studio Code\b/i,git:/^Git( version [\d.]+)?$/i,gh:/^GitHub CLI\b/i,
+  aud:/^Audacity\b/i,blend:/^Blender\b/i,lms:/^LM Studio\b/i,comfy:/^ComfyUI\b/i,nsis:/^NSIS\b/i,cmake:/^CMake\b/i,
+  claude:/^Claude( Code)?$/i,codex:/^Codex$/i,grok:/^Grok$/i,jdk:/^Eclipse Temurin JDK (1[7-9]|[2-9]\d)/i};
+const isFile=f=>{try{return fs.statSync(f).isFile()}catch{return false}};
+const json=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch{return null}};
+async function detect(o={}) {
+  const env=o.env||process.env,home=env.USERPROFILE||os.homedir();
+  const have={},cpu=os.cpus()[0]?.model||os.arch(),ramGb=Math.round(os.totalmem()/2**30);
+  const names=[...items.values()].map(t=>t.exe).filter(Boolean).concat(['winget.exe','npm.cmd','code.cmd','claude.cmd','codex.cmd','grok.cmd']);
+  let facts=o.inventory;
+  if(!facts && (process.platform==='win32'||o.run)){
+    const cmd=path.win32.join(env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const r=await (o.run||run)(cmd,['-NoProfile','-NonInteractive','-Command',ps],{env:{...env,PAB_NAMES:names.join(';')},signal:o.signal,timeout:35000});
+    if(r.code!==0)throw Error('Windows could not check installed programs.');
+    facts=JSON.parse(r.stdout.replace(/^\uFEFF/,''));
+  }
+  facts ||= {};
+  const put=(id,version,file,how)=>{if(!have[id])have[id]={version:String(version||''),path:file||'',how}};
+  for(const t of items.values()){
+    const found=facts.paths?.[t.exe]||facts.paths?.[t.id+'.cmd'];
+    if(found && !(t.id==='python'&&/WindowsApps/i.test(found.path)))put(t.id,found.version,found.path,/WindowsApps/i.test(found.path)?'Store':'PATH');
+  }
+  for(const id of ['claude','codex','grok','electron','bus']){
+    const name=id==='bus'?'portable-ai-bus':items.get(id).how;
+    for(const dir of [env.npm_config_prefix,env.APPDATA&&path.join(env.APPDATA,'npm'),facts.paths?.['npm.cmd']&&path.dirname(facts.paths['npm.cmd'].path)].filter(Boolean)){
+      const pkg=path.join(dir,'node_modules',name,'package.json'),p=json(pkg);
+      if(p?.name===name){have[id]={version:p.version,path:pkg,how:'npm'};break}
+    }
+  }
+  for(const app of facts.apps||[]){
+    const id=({'OpenAI.Codex':'codex','OpenAI.ChatGPT-Desktop':'codex','Anthropic.Claude':'claude','xAI.Grok':'grok'})[app.Name];
+    if(typeof id==='string'&&(!have[id]?.version||app.Name==='OpenAI.Codex'))have[id]={version:app.Version,path:app.InstallLocation,how:'Store'};
+  }
+  const ext=path.join(home,'.vscode','extensions');
+  let folders=[];try{folders=fs.readdirSync(ext,{withFileTypes:true})}catch{};for(const folder of folders){
+    const file=path.join(ext,folder.name,'package.json'),p=json(file);
+    if(!p)continue;
+    const id=({'openai.chatgpt':'codex','anthropic.claude-code':'claude','xai.grok':'grok','local-dev.portable-ai-bus':'ext'})[(p.publisher+'.'+p.name).toLowerCase()];
+    if(typeof id==='string')put(id,p.version,file,'VS Code');
+  }
+  for(const app of facts.installed||[])for(const [id,re] of Object.entries(display))
+    if(re.test(app.DisplayName))put(id,app.DisplayVersion,app.InstallLocation,'Installed apps');
+  for(const [id,file] of Object.entries({code:'Microsoft VS Code/Code.exe',lms:'LM Studio/LM Studio.exe',comfy:'ComfyUI/ComfyUI.exe',codex:'Codex/Codex.exe',claude:'Claude/Claude.exe'})){
+    const f=path.join(env.LOCALAPPDATA||home,'Programs',file);
+    if(isFile(f))put(id,'',f,'desktop');
+  }
+  for(const [id,dir] of [['vcpkg',env.VCPKG_ROOT],['sdk',env.ANDROID_HOME||env.ANDROID_SDK_ROOT],['sky',env.CommonLibSSEPath]]){
+    if(!dir)continue;
+    const f=path.join(dir,({vcpkg:'vcpkg.exe',sdk:'cmdline-tools/latest/bin/sdkmanager.bat',sky:'include/RE/Skyrim.h'})[id]);
+    if(isFile(f))put(id,'',f,'folder');
+  }
+  for(const [id,parts] of Object.entries(kits))if(parts.every(k=>have[k]))put(id,'',have[parts[0]].path,'kit');
+  const gpu=(facts.cards||[]).sort((a,b)=>b.gb-a.gb)[0]||null;
+  const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have};
+  Object.defineProperty(result,'runtime',{value:{env:{...env,PATH:facts.path||env.PATH},paths:facts.paths||{}}});
+  return result;
+}
+module.exports={detect,run,isFile,json};
+
