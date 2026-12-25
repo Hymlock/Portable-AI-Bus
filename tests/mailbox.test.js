@@ -1150,3 +1150,14 @@ test('operation send resumes lost durable receipt, archive and exact replay; con
  const movedArchive=archive+'-fixture';await fs.rename(archive,movedArchive);await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.rename(movedArchive,archive);
  assert.equal((await store.send(input)).seq,1);
 });
+
+test('a state that vanishes while the program runs is a loss, never a new empty bus', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-vanished-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }));
+  const store = new MailboxStore(root);
+  await store.ensureInitialized(['claude', 'codex']);
+  await store.send({ from: 'claude', to: 'codex', kind: 'note', subject: 's', body: 'b' });
+  await fs.rm(path.join(root, '.ai-bus'), { recursive: true, force: true });
+  await assert.rejects(store.send({ from: 'claude', to: 'codex', kind: 'note', subject: 's', body: 'b' }), /were deleted while it was running/);
+  await new MailboxStore(root).ensureInitialized(['claude']);   // a program that starts now may set the bus up again
+});

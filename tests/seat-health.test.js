@@ -193,3 +193,16 @@ test('real supervisor entry point reserves one restart before launch and prevent
   assert.match(second, /DEAD after 1 restarts - cooling down/);
   assert.equal(fs.readFileSync(marker, 'utf8'), 'launch\n');
 });
+
+test('the status line tells an assistant that is not signed in from one that is out of credit', (t) => {
+  const { noticeLines } = require('../scripts/bus-tick.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-signed-out-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, '.ai-bus', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.ai-bus', 'runtime', 'spent-seats.json'),
+    JSON.stringify({ seats: [{ seat: 'codex', detail: 'codex: Not signed in' }, { seat: 'grok', detail: 'usage limit reached' }] }));
+  const lines = noticeLines(root, ['codex', 'grok']).join('\n');
+  assert.match(lines, /NOT-SIGNED-IN codex/);
+  assert.match(lines, /SPENT-SEAT grok/);
+  assert.doesNotMatch(lines, /SPENT-SEAT[^\n]*codex/);
+});

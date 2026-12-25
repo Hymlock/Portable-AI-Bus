@@ -125,6 +125,32 @@ const DEFAULT_ACK_KINDS = ['ack', 'receipt', 'ping'];
  * that is how "working on it" evaporated live assignments.
  */
 const COURTESY_SEND_KINDS = new Set(['ack', 'receipt', 'ping', 'note']);
+
+/**
+ * Whoever gave out a task hears that it was set aside, and why. Until now only a log said so, while the
+ * task looked done. A report about a report is never sent, or two workers could go on for ever.
+ */
+async function reportParked(
+  bus: BusClient, seat: string, message: BrainMessage, attempts: number, reason: string,
+  log: (event: string, data?: Record<string, unknown>) => void
+): Promise<void> {
+  const kind = String(message.kind ?? '').toLowerCase();
+  if (message.from === seat || kind === 'report' || COURTESY_SEND_KINDS.has(kind)) return;
+  try {
+    await bus.tools(seat).send({
+      to: message.from,
+      kind: 'report',
+      subject: `NOT DONE: #${message.seq} ${message.subject}`.slice(0, 200),
+      body: `${seat} didn't do message #${message.seq}. After ${attempts} tries it was set aside, and nobody works on it now.\n`
+        + `Reason: ${reason.slice(0, 600)}\n`
+        + `If ${seat}'s program is missing, not signed in or out of credit, that has to be put right first.\n`
+        + `To try again: node .ai-bus/bin/mailbox.js requeue --root . --for ${seat} --seq ${message.seq}`,
+      keepBaton: true
+    });
+  } catch (error) {
+    log('parked-report-failed', { seat, seq: message.seq, error: error instanceof Error ? error.message : String(error) });
+  }
+}
 const DEFAULT_MAX_MESSAGE_ATTEMPTS = 3;
 const DEFAULT_MAX_BLOCKED_ATTEMPTS = 3;
 const DEFAULT_PROVIDER_STALL_MS = 30_000;
@@ -646,6 +672,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
             failedAttempts.delete(message.seq);
             await brain.settleMessages?.([message.seq], 'parked');
             summary.parkedMessages += 1;
+            await reportParked(bus, seat, message, attempts, parkReason, log);
             blockedEscalated = true;
             if (workId === message.seq) recovery = undefined;
             log('message-blocked-escalated', {
@@ -670,6 +697,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
             failedAttempts.delete(message.seq);
             await brain.settleMessages?.([message.seq], 'parked');
             summary.parkedMessages += 1;
+            await reportParked(bus, seat, message, attempts, parkReason, log);
             if (workId === message.seq) recovery = undefined;
             log('message-parked', {
               seat,

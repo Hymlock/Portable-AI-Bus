@@ -18,6 +18,16 @@
  * half-initiated bus looks identical to a working one until something needs to move.
  */
 
+// Whoever starts the bus for the first time needs the reason, not the lines of our program.
+process.on('uncaughtException', (error) => {
+  console.error(`bus-up FAILED: ${error?.message ?? error}`);
+  process.exit(1);
+});
+if (Number(process.versions.node.split('.')[0]) < 22) {
+  console.error(`The bus needs Node.js 22 or newer. This computer has ${process.versions.node}.\nInstall the current version from nodejs.org, then run the command again.`);
+  process.exit(1);
+}
+
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,6 +76,9 @@ const defaultRoot = path.basename(REPO) === '.ai-bus' ? path.dirname(REPO) : pro
 const root = path.resolve(option('--root', defaultRoot));
 const workdir = path.resolve(option('--workdir', root));
 const claimRepo = path.resolve(uniqueOption('--claim-repo') ?? root);
+if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+  throw new Error(`--root is not a directory: ${root}\nIf the name of your folder has a space in it, put it in quotation marks: --root "My Project"`);
+}
 if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) {
   throw new Error(`--claim-repo is not a directory: ${claimRepo}`);
 }
@@ -358,7 +371,24 @@ log('policy       brains remain active after each wake; clarification keeps the 
 
 // --- 5. the truth ---------------------------------------------------------------
 
-setTimeout(() => {
+/** Says which worker can't work at all. It only looks for the programs and starts none, so it costs nothing. */
+async function missingPrograms() {
+  if (!samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
+  const { providerConfigs } = require(brainFile);
+  const { resolveChain } = require(path.join(DIST, 'brain', 'providers.js'));
+  for (const seat of brainSeats) {
+    const health = await Promise.resolve()
+      .then(() => resolveChain(providerConfigs(process.env, seat, workdir), {}).probe())
+      .catch((error) => ({ ok: false, detail: error.message }));
+    if (health.ok) continue;
+    log('');
+    log(`${seat} can't work yet: ${health.detail}`);
+    log('Install its program, sign in there, and then run this command again.');
+    log(`If you don't want to use ${seat}, leave it out: --brains ${brainSeats.filter((other) => other !== seat).join(',') || 'none'}`);
+  }
+}
+
+setTimeout(async () => {
   log('');
   log(mailbox(['status']).trim());
   const leases = path.join(root, '.ai-bus', 'runtime', 'harness', 'leases.json');
@@ -372,4 +402,5 @@ setTimeout(() => {
     }
     if (!(parsed.leases ?? []).length) log('  NONE - nobody is listening');
   }
+  await missingPrograms();
 }, 3000);

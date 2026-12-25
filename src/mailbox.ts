@@ -3344,6 +3344,9 @@ export class MailboxStore {
     };
   }
 
+  /** This program has read a saved state here, so a missing one is a loss and not a new bus. */
+  private stateSeen = false;
+
   private async loadState(): Promise<MailboxState> {
     if (!(await this.exists(this.paths.statePath))) {
       const [transcriptExists, inboxEntries] = await Promise.all([
@@ -3356,9 +3359,14 @@ export class MailboxStore {
       if (transcriptExists || inboxEntries.some((name) => name.endsWith('.json'))) {
         throw new Error(`Mailbox state is missing while durable artifacts remain: ${this.paths.statePath}`);
       }
+      if (this.stateSeen) {
+        throw new Error('The saved messages of this bus were deleted while it was running. Your project files are not affected. '
+          + 'End the bus. If the folder .ai-bus is in the recycle bin or in a backup, put it back before you start again.');
+      }
       return this.defaultState();
     }
     const state = await this.readJson<MailboxState>(this.paths.statePath);
+    this.stateSeen = true;
     uniqueSeatNames(state.agents);
     state.haltPolicy = {
       onStepCompletion: state.haltPolicy?.onStepCompletion === true,

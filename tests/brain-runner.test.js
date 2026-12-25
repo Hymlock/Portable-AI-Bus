@@ -515,7 +515,7 @@ test('DELTA I: real agent retains failed mail and does not replay a committed se
   let sends = 0;
   let claims = 0;
   const fixture = transactionalBus(task, undefined, {
-    async send() { sends += 1; return { ok: true }; },
+    async send(input) { if (!input.subject.startsWith('NOT DONE')) sends += 1; return { ok: true }; },
     async claim() {
       claims += 1;
       return { error: 'claim service failed', status: 500, code: 'internal_error', retriable: false };
@@ -817,4 +817,28 @@ test('with no recovery the standing assignment is still the recall field', async
 
   assert.equal(seen.recall, 'the whole task', 'unchanged when there is no competing brief');
   assert.equal(seen.standing, undefined, 'and not duplicated into both fields');
+});
+
+test('whoever gave out a task hears that it was set aside, but nobody gets a report about a report', async () => {
+  for (const [kind, expected] of [['task', 1], ['report', 0], ['note', 0]]) {
+    const sent = [];
+    const fixture = transactionalBus({ seq: 7, from: 'claude', to: 'codex', kind, subject: 'please do', body: 'x' }, undefined,
+      { async send(input) { sent.push(input); return { ok: true }; } });
+    const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'codex: Not signed in' }; } };
+    await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, courtesyKinds: [], log() {} });
+    assert.equal(sent.length, expected, kind);
+    if (!expected) continue;
+    assert.equal(sent[0].to, 'claude');
+    assert.equal(sent[0].keepBaton, true);
+    assert.match(sent[0].body, /didn't do message #7\. After 3 tries[^]*Not signed in[^]*requeue --root \. --for codex --seq 7/);
+  }
+});
+
+test('a report that cannot be sent does not stop the worker', async () => {
+  const events = [];
+  const fixture = transactionalBus({ seq: 8, from: 'claude', to: 'codex', kind: 'task', subject: 's', body: 'x' }, undefined,
+    { async send() { throw new Error('queue full'); } });
+  const brain = { name: 'x', async takeTurn() { return { done: true, retainMessages: true, note: 'no' }; } };
+  await runBrain({ seat: 'codex', brain, bus: fixture.client, maxWakes: 4, maxMessageAttempts: 3, log: (event) => events.push(event) });
+  assert.deepEqual([events.includes('parked-report-failed'), events.includes('message-parked')], [true, true]);
 });

@@ -92,11 +92,11 @@ The bus's own tokens are something else. They are made new at every start, are v
 
 ## When a sign-in stops working
 
-The status line shows `SPENT-SEAT` with the assistant's name. This means that it is out of credit or not signed in. The log, for example `.ai-bus/runtime/brain-codex.log`, says which.
+The status line shows `NOT-SIGNED-IN` with the assistant's name, or `SPENT-SEAT` if it is out of credit. If the reason isn't clear, the log says more, for example `.ai-bus/runtime/brain-codex.log`.
 
 1. Run the check from the first table.
 2. Sign in again, or wait until your limit starts anew.
-3. Send the worker a message. It uses the new sign-in by itself, and the mark goes away with its first answer. Messages that it couldn't handle meanwhile may have been put aside. The [operator guide](../OPERATOR.md#supervisor-and-brains) shows how to put them back.
+3. Send the worker a message. It uses the new sign-in by itself, and the mark goes away with its first answer. Messages that it couldn't handle meanwhile may have been put aside. Whoever sent such a message gets a report that begins with `NOT DONE`. The [operator guide](../OPERATOR.md#supervisor-and-brains) shows how to put them back.
 4. If nothing happens, restart the bus.
 
 A sign-in can also run out by date. Some versions of Claude Code show when, with `claude auth status --text`.
