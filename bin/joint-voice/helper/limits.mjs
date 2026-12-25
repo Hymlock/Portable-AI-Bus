@@ -19,3 +19,19 @@ export function offPhrase(text, phrases, assistants) {
   while (w.length && !all.includes(w.join(' ')) && extra.has(w[0])) w.shift(); while (w.length && !all.includes(w.join(' ')) && extra.has(w.at(-1))) w.pop();
   return all.includes(w.join(' '));
 }
+// Why the recognizer ended, from what it wrote last. No ". " inside a reason: voice.py takes it up to there.
+const CAUSES = [
+  ['could not open the microphone', 'Windows did not open the microphone (in Settings, Privacy & security, Microphone, desktop apps must be allowed)'],
+  ['microphone not found', 'the "microphone" in the settings was not found, or its name fits more than one'],
+  ['the microphone stopped', 'the microphone stopped, for example because the PC slept or it was unplugged'],
+  ['No module named', 'the Python in the settings has no faster-whisper, or a part of it is missing'],
+  ['LocalEntryNotFoundError', 'the speech model base.en was not found in the "models" folder'],
+  ['could not be started', 'the Python in the settings could not be started'],
+  ['the recognizer', 'the speech recognition failed or took too long']
+];
+export const because = text => CAUSES.find(([sign]) => text.includes(sign))?.[1] ?? 'a part of the helper stopped';
+// Calls done(reason) once, when a program has ended and its last words have been read. They may come after its end, but are waited for no longer than a second.
+export function whenEnded(p, done, pass = () => {}) {
+  let said = '', over = false; const finish = () => { if (!over) { over = true; done(because(said)); } };
+  p.stderr.on('data', d => { pass(d); said = (said + d).slice(-4000); }); p.once('error', () => { said += 'could not be started'; finish(); }); p.once('close', finish); p.once('exit', () => setTimeout(finish, 1000).unref());
+}

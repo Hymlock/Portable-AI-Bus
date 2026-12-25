@@ -61,13 +61,17 @@ PIPE = 'voice-bridge-' + hashlib.sha256(str(DIR).lower().encode()).hexdigest()[:
 def helper(): # is one running for this folder? It holds this name for as long as it lives (see bridge.mjs)
     try: return PIPE in os.listdir('//./pipe/')
     except OSError: return True # can't tell: not "off"
+def left_over(): # after a restart of the PC no guard is there any more, and Windows still remembers the mute. Only programs on the notes of a mute switch that is gone are opened
+    if not any((DIR / 'gate').glob('*.txt')): return
+    try: look(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'helper' / 'gate.ps1'), '-Dir', str(DIR / 'gate'), '-Restore'], 15)
+    except (subprocess.TimeoutExpired, OSError): pass
 def closed(): # what the mute switch still has on its notes: programs that are not yet seen open again
     for _ in range(40):
         try: left = {l.split('\t')[1] for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines() if l.startswith('mine\t')}
         except (OSError, ValueError, IndexError): left = {'?'}
         if not left: return ''
         time.sleep(.1)
-    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back.'
+    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.'
 def touch(p):
     try: p.write_text('')
     except OSError: pass
@@ -100,11 +104,13 @@ def off(): # needs neither the settings nor any other program, and asks before i
         time.sleep(.5)
     if held() or helper(): return 1, 'Joint voice could not be ended for sure. It has been asked to stop. Please check the volume mixer.'
     for f in (STOP, STATUS): f.unlink(missing_ok=True)
-    left = closed(); return (1, 'Joint voice is off, but not all sound is back yet. ' + left) if left else (0, ('Joint voice is off' if was else 'Joint voice was already off') + ', and all sound is back.')
+    left = closed()
+    if left: left_over(); left = closed()
+    return (1, 'Joint voice is off, but not all sound is back yet. ' + left) if left else (0, ('Joint voice is off' if was else 'Joint voice was already off') + ', and all sound is back.')
 
 def status():
     x = read(STATUS) or {}
-    if held() and helper() and x.get('until'): return 0, f"Joint voice is on. {x['open'] + ' can be heard' if x.get('open') else 'Nobody can be heard right now' if x.get('began') else 'Nobody has spoken yet, so everyone can be heard'}. It ends by itself at {time.strftime('%I:%M %p', time.localtime(x['until'] / 1000)).lstrip('0')} at the latest." + ''.join(' ' + t for t in x.get('told', []))
+    if held() and helper() and x.get('until'): return 0, f"Joint voice is on. {x['open'] + ' can be heard' if x.get('open') else 'Nobody can be heard right now' if x.get('began') else 'Nobody has spoken yet, so everyone can be heard'}. It ends by itself " + ('when you have said nothing for a while.' if x['until'] / 1000 - time.time() > 86400 else f"at {time.strftime('%I:%M %p', time.localtime(x['until'] / 1000)).lstrip('0')} at the latest.") + ''.join(' ' + t for t in x.get('told', []) + list(x.get('hints', {}).values()))
     if held() or helper(): return 1, 'Joint voice is starting or stopping.'
     r = read(LAST) or {}; return 0, 'Joint voice is off. ' + (closed() or 'All sound is back.') + (' Last time, ' + r['text'] if r else '')
 
@@ -150,6 +156,7 @@ def run(c):
     if not mine: return write(answer(args.id), 'failed', 'Joint voice is already on or starting.')
     for f in DIR.glob('answer-*'): f.unlink(missing_ok=True) # left over from a command that was stopped
     mine.truncate(0); mine.write(f'{os.getpid()} {process(os.getpid())}'); mine.flush()
+    left_over()
     with Log() as log:
         def note(*x): print(time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time() * 1000), *x, file=log)
         lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 0), ('quietMinutes', 60), ('warnMinutes', 2)))

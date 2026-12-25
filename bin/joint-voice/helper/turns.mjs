@@ -47,3 +47,13 @@ export class Handover {
     return (this.held += steps) >= this.tail ? 'the early answer never ended' : null;
   }
 }
+
+// Notices when the one who is to answer makes no sound at all, as after a call that its service has ended. It can't be told apart from an assistant that has nothing to say, so it is only a hint, and it goes when that one is heard again.
+export class Unheard {
+  constructor(tell, ms = 30000) { this.tell = tell; this.ms = ms; this.id = null; }
+  asked(id, t) { this.id = id; this.at = t; }
+  stop() { this.id = null; }
+  missed(id) { this.stop(); this.tell(id, true); }
+  heard(id) { this.stop(); this.tell(id, false); }
+  look(t) { if (this.id !== null && t - this.at > this.ms) this.missed(this.id); }
+}

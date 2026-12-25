@@ -5,3 +5,4 @@ import('./joint-voice/core.mjs');
 import('./joint-voice/switch.mjs');
 import('./joint-voice/turns.mjs');
 import('./joint-voice/limits.mjs');
+import('./joint-voice/helper.mjs');

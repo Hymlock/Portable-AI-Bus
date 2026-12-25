@@ -1,4 +1,5 @@
 """Listens to the microphone on this PC and prints one JSON line per event. Nothing is saved or sent anywhere.
+ready: the microphone gives sound blocks   silent: ten seconds of nothing but zeros, as from a blocked or muted microphone   sound: after that, there is sound after all
 start: speech began   again: speech went on after a short pause   words: the line so far, after a pause ('' for a cough)
 n: counts every start and again; words carry the n they belong to, so late ones can be told apart. Any failure here ends the program, and with it the helper."""
 import argparse, collections, ctypes as C, json, os, pathlib, sys, queue, threading, time
@@ -6,6 +7,7 @@ import numpy as np
 from ctypes import wintypes as W
 from faster_whisper import WhisperModel
 ap = argparse.ArgumentParser(); ap.add_argument('--config', required=True); ap.add_argument('--models', required=True); ap.add_argument('--model', default='base.en'); ap.add_argument('--device', default=''); ap.add_argument('--file', help='practice: a 16 kHz mono 16-bit raw file, played in real time instead of the microphone'); ap.add_argument('--quiet', type=int, default=200); ap.add_argument('--limit', type=float, default=15, help='seconds the recognizer may take before this gives up'); args = ap.parse_args()
+def stop(why): print(why, file=sys.stderr, flush=True); os._exit(2) # at once: Python's own way out can crash while the thread below still reads
 R, N = 16000, 320; out = threading.Lock()
 turn = [0]; waiting = [None]
 def say(bump=False, only=None, **e):
@@ -15,7 +17,8 @@ def say(bump=False, only=None, **e):
 # The helper holds this pipe open. When it goes away, even by a crash, listening stops at once.
 threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
 names = ' and '.join(a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants'])
-model = WhisperModel(args.model, device='cpu', compute_type='int8', cpu_threads=6, download_root=args.models, local_files_only=True)
+own = pathlib.Path(args.models) # the folder of the model itself works too. Without tokenizer.json the library would fetch one from the internet
+model = WhisperModel(str(own) if all((own / n).is_file() for n in ('model.bin', 'config.json', 'tokenizer.json')) else args.model, device='cpu', compute_type='int8', cpu_threads=6, download_root=args.models, local_files_only=True)
 def hear(a):
     s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, initial_prompt='A conversation with assistants called ' + names + '.'); return ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8)
 hear(np.zeros(R, np.float32))
@@ -30,18 +33,18 @@ def microphone():
         hit = []
         for i in range(w.waveInGetNumDevs()):
             c = I(); w.waveInGetDevCapsW(C.c_size_t(i), C.byref(c), C.sizeof(c)); hit += [i] if c.name.startswith(args.device[:31]) else []
-        if len(hit) != 1: raise SystemExit('microphone not found, or more than one matches')
+        if len(hit) != 1: stop('microphone not found, or more than one matches')
         dev = hit[0]
     for f in ('waveInPrepareHeader', 'waveInAddBuffer'): getattr(w, f).argtypes = [C.c_void_p, C.c_void_p, W.UINT]
     w.waveInStart.argtypes = [C.c_void_p]; h = C.c_void_p()
-    if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): raise SystemExit('could not open the microphone')
+    if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): stop('could not open the microphone')
     bufs = []
     for _ in range(50): b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)); w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); bufs.append((b, x))
     w.waveInStart(h); k = 0; last = time.time()
     while True:
         b, x = bufs[k]
         if not x.f & 1:
-            if time.time() - last > 3: raise SystemExit('the microphone stopped')
+            if time.time() - last > 3: stop('the microphone stopped')
             time.sleep(.005); continue
         last = time.time(); yield np.frombuffer(b.raw, '<i2').astype(np.float32) / 32768; x.f &= ~1; w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); k = (k + 1) % len(bufs)
 def practice():
@@ -61,8 +64,16 @@ def work():
         text = ' '.join(hear(np.concatenate(frames[i:i + 2500])) for i in range(0, len(frames), 2500)).strip()
         waiting[0] = None; say(only=v, ev='words', text=text)
 threading.Thread(target=recognize, daemon=True).start()
-before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250); say(ev='ready') # a second of lead-in keeps a short name before a pause
+before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250) # a second of lead-in keeps a short name before a pause
+listening = False; zeros = 0 # None once there was any sound
 for f in practice() if args.file else microphone():
+    if not listening: listening = True; say(ev='ready') # only now is it sure that the microphone works
+    if zeros is not None:
+        if not f.any(): zeros += 1
+        else:
+            if zeros >= 500: say(ev='sound')
+            zeros = None
+        if zeros == 500: say(ev='silent')
     v = float(np.sqrt((f ** 2).mean())); recent.append(v); hot = v > max(.01, 3 * float(np.percentile(recent, 10))) # a steady noise, such as a fan, stops counting as speech within seconds
     if waiting[0] and time.time() - waiting[0] > args.limit: print('the recognizer took too long', file=sys.stderr, flush=True); os._exit(4)
     if not talking:

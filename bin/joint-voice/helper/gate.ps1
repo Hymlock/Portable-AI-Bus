@@ -7,8 +7,9 @@
 # Everything is put back when this ends. A small guard does it if this is killed. It also ends this if it is stuck for
 # 8 seconds, or is still here 5 seconds after the program that started it (-Parent) is gone. It must be ready before
 # anything is silenced, and keeps trying while a silenced
-# program is closed or its speaker is gone. If the guard is gone too, the next start takes over.
-param([string]$Dir = (Join-Path $env:TEMP 'voice-bridge'), [int]$Watch = 0, [int]$Parent = 0)
+# program is closed or its speaker is gone. If the guard is gone too, as after a restart of the PC, the next start takes over.
+# -Restore: only that. It opens what earlier runs left silenced, tries for 3 seconds and ends. It silences nothing.
+param([string]$Dir = (Join-Path $env:TEMP 'voice-bridge'), [int]$Watch = 0, [int]$Parent = 0, [switch]$Restore)
 Add-Type -Path (Join-Path $PSScriptRoot 'Gate.cs') -ReferencedAssemblies System.Core
 $null = New-Item -ItemType Directory -Force $Dir
 if ($Watch) { $g = Get-Process -Id $Watch -ErrorAction SilentlyContinue; $h = if ($Parent) { Get-Process -Id $Parent -ErrorAction SilentlyContinue }; $beat = $null; $still = 0; $lost = 0
@@ -18,6 +19,7 @@ if ($Watch) { $g = Get-Process -Id $Watch -ErrorAction SilentlyContinue; $h = if
         if ($still -ge 27 -or $lost -ge 17) { try { $g.Kill() } catch {} } }
     while ($true) { try { if ([Gate]::Recover((Join-Path $Dir "$Watch.txt"))) { exit } } catch {}; Start-Sleep -Milliseconds 700 } }
 $old = @(foreach ($f in Get-ChildItem $Dir -Filter *.txt) { $p = Get-Process -Id ([int]$f.BaseName) -ErrorAction SilentlyContinue; if (-not $p -or $p.StartTime -gt $f.LastWriteTime) { $f.FullName } })
+if ($Restore) { for ($i = 0; $i -lt 10 -and $old; $i++) { if ($i) { Start-Sleep -Milliseconds 300 }; $old = @($old | Where-Object { $done = $false; try { $done = [Gate]::Recover($_) } catch {}; -not $done }) }; exit }
 $ready = New-Object Threading.EventWaitHandle($false, 'AutoReset', "Local\voice-bridge-guard-$PID"); [Gate]::Beat = New-Object Threading.EventWaitHandle($false, 'AutoReset', "Local\voice-bridge-beat-$PID")
 $guard = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Dir', "`"$Dir`"", '-Watch', $PID, '-Parent', $Parent -PassThru -WindowStyle Hidden
 if (-not $ready.WaitOne(20000)) { try { $guard.Kill() } catch {}; exit 1 } # no guard, no silencing
