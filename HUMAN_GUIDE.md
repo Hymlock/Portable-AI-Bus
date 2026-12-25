@@ -54,7 +54,7 @@ Wait half a minute, then use the command under "See what everyone is doing" to s
 
 A good goal has two parts: what you want, and how anyone can tell that it is done.
 
-**Example:** Only the owner sets goals, so allow it in words. Tell your assistant: "You may run the goal command of the bus for me. The goal is: customers can export their orders as a file. It is done when the tests pass and I have opened an exported file myself. Codex builds it, Grok checks it."
+**Example:** Only the owner sets goals, so allow it in words. Tell your assistant: "You may run the goal command of the bus for me. The goal is: customers can export their orders as a file. It is done when the tests pass and I have opened an exported file myself. Codex builds it, you check it."
 
 The same goal as a command:
 
@@ -88,7 +88,7 @@ The parts that matter most:
 | `HALTED` | The bus is paused |
 | `NOT-SIGNED-IN codex` | Codex's program isn't signed in. Sign in there; it goes on with the next message. |
 | `SPENT-SEAT grok` | Every way to reach Grok has failed. It may have used up its allowance, or not be installed. |
-| `INBOX claude 170/200` | Claude's messages pile up, because nobody reads them. In its chat window, write: "Please read your bus mail." |
+| `INBOX claude 170/200` or `FULL-INBOX claude 200/200` | Claude's messages pile up, because nobody reads them. At 200, new ones are refused. In its chat window, write: "Please read your bus mail." |
 | `DISK FULL` | The bus can't save anything new. Free some space. |
 | `DEAD-SEAT codex` | Codex's worker stops again and again. The supervisor waits for a while and then tries again. |
 

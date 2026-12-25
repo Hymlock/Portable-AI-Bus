@@ -193,6 +193,8 @@ export function cliBusClient(options: CliBusOptions): BusClient {
           // the bug: overshooting a wake deadline by five seconds costs nothing, while a
           // zero-cost failure path costs a spawn storm.
           await sleep(errorBackoffMs);
+          // A wanted stop is no failure, or the supervisor would start this worker again.
+          if (signal?.aborted) return 'timeout';
         }
       }
       if (lastFailure !== undefined) {

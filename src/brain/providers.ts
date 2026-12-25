@@ -516,7 +516,7 @@ export function resolveCodexCommand(explicit?: string): string {
     try {
       const packages = nodePath.join(process.env.APPDATA, 'npm', 'node_modules', '@openai');
       const found = nodeFs.readdirSync(packages, { recursive: true, encoding: 'utf8' })
-        .find((file) => nodePath.basename(file).toLowerCase() === exe);
+        .find((file) => /^codex/i.test(file) && nodePath.basename(file).toLowerCase() === exe);
       if (found) return nodePath.join(packages, found);
     } catch { /* not installed with npm */ }
   }

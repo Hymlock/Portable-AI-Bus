@@ -367,6 +367,10 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         reason = 'timeout';
       }
 
+      // Asked to stop while the mail was looked at: begin no new work. It stays unread. A client
+      // that reads and marks in one step has already taken the mail, so that one is still handled.
+      if (stopped && transactional) break;
+
       summary.wakes += 1;
 
       // Cut the ack loop here, BEFORE any model call. The messages are still drained and still

@@ -311,7 +311,8 @@ if (!holder) {
   const own = Number(/sent #(\d+)/.exec(mailbox(['send', '--from', consoleSeat, '--to', consoleSeat, '--kind', 'note',
     '--subject', 'bus-up: taking the baton', '--body', 'no holder', '--keep-baton']))?.[1]);
   // Nobody has to read this. As unread mail, a new user takes it for the first answer.
-  if (own) new (require(path.join(DIST, 'mailbox.js')).MailboxStore)(root).acknowledge(consoleSeat, [own]).catch(() => undefined);
+  if (own) new (require(path.join(DIST, 'mailbox.js')).MailboxStore)(root).acknowledge(consoleSeat, [own])
+    .catch((error) => log(`note         message #${own} from the bus to itself stays unread: ${error.message}`));
   log(`baton        taken by ${consoleSeat} (was unheld)`);
 } else if (holder === consoleSeat) {
   log(`baton        already ${consoleSeat}`);

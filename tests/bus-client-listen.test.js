@@ -227,3 +227,13 @@ test('real harness peek follows explicit truncation and acknowledgement commits 
   await server.mailbox.requeue('worker', late.seq);
   assert.deepEqual((await server.mailbox.inbox('worker')).map((message) => message.seq), [late.seq]);
 });
+
+test('a stop during a broken connection is a quiet end, not a failure', async () => {
+  const stopping = new AbortController();
+  const bus = cliBusClient({
+    root: 'unused',
+    waitForMailbox: async () => { throw Object.assign(new Error('refused'), { retriable: true }); },
+    sleep: async () => { stopping.abort(); }
+  });
+  assert.equal(await bus.listen('codex', 60, 0, stopping.signal), 'timeout');
+});

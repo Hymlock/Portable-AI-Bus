@@ -11,7 +11,7 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 - **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
 - **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
-- **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. The assistants' websites can't take part.
+- **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part.
 
 | Assistant | Install | Sign in | Check |
 |---|---|---|---|
@@ -19,7 +19,7 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 | Codex | The Codex extension for VS Code, or `npm install -g @openai/codex` | `codex login` | `codex login status` |
 | Grok | `npm install -g @xai-official/grok` | `grok login` | `grok --version` (this shows only that it is installed) |
 
-The bus finds Codex in both places. After installing only the extension, sign in inside the extension, because `codex login` works only with the npm version. If a program is somewhere else, set the environment variable `CODEX_CLI_PATH` or `GROK_CLI_PATH` to its full path.
+The bus finds Codex in both places, if npm uses its normal folder. After installing only the extension, sign in inside the extension, because `codex login` works only with the npm version. If a program is somewhere else, set the environment variable `CODEX_CLI_PATH` or `GROK_CLI_PATH` to its full path.
 
 If Windows PowerShell says that running scripts is disabled on this system, use the Command Prompt for the `npm` commands.
 
@@ -27,13 +27,15 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 
 ## Install
 
+**Commit your project to Git first.** The workers change files and run programs without asking you. The [guide for people](HUMAN_GUIDE.md) says more about that.
+
 If you have VS Code, take the first way, even if you chat in another window. It also gives your assistants their instructions.
 
 ### With VS Code
 
-Look on this project's GitHub page under "Releases" for a file whose name ends in `.vsix`. That file is the extension. Its name holds its version. If that is older than the version on this page, don't use it, because this page doesn't fit it. Otherwise download it, open the Extensions view in VS Code, choose "Install from VSIX" in the menu with the three dots, and pick the file.
+Look on this project's GitHub page under "Releases" for a file whose name ends in `.vsix`. That file is the extension. Its name holds its version. If it is the version on this page, download it, open the Extensions view in VS Code, choose "Install from VSIX" in the menu with the three dots, and pick the file.
 
-If there is no such file, press the green "Code" button on the same page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type these two lines:
+If there is no such file, or only an older one, make it yourself: press the green "Code" button on the same page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type these two lines:
 
 ```bash
 npm ci
@@ -63,8 +65,6 @@ This prepares the project and starts the bus in one step. It doesn't create the 
 If you installed without VS Code, type the later commands in the folder where you unpacked the bus, and change two things: leave out `.ai-bus/` in front of `scripts`, and write your project's folder instead of the dot after `--root`. For example, `node .ai-bus/scripts/bus-restart.js --root . --console claude` becomes `node scripts/bus-restart.js --root "path/to/your/project" --console claude`. Commands that contain `.ai-bus/bin` stay as they are, and you type those in your project's folder.
 
 ## Start, restart and pause
-
-**Commit your project to Git first.** The workers change files and run programs without asking you. The [guide for people](HUMAN_GUIDE.md) says more about that.
 
 Run these in your project folder. `--console` names the assistant whose chat window you are using: `claude`, `codex` or `grok`.
 
@@ -111,7 +111,7 @@ Write this to the assistant in your chat window. Here it is Claude, and Codex wo
 
 Codex needs a minute or more. If Claude stops before the answer is there, write: "Please check the bus." A chat window can't wake up by itself. If you installed without VS Code, add to the first message: "Your seat is claude. The commands are in `node .ai-bus/bin/worker-client.js`."
 
-When you see `ready, maple 42`, everything works. Then give real work in the same way. These are the commands behind it, if you want to type them yourself:
+When you see `ready, maple 42`, the two can work together. Then give real work in the same way. These are the commands behind it, if you want to type them yourself:
 
 ```bash
 node .ai-bus/bin/mailbox.js goal --statement "Add a dark mode" --done-when "Tests pass and the settings page has a switch"

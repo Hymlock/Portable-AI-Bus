@@ -895,3 +895,15 @@ test('a worker that only waits for mail stops at once', async () => {
   assert.equal(summary.stoppedBy, 'signal');
   assert.ok(Date.now() - started < 2_000, 'the stop must reach the waiting listener');
 });
+
+test('a stop while the mail is looked at begins no new work and leaves the mail unread', async () => {
+  const fixture = transactionalBus({ seq: 119, from: 'claude', to: 'codex', kind: 'task', subject: 'late', body: 'work' });
+  let stop;
+  const stopSignal = new Promise((resolve) => { stop = resolve; });
+  const peek = fixture.client.peek.bind(fixture.client);
+  fixture.client.peek = async (seat) => { const mail = await peek(seat); stop(); await new Promise(setImmediate); return mail; };
+  let turns = 0;
+  await runBrain({ seat: 'codex', bus: fixture.client, stopSignal, maxWakes: 1, brain: { name: 'none', async takeTurn() { turns += 1; return { done: true }; } } });
+  assert.equal(turns, 0);
+  assert.equal((await peek('codex')).length, 1);
+});
