@@ -1,0 +1,239 @@
+{
+  "format": 1,
+  "updated": "2026-12-25",
+  "items": [
+    {
+      "id": "sdxl",
+      "name": "Stable Diffusion XL",
+      "use": "picture",
+      "text": "Sharper pictures. Open license with use rules.",
+      "gpuGb": 8,
+      "business": true,
+      "licence": "openrail++",
+      "page": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+      "files": [
+        {
+          "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors",
+          "bytes": 6938078334,
+          "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b",
+          "to": "checkpoints/sd_xl_base_1.0.safetensors"
+        }
+      ],
+      "gpuSource": "https://stability.ai/news-updates/stable-diffusion-sdxl-1-announcement",
+      "gpuNote": "Publisher recommends 8 GB VRAM; actual resolution and workflow matter.",
+      "checked": "2026-12-25",
+      "gpuFrom": "maker"
+    },
+    {
+      "id": "fluxs",
+      "name": "FLUX.1 schnell, compact",
+      "use": "picture",
+      "text": "FP8 checkpoint. Apache 2.0; offloading may be needed.",
+      "gpuGb": 8,
+      "business": true,
+      "licence": "apache-2.0",
+      "page": "https://huggingface.co/Comfy-Org/Flux-1-Schnell",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/Flux-1-Schnell/resolve/d31e04067066d92c55ece2b01748dcc337725d7a/flux1-schnell-fp8.safetensors",
+          "bytes": 17236328572,
+          "sha256": "ead426278b49030e9da5df862994f25ce94ab2ee4df38b556ddddb3db093bf72",
+          "to": "checkpoints/flux1-schnell-fp8.safetensors"
+        }
+      ],
+      "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
+      "gpuNote": "8 GB is an unverified planning estimate with ComfyUI offload, not the minimum or a guarantee.",
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
+    },
+    {
+      "id": "fluxf",
+      "name": "FLUX.1 schnell, full",
+      "use": "picture",
+      "text": "Full weights with VAE and text encoders; Apache 2.0.",
+      "gpuGb": 24,
+      "business": true,
+      "licence": "apache-2.0",
+      "page": "https://huggingface.co/Comfy-Org/Flux-1-Schnell",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/Flux-1-Schnell/resolve/d31e04067066d92c55ece2b01748dcc337725d7a/flux1-schnell.safetensors",
+          "bytes": 23782506688,
+          "sha256": "9403429e0052277ac2a87ad800adece5481eecefd9ed334e1f348723621d2a0a",
+          "to": "diffusion_models/flux1-schnell.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
+          "bytes": 246144152,
+          "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+          "to": "text_encoders/clip_l.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
+          "bytes": 9787841024,
+          "sha256": "6e480b09fae049a72d2a8c5fbccb8d3e92febeb233bbe9dfe7256958a9167635",
+          "to": "text_encoders/t5xxl_fp16.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
+          "bytes": 335304388,
+          "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+          "to": "vae/ae.safetensors"
+        }
+      ],
+      "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
+      "gpuNote": "24 GB VRAM is an unverified planning estimate; official example recommends >32 GB system RAM for FP16 T5.",
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
+    },
+    {
+      "id": "fluxd",
+      "name": "FLUX.1 dev, full",
+      "use": "picture",
+      "text": "Non-commercial model license; read the terms before use.",
+      "gpuGb": 24,
+      "business": false,
+      "licence": "flux-1-dev-non-commercial-license",
+      "page": "https://huggingface.co/Comfy-Org/Flux-1-Dev",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/Flux-1-Dev/resolve/10cf201a3d49f7ff4de84d6a97d6a32cdfa8cb86/flux1-dev.safetensors",
+          "bytes": 23802932552,
+          "sha256": "4610115bb0c89560703c892c59ac2742fa821e60ef5871b33493ba544683abd7",
+          "to": "diffusion_models/flux1-dev.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
+          "bytes": 246144152,
+          "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+          "to": "text_encoders/clip_l.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
+          "bytes": 9787841024,
+          "sha256": "6e480b09fae049a72d2a8c5fbccb8d3e92febeb233bbe9dfe7256958a9167635",
+          "to": "text_encoders/t5xxl_fp16.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
+          "bytes": 335304388,
+          "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+          "to": "vae/ae.safetensors"
+        }
+      ],
+      "gpuSource": "https://comfyanonymous.github.io/ComfyUI_examples/flux/",
+      "gpuNote": "24 GB VRAM is an unverified planning estimate; official example recommends >32 GB system RAM for FP16 T5.",
+      "checked": "2026-12-25",
+      "licensePage": "https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/45d95c497444bbaebe766e1528792fc9158c0c3a/LICENSE.md",
+      "gpuFrom": "estimate"
+    },
+    {
+      "id": "wan5",
+      "name": "Wan 2.2, small (5B)",
+      "use": "video",
+      "text": "Text/image to video. Apache 2.0; short clips with offload.",
+      "gpuGb": 8,
+      "business": true,
+      "licence": "apache-2.0",
+      "page": "https://huggingface.co/Comfy-Org/Wan-2.2",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+          "bytes": 9999658848,
+          "sha256": "456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e",
+          "to": "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "bytes": 6735906897,
+          "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+          "to": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors",
+          "bytes": 1409400960,
+          "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156",
+          "to": "vae/wan2.2_vae.safetensors"
+        }
+      ],
+      "gpuSource": "https://docs.comfy.org/tutorials/video/wan/wan2_2",
+      "gpuNote": "ComfyUI documentation says 5B fits 8 GB with native offloading.",
+      "checked": "2026-12-25",
+      "gpuFrom": "maker"
+    },
+    {
+      "id": "wan14",
+      "name": "Wan 2.2, large (14B)",
+      "use": "video",
+      "text": "FP8 image-to-video pair, shared encoder and VAE. Apache 2.0.",
+      "gpuGb": 16,
+      "business": true,
+      "licence": "apache-2.0",
+      "page": "https://huggingface.co/Comfy-Org/Wan-2.2",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+          "bytes": 14294742832,
+          "sha256": "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42",
+          "to": "diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+          "bytes": 14294742832,
+          "sha256": "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e",
+          "to": "diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "bytes": 6735906897,
+          "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+          "to": "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan_2.1_vae.safetensors",
+          "bytes": 253815318,
+          "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+          "to": "vae/wan_2.1_vae.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+          "bytes": 1226977424,
+          "sha256": "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9",
+          "to": "loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+        },
+        {
+          "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+          "bytes": 1226977424,
+          "sha256": "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e",
+          "to": "loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
+        }
+      ],
+      "gpuSource": "https://docs.comfy.org/tutorials/video/wan/wan2_2",
+      "gpuNote": "16 GB is an unverified planning estimate for ComfyUI FP8 + CPU offload. Upstream full precision example asks 80 GB; not interchangeable.",
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
+    },
+    {
+      "id": "ace",
+      "name": "ACE-Step 1.5, music",
+      "use": "sound",
+      "text": "ComfyUI all-in-one Turbo checkpoint; Apache 2.0.",
+      "gpuGb": 12,
+      "business": true,
+      "licence": "apache-2.0",
+      "page": "https://huggingface.co/Comfy-Org/ACE-Step-1.5",
+      "files": [
+        {
+          "url": "https://huggingface.co/Comfy-Org/ACE-Step-1.5/resolve/371bb1680f8c88d8c1083f6ffb6330d3d55bff76/checkpoints/ace_step_1.5_turbo_aio.safetensors",
+          "bytes": 10025478736,
+          "sha256": "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc",
+          "to": "checkpoints/ace_step_1.5_turbo_aio.safetensors"
+        }
+      ],
+      "gpuSource": "https://github.com/ACE-Music/ace-step-skills/blob/main/skills/acestep-docs/guides/GPU_COMPATIBILITY.md",
+      "gpuNote": "12 GB is a conservative planning estimate for AIO, not a tested floor. Upstream standalone guide has 1.7B LM tier 12–16 GB; ComfyUI runtime differs.",
+      "checked": "2026-12-25",
+      "gpuFrom": "estimate"
+    }
+  ]
+}
