@@ -40,6 +40,9 @@ async function run() {
   const { fromVscodeStream } = require('../dist/vscode-lm-worker');
   const stream = fromVscodeStream((async function* () { yield {}; yield new vscode.LanguageModelTextPart('kept'); })());
   assert.deepEqual((await stream.next()).value, { type: 'text', text: 'kept' });
+  const contributions = require('../package.json').contributes;
+  assert.ok(!contributions.chatParticipants[0].isSticky);
+  assert.ok(contributions.commands.some(c => c.command === 'portableAiBus.mailboxStatus'));
   const fixtureRoot = process.env.PAB_VSCODE_FIXTURE_ROOT;
   assert.ok(fixtureRoot, 'PAB_VSCODE_FIXTURE_ROOT is required.');
   const first = path.join(fixtureRoot, 'first');

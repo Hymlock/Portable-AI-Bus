@@ -598,6 +598,7 @@ export async function activate(context: vscode.ExtensionContext) {
     mailboxWatcher.onDidDelete(() => void refreshStatusBar())
   );
 
+  if (vscode.chat?.createChatParticipant) {
   const participant = vscode.chat.createChatParticipant('portable-ai-bus.assistant', async (request, _chatContext, stream) => {
     try {
       const root = await bus.getWorkspaceRoot(true);
@@ -610,6 +611,7 @@ export async function activate(context: vscode.ExtensionContext) {
   });
   participant.iconPath = new vscode.ThemeIcon('hubot');
   context.subscriptions.push(participant);
+  }
 
   if (bus.getConfiguration().autoInitializeOnOpen) {
     void maybeOfferInitialization(bus);

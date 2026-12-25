@@ -1,5 +1,7 @@
 # Your guide to Portable AI Bus
 
+In VS Code, open the Command Palette and run **Portable AI Bus: Mailbox Status**. To switch projects, run **Portable AI Bus: Choose Project**. These commands work without chat.
+
 This guide is for the person who owns the project. It assumes that the bus is installed, as the [README](README.md) describes. If you want every command and option, see the [operator guide](OPERATOR.md).
 
 You don't have to type the commands here yourself. You can ask the assistant in your chat window to do it. The commands show what to ask for, and they let you check.
