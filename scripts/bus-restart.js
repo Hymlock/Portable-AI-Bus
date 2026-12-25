@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { listNodeProcesses, processesForRoot, samePath, stopExactProcesses } = require('./bus-processes');
+const { workerSeats, listNodeProcesses, processesForRoot, samePath, stopExactProcesses } = require('./bus-processes');
 const { staleCodeWarning } = require('./bus-supervise');
 
 const REPO = path.resolve(__dirname, '..');
@@ -63,10 +63,8 @@ async function main() {
   // Same rule as bus-up: any funded vendor can pilot the chat interface, and the OTHER TWO spin
   // up as brains. Derived, not hardcoded - a fixed pair would only be right while one particular
   // seat happens to be piloting. bus-up enforces the ceiling; this must not disagree with it.
-  const FUNDED_SEATS = ['claude', 'codex', 'grok'];
   const consoleSeat = option('--console', 'claude');
-  const rawBrains=option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
-  const brains=rawBrains===''||rawBrains==='none'?[]:rawBrains.split(',').map(item=>item.trim());
+  const brains = workerSeats(consoleSeat, uniqueOption('--brains'));
   const brainFile = path.resolve(option('--brain', path.join(repo, 'brains', 'agent-seat.js')));
   const timeoutSeconds=Number(option('--lease-timeout-s','120'));
   if(!Number.isFinite(timeoutSeconds)||timeoutSeconds<=0)throw new Error('Invalid --lease-timeout-s.');

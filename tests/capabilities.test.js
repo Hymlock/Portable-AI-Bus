@@ -226,17 +226,25 @@ test('shipped capability template exposes a fixed safe Dev Kit workflow to every
 
 test('timeout terminates descendants in the owned process tree', async (t) => {
   const root = await workspace([]);
-  const marker = path.join(root, 'grandchild-survived.txt');
-  const childCode = `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'bad'), 900)`;
-  const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`;
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const beats = path.join(root, 'beats.txt');
+  // The grandchild writes one letter every 50 ms. It ends by itself after 8 seconds.
+  const childCode = `setTimeout(() => process.exit(), 8000);
+    setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(beats)}, 'x'), 50)`;
+  const parentCode = `require('node:child_process').spawn(process.execPath,
+    ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`;
   await fs.writeFile(
     path.join(root, '.ai-bus', 'capabilities.json'),
-    JSON.stringify({ version: 1, capabilities: [{ id: 'tree', command: process.execPath, args: ['-e', parentCode], timeoutMs: 150 }] }),
+    JSON.stringify({ version: 1, capabilities: [{ id: 'tree', command: process.execPath, args: ['-e', parentCode], timeoutMs: 2000 }] }),
     'utf8'
   );
-  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const receipt = await new CapabilityRunner(root).run('tree');
   assert.equal(receipt.status, 'timed_out');
-  await new Promise((resolve) => setTimeout(resolve, 1100));
-  await assert.rejects(() => fs.access(marker));
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const written = async () => (await fs.readFile(beats, 'utf8').catch(() => '')).length;
+  await pause(300);
+  const before = await written();
+  assert.ok(before > 0, 'the grandchild never ran, so this run shows nothing');
+  await pause(1000);
+  assert.equal(await written(), before, 'the grandchild is still working after the time limit');
 });

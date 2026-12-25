@@ -68,21 +68,20 @@ test('a dead codex link does not stop a seat - the chain falls through to Anthro
   assert.equal(reply.attempts[0].kind, 'codex');
 });
 
-test('codex probe does not spend a model call', async () => {
-  // The generic exec probe runs the templated command with an empty prompt, which for Codex is
-  // a real billed request just to answer "are you there". Probing must be free, because the
-  // chain probes on every startup.
-  const calls = [];
-  const provider = resolveProvider({
-    kind: 'codex',
-    // `cmd.exe` stays attached to ConPTY while its console-list helper probes descendants;
-    // `where.exe` is a short-lived console binary and still exercises the provider shape.
-    codex: { command: process.platform === 'win32' ? 'where.exe' : 'true' }
-  });
-  // Not asserting on the result - the binary is a stand-in. Asserting on the SHAPE: probe must
-  // resolve rather than hang or throw when the command is not really Codex.
-  const result = await provider.probe();
-  assert.equal(typeof result.ok, 'boolean');
-  assert.equal(typeof result.detail, 'string');
-  assert.equal(calls.length, 0);
+test('codex probe starts no program, so it can never cost a model call', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-probe-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const calls = path.join(dir, 'calls.txt');
+  const windows = process.platform === 'win32';
+  const command = path.join(dir, windows ? 'codex-stand-in.cmd' : 'codex-stand-in');
+  fs.writeFileSync(command, windows ? `@echo call>>"${calls}"\r\n` : `#!/bin/sh\necho call >> "${calls}"\n`, { mode: 0o755 });
+
+  const probe = (name) => resolveProvider({ kind: 'codex', codex: { command: name, cwd: dir } }).probe();
+  assert.equal((await probe(command)).ok, true);
+  assert.equal((await probe(path.join(dir, 'missing.exe'))).ok, false);
+  assert.equal(fs.existsSync(calls), false, 'the probe started the program');
+
+  // Without this, a stand-in that can't write would pass too.
+  require('node:child_process').spawnSync(`"${command}"`, { shell: true, windowsHide: true });
+  assert.equal(fs.existsSync(calls), true, 'the stand-in must write when somebody starts it');
 });

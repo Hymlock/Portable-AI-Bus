@@ -32,6 +32,8 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  FUNDED_SEATS,
+  workerSeats,
   bootstrapCoordinationRoot,
   listNodeProcesses,
   processesForRoot,
@@ -89,10 +91,8 @@ if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) {
 // The old defaults were `--console codex --brains claude,codex,grok`: a redundant brain beside
 // the chat interface, plus codex as both console and brain. Hardcoding `codex,grok` instead
 // would only have been right while claude happens to be the pilot.
-const FUNDED_SEATS = ['claude', 'codex', 'grok'];
 const consoleSeat = option('--console', 'claude');
-const rawBrains = option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
-const brainSeats = rawBrains === '' || rawBrains === 'none' ? [] : rawBrains.split(',').map((s) => s.trim());
+const brainSeats = workerSeats(consoleSeat, uniqueOption('--brains'));
 const brainFile = path.resolve(option('--brain', path.join(REPO, 'brains', 'agent-seat.js')));
 const allSeats = [...new Set([consoleSeat, ...brainSeats])];
 

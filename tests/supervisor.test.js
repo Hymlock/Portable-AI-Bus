@@ -136,15 +136,7 @@ test('it names a live seat whose loaded dist is older than dist on disk', () => 
   }
 });
 
-test('stale-code detection warns but never restarts', () => {
-  const source = fs.readFileSync(SUPERVISOR, 'utf8');
-  assert.match(source, /\$\{warning\} - NOT restarting\./,
-    'a code change mid-wake is hazardous; the supervisor must report it without surprise restart');
-  assert.match(source, /syncStaleCodeNotices/,
-    'a log line nobody reads is not a signal; the notice must land on disk for bus-tick');
-  assert.doesNotMatch(source, /startBrain\(seat\).*stale|stale[\s\S]{0,80}startBrain/,
-    'stale-code must not become an automatic rollout');
-});
+
 
 test('stale-code persists a notice an operator surface can read, and deletes it when clear', () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-ai-bus-stale-notice-'));

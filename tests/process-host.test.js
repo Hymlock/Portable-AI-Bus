@@ -575,40 +575,59 @@ test('ITEM 12: delayed sibling still records a never-returning spawn', {
 
 // Sibling death is fail-open for a never-returning spawn: the parent is blocked
 // inside pty.spawn, so it cannot backfill. Say so rather than pretend.
-test('ITEM 12: sibling death is fail-open while spawn never returns', async () => {
-  const tmp = tmpStallFile('grok');
-  const probe = `
-    const { runProcess } = require(${JSON.stringify(path.join(process.cwd(), 'dist', 'brain', 'process-host.js'))});
-    const { createStallLedger } = require(${JSON.stringify(path.join(process.cwd(), 'dist', 'brain', 'stall-ledger.js'))});
-    const ledger = createStallLedger({ seat: 'grok', filePath: ${JSON.stringify(tmp.filePath)} });
-    runProcess(process.execPath, ['-e', 'process.exit(0)'], {
-      timeoutMs: 30_000,
-      stallMs: 30_000,
-      spawnStallMs: 30,
-      stallLedger: ledger,
-      stallSeat: 'grok'
-    }, {
-      platform: 'win32',
-      watchdogDieImmediately: true,
-      loadPty: () => ({ spawn() { while (true) { /* parent blocked, sibling already dead */ } } })
-    });
-  `;
-  const child = spawn(process.execPath, ['-e', probe], {
-    cwd: process.cwd(),
-    stdio: 'ignore',
-    windowsHide: true
+test('ITEM 12: a living sibling records a spawn that never returns, a dead one cannot', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-sibling-'));
+  const running = [];
+  t.after(async () => {
+    for (const { child, gone } of running) { child.kill('SIGKILL'); await gone; }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    const snap = fs.existsSync(tmp.filePath)
-      ? JSON.parse(fs.readFileSync(tmp.filePath, 'utf8'))
-      : { started: 0, open: [] };
-    assert.equal(snap.started, 0, 'dead sibling + blocked parent cannot write; fail-open');
-    assert.equal(snap.open.length, 0);
-  } finally {
-    try { child.kill(); } catch { /* already gone */ }
-    tmp.dispose();
-  }
+  // Nobody starts this file. The Windows path only wants one with such an ending, and without
+  // it the program gives up before it reaches spawn() on Mac and Linux.
+  const provider = path.join(dir, 'provider.exe');
+  fs.writeFileSync(provider, '');
+  const dist = (name) => JSON.stringify(path.join(__dirname, '..', 'dist', 'brain', name));
+
+  const start = (name, siblingDies) => {
+    const ledgerFile = path.join(dir, `${name}.json`);
+    const inside = path.join(dir, `${name}.inside`);
+    const child = spawn(process.execPath, ['-e', `
+      const { runProcess } = require(${dist('process-host.js')});
+      const { createStallLedger } = require(${dist('stall-ledger.js')});
+      const stallLedger = createStallLedger({ seat: 'grok', filePath: ${JSON.stringify(ledgerFile)} });
+      runProcess(${JSON.stringify(provider)}, [], {
+        timeoutMs: 30000, stallMs: 30000, spawnStallMs: 30, stallLedger, stallSeat: 'grok'
+      }, {
+        platform: 'win32',
+        watchdogDieImmediately: ${siblingDies},
+        loadPty: () => ({ spawn() {
+          require('node:fs').writeFileSync(${JSON.stringify(inside)}, '');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); // never returns
+        } })
+      });`], { stdio: 'ignore', windowsHide: true, env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const one = {
+      child, inside,
+      gone: new Promise((resolve) => child.once('exit', resolve)),
+      open: () => { try { return JSON.parse(fs.readFileSync(ledgerFile, 'utf8')).open; } catch { return undefined; } }
+    };
+    running.push(one);
+    return one;
+  };
+  const until = async (ready, what) => {
+    for (const end = Date.now() + 4_000; !ready();) {
+      assert.ok(Date.now() < end, what);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  const dead = start('dead', true);
+  await until(() => fs.existsSync(dead.inside), 'the first program never reached spawn()');
+  const living = start('living', false);
+  await until(() => living.open()?.length > 0, 'the living sibling wrote nothing');
+  assert.equal(living.open()[0].source, 'process-host');
+  // The first program had a longer time than the second one, and it is still blocked.
+  assert.equal(dead.child.exitCode, null);
+  assert.deepEqual(dead.open(), []);
 });
 
 test('ITEM 12: success-path cleanup runs after exit, not instead of waiting for it', {

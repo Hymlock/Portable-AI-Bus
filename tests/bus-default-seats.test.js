@@ -1,53 +1,57 @@
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-
-/**
- * ANY funded vendor can pilot the chat interface; the OTHER TWO spin up as brains.
- *
- * So the shape is a rule, not a fixed pairing: brains = funded seats minus whoever is piloting,
- * and never more than two. Hardcoding `codex,grok` is only correct while claude happens to hold
- * the chat interface, and silently wrong the moment codex or grok does.
- *
- * Live cost of getting this wrong: the defaults were `--console codex --brains claude,codex,grok`
- * - a redundant claude brain beside the chat interface that already drives that seat, plus codex
- * as both console and brain. A third brain can only mean one wallet driving two seats at once,
- * which is exactly what the retired `worker` seat did on codex's wallet.
- *
- * Read as text rather than by requiring the scripts, which execute on import.
- */
+const test = require('node:test');
+require('./helpers/require-fresh-dist')();
+const scriptStage = require('./helpers/script-stage');
+const { workerSeats } = require('../scripts/bus-processes');
 
 const SCRIPTS = path.join(__dirname, '..', 'scripts');
-const FUNDED = ['claude', 'codex', 'grok'];
 
-function defaultsOf(file) {
-  const source = fs.readFileSync(path.join(SCRIPTS, file), 'utf8');
-  const consoleSeat = source.match(/option\(\s*'--console',\s*'([^']+)'\s*\)/);
-  assert.ok(consoleSeat, `${file}: no --console default found`);
-  const derived = /FUNDED_SEATS\s*\.filter\(\s*\(\s*seat\s*\)\s*=>\s*seat\s*!==\s*consoleSeat\s*\)/;
-  return { file, consoleSeat: consoleSeat[1], derivesBrains: derived.test(source), source };
-}
+test('workers are everybody but the pilot, unless --brains says otherwise', () => {
+  for (const [pilot, brains, expected] of [
+    ['claude', undefined, ['codex', 'grok']],
+    ['codex', undefined, ['claude', 'grok']],
+    ['grok', undefined, ['claude', 'codex']],
+    ['claude', ' codex, grok', ['codex', 'grok']],
+    ['claude', 'codex', ['codex']],
+    ['claude', 'none', []],
+    ['claude', '', []],
+    ['claude', 'codex,,grok', ['codex', '', 'grok']]   // refused later, never repaired in silence
+  ]) {
+    assert.deepEqual(workerSeats(pilot, brains), expected, `pilot ${pilot}, --brains ${brains}`);
+  }
+  assert.throws(() => workerSeats('claude', 'none,codex'), /none/);
+});
 
-for (const file of ['bus-up.js', 'bus-restart.js']) {
-  test(`${file} derives the brain list from whoever is piloting`, () => {
-    const { consoleSeat, derivesBrains, source } = defaultsOf(file);
-    assert.ok(FUNDED.includes(consoleSeat), `default pilot ${consoleSeat} is not a funded vendor`);
-    assert.ok(derivesBrains,
-      `${file} must default --brains to the funded seats MINUS the console seat. A hardcoded pair `
-      + 'is only right while one particular seat pilots.');
-    assert.ok(/FUNDED_SEATS\s*=\s*\[\s*'claude',\s*'codex',\s*'grok'\s*\]/.test(source),
-      'the funded roster must be stated once, so the two scripts cannot drift apart');
-  });
-}
+test('bus-up uses this rule', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-seats-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  // An unknown pilot leaves three workers. That is one too many, so bus-up names them and
+  // stops before it starts or writes anything.
+  const result = spawnSync(process.execPath, [path.join(SCRIPTS, 'bus-up.js'), '--root', root, '--console', 'nobody'],
+    { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /3 brains requested \(claude, codex, grok\)/);
+  assert.deepEqual(fs.readdirSync(root), []);
+});
 
-test('every possible pilot yields exactly the other two as brains', () => {
-  // The rule has to hold for all three, not just the seat that happens to be piloting today.
-  for (const pilot of FUNDED) {
-    const brains = FUNDED.filter((seat) => seat !== pilot);
-    assert.equal(brains.length, 2, `${pilot} piloting must leave exactly two brains`);
-    assert.ok(!brains.includes(pilot), 'the pilot must never also hold a brain');
+test('bus-restart hands the same workers on to bus-up', (t) => {
+  const stage = scriptStage(t, ['bus-supervise.js', 'bus-restart.js']);
+  stage.programs([]);
+  // This stand-in writes down what it was told and refuses, so nothing starts.
+  stage.write('stage/scripts/bus-up.js', `require('node:fs').writeFileSync(
+    ${JSON.stringify(stage.file('told.json'))}, JSON.stringify(process.argv)); process.exit(3);`);
+  for (const [options, expected] of [
+    [['--console', 'codex'], ['claude', 'grok']],
+    [['--console', 'claude', '--brains', 'none'], []]
+  ]) {
+    assert.equal(stage.run('bus-restart.js', options).status, 1);
+    const told = JSON.parse(fs.readFileSync(stage.file('told.json'), 'utf8'));
+    const value = (name) => told[told.indexOf(name) + 1];
+    assert.deepEqual(workerSeats(value('--console'), value('--brains')), expected);
   }
 });
 
@@ -95,8 +99,7 @@ test('startup additive init preserves existing custom/remote seats, mail, baton 
   assert.deepEqual(await bus.show(mail.seq),beforeMail);
   assert.notEqual(invoke(['--add-agents','false','--agents','claude']).status,0);
   assert.deepEqual((await bus.snapshot()).agents,after.agents);
-  assert.match(defaultsOf('bus-up.js').source,/mailbox\(\['init', '--add-agents'/);
-  assert.match(defaultsOf('bus-restart.js').source,/path.join\(repo, 'scripts', 'bus-up.js'\)/);
+  assert.match(fs.readFileSync(path.join(SCRIPTS,'bus-up.js'),'utf8'),/mailbox\(\['init', '--add-agents'/);
  });
 
 

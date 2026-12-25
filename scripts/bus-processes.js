@@ -169,14 +169,25 @@ function listFromProc() {
   }).filter(Boolean);
 }
 
-function listNodeProcesses() {
-  if (process.platform === 'win32') {
+const FUNDED_SEATS = ['claude', 'codex', 'grok'];
+
+/** Without --brains: every funded seat but the pilot. "none" or an empty list: no workers. A gap in the list stays, so that it is refused. */
+function workerSeats(consoleSeat, brains) {
+  if (brains === undefined) return FUNDED_SEATS.filter((seat) => seat !== consoleSeat);
+  const seats = brains.split(',').map((seat) => seat.trim());
+  if (seats.length === 1 && (seats[0] === '' || seats[0] === 'none')) return [];
+  if (seats.includes('none')) throw new Error('--brains none cannot be combined with other seats.');
+  return seats;
+}
+
+function listNodeProcesses({ platform = process.platform, spawn = spawnSync } = {}) {
+  if (platform === 'win32') {
     const command = [
       "$ErrorActionPreference='Stop'",
       '[Console]::OutputEncoding=[Text.Encoding]::UTF8',   // or a folder name with an accent comes back changed
       "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Select-Object ProcessId,CommandLine) | ConvertTo-Json -Compress"
     ].join('; ');
-    const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    const result = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], {
       encoding: 'utf8', windowsHide: true, timeout: PROCESS_QUERY_TIMEOUT_MS
     });
     if (result.error || result.status !== 0) {
@@ -186,9 +197,9 @@ function listNodeProcesses() {
     return (Array.isArray(parsed) ? parsed : [parsed]).map(identifyNodeProcess).filter(Boolean);
   }
 
-  if (process.platform === 'linux' && fs.existsSync('/proc/self/cmdline')) return listFromProc();
+  if (platform === 'linux' && fs.existsSync('/proc/self/cmdline')) return listFromProc();
 
-  const result = spawnSync('ps', ['-ww', '-eo', 'pid=,args='], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
+  const result = spawn('ps', ['-ww', '-eo', 'pid=,args='], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error || result.status !== 0) {
     throw new Error(`Cannot inspect Node processes safely: ${(result.error?.message || result.stderr || '').toString().trim()}`);
   }
@@ -353,6 +364,8 @@ async function stopExactProcesses(processes, timeoutMs = 15_000, { platform = pr
 }
 
 module.exports = {
+  FUNDED_SEATS,
+  workerSeats,
   bootstrapCoordinationRoot,
   argvFromPs,
   identifyNodeProcess,
