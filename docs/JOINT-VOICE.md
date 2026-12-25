@@ -12,7 +12,9 @@ It is optional and **off by default**. It never starts by itself.
 - Each assistant's voice call open in its own program. Two assistants in one program can't be
   silenced separately.
 - Python with `faster-whisper`, and a speech model already on the PC. The bus installs neither.
-- Headphones. Through speakers, the assistants' voices reach the microphone and count as you.
+- Headphones are strongly recommended, but not required. Through speakers, the microphone can pick up the
+  assistants' voices and take them for yours. That can wake the wrong assistant, or keep joint voice from ever going
+  quiet. We haven't tested it with speakers.
 
 ## Settings
 
@@ -24,8 +26,9 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `models`: the full path of the speech model folder
 - `assistants`: at least two, each with `name`, `aliases` and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody
-- `limits`: `minutes` (it always ends after this), `quietMinutes` (it ends when you have said
-  nothing for this long) and `warnMinutes` (a sound this long before)
+- `limits`: `quietMinutes` (it ends when you have said nothing for this long; 60 unless you change it), `warnMinutes`
+  (a sound this long before) and `minutes` (a fixed end even while you use it; 0 means none, and that is the
+  standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said. If it sends a bus message,
   use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn.

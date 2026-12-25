@@ -138,8 +138,9 @@ def run(c):
     if LOG.exists() and LOG.stat().st_size > 200000: LOG.unlink()
     with open(LOG, 'a', encoding='utf-8', buffering=1) as log: # times and turns only, never words
         def note(*x): print(time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time() * 1000), *x, file=log)
-        lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 60), ('quietMinutes', 10), ('warnMinutes', 2)))
-        why = 'the time limits in the settings are out of range' if not (0 < full <= 28800 and 0 < idle and warn >= 0) else ready(c)
+        lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 0), ('quietMinutes', 60), ('warnMinutes', 2)))
+        why = 'the time limits in the settings are out of range' if not (0 <= full <= 28800 and 0 < idle <= 28800 and warn >= 0) else ready(c)
+        full = full or 10 * 365 * 86400 # minutes 0: no limit while it is used; the quiet time still ends it
         if why: note('not started:', why); mine.close(); return write(answer(args.id), 'failed', f'Joint voice did not start: {why}.')
         cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
         s = c.get('sounds', {}); said = []; play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()

@@ -50,8 +50,8 @@
     ]
   },
   "limits": {
-    "minutes": 60,
-    "quietMinutes": 10,
+    "minutes": 0,
+    "quietMinutes": 60,
     "warnMinutes": 2
   },
   "sounds": {

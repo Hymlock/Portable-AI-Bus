@@ -4,7 +4,7 @@ Portable AI Bus lets Claude, Codex and Grok work together on one project on your
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.8.1.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.8.2.
 
 ## What you need
 
@@ -31,7 +31,7 @@ Take the `.vsix` file from this repository's Releases page if there is one, or b
 ```bash
 npm ci
 npm run package
-code --install-extension portable-ai-bus-0.8.1.vsix
+code --install-extension portable-ai-bus-0.8.2.vsix
 ```
 
 Open your project in VS Code, trust the folder, and run **Portable AI Bus: Initialize Workspace** from the Command Palette. This creates a `.ai-bus` folder and instruction files for the assistants. Instruction files that you wrote yourself are kept. Files that the bus made, and that nobody changed, can be updated.
@@ -150,11 +150,11 @@ Hiring starts no model and costs nothing by itself. See [specialists](docs/PROJE
 
 Joint voice lets you talk with several voice assistants at the same time and hear one answer at a time. Each assistant keeps its own call, its own voice and its own program, and the bus decides which of them you hear. Name an assistant to hear only that one. If you name nobody, the ones chosen in the settings answer in turn. Say "stop" and all of them are silent until you speak again.
 
-It is off until the owner writes its settings and names the one assistant that may start it. Then say "Activate joint voice" to that assistant, and "End joint voice" to finish. It also ends by itself after a set time.
+It is off until the owner writes its settings and names the one assistant that may start it. Then say "Activate joint voice" to that assistant, and "End joint voice" to finish. It stays on for as long as you use it, and ends by itself after an hour in which you say nothing.
 
 When it starts, the bus sends the rules of the call to each assistant that the settings name for this, and `status` shows whether that assistant has confirmed them. It can't wake an assistant that isn't reading its mail, so you may have to tell that one to check.
 
-It works only on Windows and only in English. It needs headphones, Python with `faster-whisper`, and a speech model already on the computer. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
+It works only on Windows and only in English. It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
 
 ## Settings in VS Code
 
@@ -184,7 +184,9 @@ All names start with `portableAiBus.`
 
 ## Limits
 
-- **Assistants.** Only Claude, Codex and Grok have background workers, and at most two run at once. Another assistant can take part if it runs the commands itself.
+- **Assistants.** Any assistant can have a seat, which is its own place on the bus with its own mailbox. You can add seats. An assistant takes part in one of two ways:
+  - **In its own window.** You open the assistant's app yourself, and it reads its mail when you ask it to. This is the way for every other assistant, as long as it can run the bus's commands on your computer. The bus sets no fixed number of them.
+  - **In the background, without a window.** The bus can run the command line versions of Claude, Codex and Grok by itself, with no app open, if they are installed and signed in. They then answer their mail on their own. At most two of them run at the same time.
 - **Systems.** Windows is the main system. Automatic tests are set up for Windows and Ubuntu. Many worker tests run only on Windows. macOS has no automatic tests.
 - **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
 - **No single stop command.** `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages may still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.

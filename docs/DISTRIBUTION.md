@@ -20,22 +20,22 @@ npm run package
 node scripts/check-vsix.js
 ```
 
-This makes `portable-ai-bus-0.8.1.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one checks that the file has everything it needs to run.
+This makes `portable-ai-bus-0.8.2.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one checks that the file has everything it needs to run.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.8.1.vsix
+sha256sum portable-ai-bus-0.8.2.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.8.1.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.8.2.vsix`.
 
 ## Install
 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.8.1.vsix
+code --install-extension portable-ai-bus-0.8.2.vsix
 ```
 
 **Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. The first `bus-up.js` prepares the project, see the [README](../README.md).
@@ -55,7 +55,7 @@ The copy holds private messages, so don't publish it. A development kit in `.ai-
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.8.1.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.8.2.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 

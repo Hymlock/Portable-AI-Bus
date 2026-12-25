@@ -160,9 +160,11 @@ How to set this up: [specialists](docs/PROJECT-SPECIALISTS.md) and [credits and 
 
 ## Joint voice
 
-With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. Wear headphones, because the microphone would otherwise take the assistants' voices for yours.
+With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. We strongly recommend headphones: through speakers, the microphone can take the assistants' voices for yours, and then the wrong one may answer, or joint voice never goes quiet. We haven't tested it with speakers.
 
 **Example:** You say "Activate joint voice" and hear a sound twice. You ask, "Claude, what is left to do?" and only Claude is heard. You say "Stop", and everyone is silent until you speak again. You say "End joint voice", and the normal sound comes back.
+
+It stays on for as long as you use it. If you say nothing for an hour, it ends by itself, with a sound two minutes before.
 
 If an assistant stays silent afterwards, open the Windows volume mixer and check that its program isn't muted. How to set it up: [joint voice](docs/JOINT-VOICE.md).
 
