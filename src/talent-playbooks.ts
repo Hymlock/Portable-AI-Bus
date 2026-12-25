@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {TalentDirectory} from './talent-directory';
 import {assertPrivateActivationDirectory} from './relay-activate';
+import {takeLockSync} from './lock-owner';
 
 type Lesson={schemaVersion:1;talentId:string;id:string;skills:string[];title:string;applicability:string;procedure:string[];limitations:string};
 type Provenance={kind:'owner-curated-unverified';reputationSha256:null}|{kind:'owner-curated-reputation-backed';reputationSha256:string};
@@ -42,13 +43,13 @@ export class TalentPlaybooks{
   const dir=this.catalog.directory,file=path.join(dir,'playbooks-v1.json'),marker=path.join(dir,'playbooks-v1.initialized');
   if(!exists(dir)){need(!mutate,'playbook_talent_catalog_required');return fn([]);}
   const st=fs.lstatSync(dir);need(st.isDirectory()&&!st.isSymbolicLink()&&path.relative(fs.realpathSync.native(dir),dir)==='','playbook_unsafe_directory');assertPrivateActivationDirectory(dir);
-  const lock=path.join(dir,'playbooks-v1.lock'),owner=path.join(dir,'playbook-owner-'+randomUUID()+'.tmp');write(owner,JSON.stringify({pid:process.pid}));let held=false;
-  try{try{fs.linkSync(owner,lock);held=true;}catch(e){if((e as NodeJS.ErrnoException).code==='EEXIST')throw Error('playbook_locked_reconcile');throw e;}
+  const release=takeLockSync(path.join(dir,'playbooks-v1.lock'),'playbook_locked');
+  try{
    const established=exists(marker);need(established===exists(file),'playbook_state_or_marker_missing');if(established)need(read(marker,128).toString('utf8')===tag,'playbook_marker_invalid');
    const records=established?verify(JSON.parse(read(file,MAX_STORE).toString('utf8'))):[];const result=fn(records);
    if(mutate){verify(records);const bytes=JSON.stringify(records)+'\n';need(Buffer.byteLength(bytes)<=MAX_STORE,'playbook_size_limit');if(!established){write(marker,tag);fsyncDir(dir);}const tmp=path.join(dir,'playbooks-'+randomUUID()+'.tmp');write(tmp,bytes);try{fs.renameSync(tmp,file);fsyncDir(dir);}finally{if(exists(tmp))fs.unlinkSync(tmp);}}
    return result;
-  }finally{if(held)fs.unlinkSync(lock);fs.unlinkSync(owner);}
+  }finally{release();}
  }
  private reputation(talentId:string):string|null{
   // Only existing directory's validated aggregate (not caller-supplied points).

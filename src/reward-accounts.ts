@@ -6,6 +6,7 @@ import {MailboxStore} from './mailbox';
 import {EvidenceStore, observeArtifactDigest} from './evidence';
 import {ProjectSpecialists} from './project-specialists';
 import {credentialWorkspaceKey} from './workspace-key';
+import {takeLock,writeWhole} from './lock-owner';
 export type Account=string;
 export type Rubric={outcome:number;evidence:number;quality:number;efficiency:number};
 export type Disposition='accepted'|'valid-rejection'|'valid-hold';
@@ -44,7 +45,7 @@ function dir(parent:string,name:string,create=false):string|undefined{
 }
 function read(p:string,max=16384):Buffer{const st=fs.lstatSync(p);req(st.isFile()&&!st.isSymbolicLink()&&st.size<=max,'unsafe_ledger_file');const b=fs.readFileSync(p);req(b.length===st.size,'file_changed');return b;}
 function exists(p:string){try{fs.lstatSync(p);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e;}}
-function write(p:string,x:unknown){const fd=fs.openSync(p,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(x)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+function write(p:string,x:unknown){writeWhole(p,JSON.stringify(x)+'\n');}
 function score(x:unknown):number{
  const r=obj(x);exact(r,Object.keys(caps));
  let total=0;
@@ -78,7 +79,13 @@ export class RewardAccounts{
   req(m.schemaVersion===1&&m.workspace===this.workspace&&uuid(m.generation)&&JSON.stringify(m)===JSON.stringify(inner),'ledger_generation_mismatch_hold');
   return {dir:d,generation:m.generation};
  }
+ /** A writer adds the anchor and then the entry. Who looks in between looks once more. */
  private entries():Stored[]{
+  try{return this.readEntries();}catch(e){if((e as Error).message!=='ledger_missing_entry_or_anchor')throw e;}
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
+  return this.readEntries();
+ }
+ private readEntries():Stored[]{
   const l=this.ledger();if(!l)return [];
   const files=fs.readdirSync(l.dir),names=files.filter(n=>/^entry-\d{5}-[a-f0-9]{64}\.json$/.test(n)).sort(),anchors=files.filter(n=>/^head-\d{5}\.json$/.test(n)).sort();
   req(names.length===anchors.length&&names.length<=maxEntries,'ledger_missing_entry_or_anchor');
@@ -150,8 +157,8 @@ export class RewardAccounts{
   return {seats:state.agents,specialists:new ProjectSpecialists(this.root).list()};
  }
  private async withLock<T>(fn:()=>Promise<T>):Promise<T>{
-  const l=this.ledger(true)!;const lock=path.join(l.dir,'ledger.lock');
-  write(lock,{pid:process.pid});try{return await fn();}finally{fs.unlinkSync(lock);}
+  const l=this.ledger(true)!;const release=await takeLock(path.join(l.dir,'ledger.lock'),'reward_ledger_locked');
+  try{return await fn();}finally{release();}
  }
  private append(a:AssessmentEvent|Correction,rows:Stored[]){
   const l=this.ledger()!;req(rows.length<maxEntries,'ledger_limit');

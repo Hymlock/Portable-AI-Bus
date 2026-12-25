@@ -746,16 +746,17 @@ export class HarnessServer {
   private async storeRequest(value: StoredRequest) {
     await fs.mkdir(this.requestsDir, { recursive: true });
     await this.atomicJson(this.storedRequestPath(value.requestId, value.principal), value);
-    await this.pruneStoredRequests();
+    // Cleaning up never decides whether a call worked: its message may already be sent.
+    await this.pruneStoredRequests().catch(() => undefined);
   }
 
   private async pruneStoredRequests() {
     const entries = await fs.readdir(this.requestsDir, { withFileTypes: true });
-    const files = await Promise.all(
+    const files = (await Promise.all(
       entries
         .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-        .map(async (entry) => ({ name: entry.name, stat: await fs.stat(path.join(this.requestsDir, entry.name)) }))
-    );
+        .map(async (entry) => ({ name: entry.name, stat: await fs.stat(path.join(this.requestsDir, entry.name)).catch(() => undefined) }))
+    )).flatMap(({ name, stat }) => (stat ? [{ name, stat }] : []));   // another call may have removed it meanwhile
     const cutoff = Date.now() - 7 * 24 * 60 * 60_000;
     const ordered = files.sort((left, right) => right.stat.mtimeMs - left.stat.mtimeMs);
     for (const entry of ordered) {

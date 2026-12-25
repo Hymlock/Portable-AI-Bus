@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {credentialWorkspaceKey} from './workspace-key';
 import {assertPrivateActivationDirectory} from './relay-activate';
+import {takeLockSync} from './lock-owner';
 import {execFileSync} from 'node:child_process';
 
 type Template={schemaVersion:1;id:string;name:string;role:string;skills:string[]};
@@ -154,13 +155,11 @@ export class TalentDirectory{
   if(!exists(parentPath)){need(write,'talent_registry_parent_missing');fs.mkdirSync(parentPath,{mode:0o700});}
   const parent=realDir(parentPath);need(path.relative(parent,parentPath)==='','talent_registry_parent_alias');
   const real=strictDirectory(directory,write);need(real,'talent_established_registry_missing');
-  const lock=path.join(real,'registry.lock'),owner=path.join(real,'owner-'+randomUUID()+'.tmp');
+  const lock=path.join(real,'registry.lock');
   // A read of an existing registry takes the same short lock; it cannot see
   // half a transaction. No stale lock is automatically stolen.
-  writeNew(owner,JSON.stringify({pid:process.pid,at:Date.now()}));
-  let held=false;
+  const release=takeLockSync(lock,'talent_registry_locked');
   try{
-   try{fs.linkSync(owner,lock);held=true;}catch(e){if((e as NodeJS.ErrnoException).code==='EEXIST')throw new Error('talent_registry_lock_held_reconcile_manually');throw e;}
    const file=path.join(real,'registry.json'),hasState=exists(file),established=exists(marker);
    if(established)need(read(marker,128).toString('utf8')===tag,'talent_registry_marker_invalid');
    need(established===hasState,'talent_registry_state_or_marker_missing');
@@ -175,7 +174,7 @@ export class TalentDirectory{
     writeNew(tmp,data);try{fs.renameSync(tmp,file);fsyncDir(real);}finally{if(exists(tmp))fs.unlinkSync(tmp);}
    }
    return result;
-  }finally{if(held)fs.unlinkSync(lock);fs.unlinkSync(owner);}
+  }finally{release();}
  }
  private find(db:Registry,id:string){
   need(slug(id),'talent_invalid_id');const t=db.talents.find(t=>t.template.id===id);need(t,'talent_not_enrolled');return t;

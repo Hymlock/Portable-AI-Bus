@@ -185,3 +185,14 @@ test('stale-code notice merge leaves unchecked seats alone and drops a dead seat
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('two equal supervisors: the one with the higher number ends, a different one or a single look does not count', () => {
+  const { supervisorYields } = require('../scripts/bus-supervise.js');
+  const own = { workdir: '/w', brainFile: '/b.js', seats: ['codex', 'grok'] };
+  const row = (pid, extra = {}) => ({ type: 'supervisor', pid, workdir: '/w', brain: '/b.js', seats: ['grok', 'codex'], commandLine: 'node bus-supervise.js', ...extra });
+  assert.equal(supervisorYields([row(5), row(9)], 9, own), true);
+  assert.equal(supervisorYields([row(5), row(9)], 5, own), false);
+  assert.equal(supervisorYields([row(9)], 9, own), false);
+  assert.equal(supervisorYields([row(5, { seats: ['grok'] }), row(9)], 9, own), false);
+  assert.equal(supervisorYields([row(5, { commandLine: 'node bus-supervise.js --once' }), row(9)], 9, own), false);
+});

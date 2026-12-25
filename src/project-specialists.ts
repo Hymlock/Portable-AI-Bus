@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import {createHash} from 'node:crypto';
 import {EvidenceStore, hashProjectArtifact} from './evidence';
 import {credentialWorkspaceKey} from './workspace-key';
+import {writeWhole} from './lock-owner';
 
 type Row=Record<string,unknown>;
 type Profile={id:string;name:string;role:string;authority:'advisory'|'review-recommendation';restartTemplate?:string;memory?:{path:string;sha256:string}};
@@ -49,7 +50,7 @@ function parseProfile(value:unknown):Profile{
  return p as Profile;
 }
 function emit(p:string,value:unknown){
- const fd=fs.openSync(p,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ writeWhole(p,JSON.stringify(value)+'\n');
 }
 function date(x:unknown){return typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;}
 export class ProjectSpecialists{

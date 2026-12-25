@@ -8,6 +8,7 @@ import {TalentPlaybooks} from './talent-playbooks';
 import {TalentDirectory,normalizeOrigin,normalizeTemplate,Origin} from './talent-directory';
 import {RewardAccounts,Disposition} from './reward-accounts';
 import {EvidenceStore,hashProjectArtifact} from './evidence';
+import {takeLock,writeWhole} from './lock-owner';
 
 type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
@@ -48,7 +49,7 @@ function read<T>(file:string):T|undefined{
  return JSON.parse(fs.readFileSync(file,'utf8')) as T;
 }
 function write(file:string,val:unknown){
- const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(val)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ writeWhole(file,JSON.stringify(val)+'\n');
 }
 function originText(o:Origin):string{
  if(o.kind==='own')return 'written here from your own words.';
@@ -140,7 +141,7 @@ export class SpecialistJobs{
  readonly root:string;private bus:MailboxStore;
  constructor(root:string,private talent=new TalentDirectory()){this.root=fs.realpathSync(root);this.bus=new MailboxStore(this.root);}
  private async locked<T>(id:string,fn:(dir:string)=>Promise<T>){requireJob(jobKey(id),'invalid_job_id');const dir=directory(this.root,true)!;
-  const lock=path.join(dir,id+'.lock');write(lock,{pid:process.pid});try{return await fn(dir);}finally{fs.unlinkSync(lock);}
+  const release=await takeLock(path.join(dir,id+'.lock'),'specialist_job_locked');try{return await fn(dir);}finally{release();}
  }
  /** Read only: checks the whole input and returns the exact text to show, with the hash that create needs. */
  async propose(i:NewSpecialist){

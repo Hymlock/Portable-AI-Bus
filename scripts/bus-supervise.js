@@ -290,6 +290,13 @@ function readJsonBounded(file, maxBytes = 4 * 1024 * 1024) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+/** The one with the lower number stays. One with other settings, or a single look with --once, doesn't count. */
+function supervisorYields(rows, pid, own) {
+  const list = (value) => [...(value ?? [])].sort().join(',');
+  return rows.some((item) => item.type === 'supervisor' && item.pid < pid && !/\s--once(?:\s|$)/.test(item.commandLine ?? '')
+    && samePath(item.workdir, own.workdir) && samePath(item.brain, own.brainFile) && list(item.seats) === list(own.seats));
+}
+
 function observeLocalProcesses(coordinationRoot) {
   try {
     return { known: true, rows: processesForRoot(listNodeProcesses(), coordinationRoot) };
@@ -526,6 +533,11 @@ function sweep() {
   if (!processes.known) return;
   // A manually started second supervisor must not race another supervisor's launch.
   if (processes.rows.some((item) => item.type === 'supervisor' && item.pid !== process.pid)) {
+    // Two starts at the same moment can bring two. If both only waited, nobody would restart anything.
+    if (supervisorYields(processes.rows, process.pid, { workdir, brainFile, seats })) {
+      console.log(`tick ${stamp()} the same supervisor runs twice - this one ends, the other goes on`);
+      process.exit(0);
+    }
     console.log(`tick ${stamp()} another supervisor owns this root - no restarts`);
     return;
   }
@@ -663,6 +675,7 @@ if (require.main === module) {
 }
 
 module.exports = { readSpentSeatNotices,
+  supervisorYields,
   latestTreeMtimeMs,
   staleCodeWarning,
   staleCodeNoticePath,

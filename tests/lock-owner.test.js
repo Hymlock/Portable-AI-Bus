@@ -37,3 +37,32 @@ test('mail goes out after a power cut left the mailbox lock behind', (t) => {
   assert.equal(sent.status, 0, sent.stderr);
   assert.equal(fs.existsSync(lock), false);
 });
+
+test('a lock that somebody holds for a moment is waited for, and the refusal says whether anybody still holds it', async (t) => {
+  const { takeLock, takeLockSync, writeWhole } = require('../dist/lock-owner.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-take-lock-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, 'x.lock');
+  const release = takeLockSync(lock, 'x_locked');
+  setTimeout(release, 150);
+  (await takeLock(lock, 'x_locked', 5_000))();
+  writeWhole(lock, JSON.stringify({ pid: process.pid }));
+  assert.throws(() => takeLockSync(lock, 'x_locked', 50), /^Error: x_locked: program \d+ is still working with it/);
+  assert.throws(() => writeWhole(lock, 'other'), { code: 'EEXIST' });
+  fs.writeFileSync(lock, JSON.stringify({ pid: spawnSync(process.execPath, ['-e', '']).pid }));
+  await assert.rejects(takeLock(lock, 'x_locked', 50), /^Error: x_locked: no program holds/);
+  assert.deepEqual(fs.readdirSync(dir), ['x.lock'], 'never taken away, and nothing left behind');
+});
+
+test('four programs that change one file under this lock lose nothing', async (t) => {
+  const { execFile } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-lock-race-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }));
+  const counter = path.join(dir, 'counter');
+  fs.writeFileSync(counter, '0');
+  const code = `const fs = require('node:fs'), { takeLock } = require(${JSON.stringify(path.join(__dirname, '..', 'dist', 'lock-owner.js'))});
+    const file = ${JSON.stringify(counter)};
+    (async () => { for (let i = 0; i < 25; i++) { const release = await takeLock(file + '.lock', 'busy'); try { fs.writeFileSync(file, String(Number(fs.readFileSync(file, 'utf8')) + 1)); } finally { release(); } } })();`;
+  await Promise.all([1, 2, 3, 4].map(() => new Promise((resolve, reject) => execFile(process.execPath, ['-e', code], (error) => (error ? reject(error) : resolve())))));
+  assert.equal(fs.readFileSync(counter, 'utf8'), '100');
+});

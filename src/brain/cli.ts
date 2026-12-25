@@ -58,7 +58,9 @@ export function recordSpentSeat(root: string, seat: string, detail: string | nul
       : [...current, { seat, detail, since: now() }].sort((a, b) => a.seat.localeCompare(b.seat));
     const file = spentSeatNoticePath(root);
     fsSync.mkdirSync(path.dirname(file), { recursive: true });
-    fsSync.writeFileSync(file, `${JSON.stringify({ seats: next }, null, 2)}\n`, 'utf8');
+    const temporary = `${file}.${process.pid}.tmp`;   // a reader never sees half of it
+    fsSync.writeFileSync(temporary, `${JSON.stringify({ seats: next }, null, 2)}\n`, 'utf8');
+    fsSync.renameSync(temporary, file);
   } catch {
     // A notice is a convenience for humans and other seats. Failing to write one must never
     // take down the brain that is already having a bad day.
