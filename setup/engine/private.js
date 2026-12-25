@@ -32,6 +32,7 @@ const editions={
   amd:[1587621825,'e225d57f159956f0625d7118ce92f6a370e01d71751b7440c55cb3ed8baf7563','run_amd_gpu.bat'],
   intel:[1403003776,'85404bb9242ed73f56c0eef7eb67f766433632744ecd93bfbb4789f6a146bbc7','run_intel_gpu.bat']
 };
+const nvidia=gpu=>/nvidia|geforce|quadro|rtx|gtx/i.test(gpu?.name||'');
 const edition=gpu=>/\b(amd|radeon)\b/i.test(gpu?.name||'')?'amd':/\barc\b/i.test(gpu?.name||'')?'intel':'nvidia';
 async function comfy(root,pc,o,progress){
   const kind=edition(pc.gpu),[bytes,sha256]=editions[kind];
@@ -52,6 +53,8 @@ async function comfy(root,pc,o,progress){
     const requirements=path.join(dir,'requirements.txt');
     if(isFile(requirements))await invoke(pc,o,python,['-s','-m','pip','install','--no-input','-r',requirements]);
   }
+  // Without a fitting card the maker's start file stops with an error.
+  if(kind==='nvidia'&&!nvidia(pc.gpu)&&!fs.existsSync(path.join(base,'run_cpu.bat')))fs.writeFileSync(path.join(base,'run_cpu.bat'),'@echo off\r\ncd /d "%~dp0"\r\n.\\python_embeded\\python.exe -s ComfyUI\\main.py --cpu --windows-standalone-build\r\npause\r\n',{flag:'wx'});
   fs.writeFileSync(path.join(app,'extra_model_paths.yaml'),'bus:\n  base_path: '+JSON.stringify(o.modelDir)+'\n'+folders.map(p=>'  '+p+': '+p).join('\n')+'\n',{flag:'wx'});
 }
 /** Whether this ComfyUI already looks for models in that folder. */
