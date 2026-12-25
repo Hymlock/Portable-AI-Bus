@@ -35,6 +35,9 @@ function readSettings(file) {
   if (typeof value.python !== 'string' || !path.isAbsolute(value.python) || !isFile(value.python)) {
     return { problem: 'Set "python" to the full path of a Python that has faster-whisper.' };
   }
+  if (typeof value.node !== 'string' || !path.isAbsolute(value.node) || !isFile(value.node)) {
+    return { problem: 'Set "node" to the full path of node.exe.' };
+  }
   if (typeof value.models !== 'string' || !path.isAbsolute(value.models) || !isDirectory(value.models)) {
     return { problem: 'Set "models" to the full path of the folder with the speech model.' };
   }

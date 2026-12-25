@@ -42,6 +42,7 @@ async function setup(t, settings) {
   if (settings !== null) {
     await fs.writeFile(path.join(root, '.ai-bus', 'joint-voice.json'), JSON.stringify({
       python: process.execPath,
+      node: process.execPath,
       models: path.join(root, 'models'),
       assistants: [{ name: 'One', app: 'FirstApp' }, { name: 'Two', app: 'Second App' }],
       ...settings
@@ -95,6 +96,7 @@ test('wrong settings are explained and start nothing', async (t) => {
   const good = JSON.parse(await fs.readFile(file, 'utf8'));
   const cases = [
     [{ ...good, python: 'python' }, /full path of a Python/],
+    [{ ...good, node: 'node' }, /full path of node/],
     [{ ...good, models: path.join(root, 'nowhere') }, /speech model/],
     [{ ...good, assistants: good.assistants.slice(0, 1) }, /at least two/],
     [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: "x'; calc; '" }] }, /program's name/],

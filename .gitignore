@@ -8,3 +8,4 @@ release/
 # not published. grok ruling B - excluded rather than scrubbed, because doctoring
 # an audit trail is worse than keeping a username local.
 docs/audit-evidence/
+__pycache__/

@@ -66,6 +66,9 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.writeFile(path.join(repo, 'templates', 'capabilities.json'), '{"version":1,"capabilities":[]}');
   await fsp.writeFile(path.join(repo, 'bin', 'tool-catalog.js'), 'catalog');
   await fsp.writeFile(path.join(repo, 'bin', 'joint-voice.js'), 'joint-voice');
+  await fsp.cp(path.join(__dirname, '..', 'bin', 'joint-voice'), path.join(repo, 'bin', 'joint-voice'), {
+    recursive: true, filter: (file) => !file.includes('__pycache__')
+  });
   await fsp.writeFile(path.join(repo, 'templates', 'tool-catalog.json'), '{"tools":[]}');
   await fsp.writeFile(path.join(repo, 'dist', 'mailbox.js'), 'mailbox');
   await fsp.writeFile(path.join(repo, 'dist', 'evidence.js'), 'evidence');
@@ -104,6 +107,18 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/harness.js',
     '.ai-bus/bin/jobs.js',
     '.ai-bus/bin/joint-voice.js',
+    '.ai-bus/bin/joint-voice/config.example.json',
+    '.ai-bus/bin/joint-voice/extension/core.js',
+    '.ai-bus/bin/joint-voice/helper/Gate.cs',
+    '.ai-bus/bin/joint-voice/helper/bridge.mjs',
+    '.ai-bus/bin/joint-voice/helper/ear.py',
+    '.ai-bus/bin/joint-voice/helper/end.ps1',
+    '.ai-bus/bin/joint-voice/helper/gate.ps1',
+    '.ai-bus/bin/joint-voice/helper/limits.mjs',
+    '.ai-bus/bin/joint-voice/helper/switch.mjs',
+    '.ai-bus/bin/joint-voice/helper/turns.mjs',
+    '.ai-bus/bin/joint-voice/relay/chime.py',
+    '.ai-bus/bin/joint-voice/voice/voice.py',
     '.ai-bus/bin/mailbox.js',
     '.ai-bus/bin/outcome-eval.js',
     '.ai-bus/bin/project-specialists.js',

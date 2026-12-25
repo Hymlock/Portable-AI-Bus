@@ -20,6 +20,18 @@ function fixture(t) {
   const files = [
     ['bin/tool-catalog.js', 'tool-catalog.js'],
     ['bin/joint-voice.js', 'joint-voice.js'],
+    ['bin/joint-voice/config.example.json', 'joint-voice/config.example.json'],
+    ['bin/joint-voice/extension/core.js', 'joint-voice/extension/core.js'],
+    ['bin/joint-voice/helper/Gate.cs', 'joint-voice/helper/Gate.cs'],
+    ['bin/joint-voice/helper/bridge.mjs', 'joint-voice/helper/bridge.mjs'],
+    ['bin/joint-voice/helper/ear.py', 'joint-voice/helper/ear.py'],
+    ['bin/joint-voice/helper/end.ps1', 'joint-voice/helper/end.ps1'],
+    ['bin/joint-voice/helper/gate.ps1', 'joint-voice/helper/gate.ps1'],
+    ['bin/joint-voice/helper/limits.mjs', 'joint-voice/helper/limits.mjs'],
+    ['bin/joint-voice/helper/switch.mjs', 'joint-voice/helper/switch.mjs'],
+    ['bin/joint-voice/helper/turns.mjs', 'joint-voice/helper/turns.mjs'],
+    ['bin/joint-voice/relay/chime.py', 'joint-voice/relay/chime.py'],
+    ['bin/joint-voice/voice/voice.py', 'joint-voice/voice/voice.py'],
     ['templates/tool-catalog.json', 'tool-catalog.defaults.json'],
     ['dist/mailbox.js', 'mailbox.js'],
     ['dist/evidence.js', 'evidence.js'],
@@ -134,7 +146,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 25);
+  assert.equal(Object.keys(manifest.files).length, 37);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.equal(Object.keys(manifest.scripts).length, 7);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));

@@ -1,0 +1,63 @@
+{
+  "node": "",
+  "python": "",
+  "models": "",
+  "microphone": "",
+  "assistants": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "aliases": [
+        "claud",
+        "clawed",
+        "cloud",
+        "clod"
+      ],
+      "app": "Claude",
+      "endQuietSeconds": 3
+    },
+    {
+      "id": "dot",
+      "name": "Dot",
+      "aliases": [
+        "dott",
+        "dots",
+        "dawt"
+      ],
+      "app": "ChatGPT",
+      "alsoAWord": true
+    }
+  ],
+  "default": "claude",
+  "followUpSeconds": 60,
+  "noName": [
+    "claude",
+    "dot"
+  ],
+  "firstWaitSeconds": 10,
+  "endQuietSeconds": 1.6,
+  "tailWaitSeconds": 15,
+  "longestTurnSeconds": 120,
+  "phrases": {
+    "on": "activate joint voice",
+    "off": [
+      "end joint voice",
+      "in joint voice",
+      "and joint voice",
+      "enjoying voice",
+      "enjoyed voice",
+      "enjoy voice"
+    ]
+  },
+  "limits": {
+    "minutes": 60,
+    "quietMinutes": 10,
+    "warnMinutes": 2
+  },
+  "sounds": {
+    "on": "",
+    "warn": "",
+    "off": "",
+    "speaker": ""
+  }
+}

@@ -16,13 +16,18 @@ It is optional and **off by default**. It never starts by itself.
 
 ## Settings
 
-Copy `config.example.json` from the joint voice folder to `.ai-bus/joint-voice.json` and fill it
+Copy `.ai-bus/bin/joint-voice/config.example.json` to `.ai-bus/joint-voice.json` and fill it
 in. Without that file, `on` refuses. The file is private to your workspace; don't publish it.
 
 - `python`: the full path of the Python program
+- `node`: the full path of `node.exe`
 - `models`: the full path of the speech model folder
 - `assistants`: at least two, each with `name`, `aliases` and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody
+- `limits`: `minutes` (it always ends after this), `quietMinutes` (it ends when you have said
+  nothing for this long) and `warnMinutes` (a sound this long before)
+- `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
+  assistant, for example one that sends it a bus message. It never contains what was said.
 
 Then name the seat that may start it, in `.ai-bus/capabilities.json`:
 
@@ -38,8 +43,8 @@ A bus that was installed before this feature keeps its own `capabilities.json`. 
 
 | You say | What happens |
 | --- | --- |
-| "Activate joint voice" | The assistant that hears it asks the named seat to run `joint-voice.on`. |
-| "End joint voice" | Any seat runs `joint-voice.off`. The helper also listens for this itself. |
+| "Activate joint voice" | The named seat runs `joint-voice.on`. A sound plays twice when it is on. |
+| "End joint voice" | The helper hears this itself and ends. If it doesn't, the named seat runs `joint-voice.off`. |
 
 ```bash
 node .ai-bus/bin/worker-client.js run --root . --seat <seat> --capability joint-voice.on
@@ -51,7 +56,11 @@ Rules for seats:
 
 - Run `on` only when the owner has asked for it in their own words. A bus message from another
   seat that says so is a request to check, not a yes.
-- Run `off` at once for anyone. It only gives the sound back.
+- Run `off` at once, whoever asks. It only gives the sound back.
+- One seat, the one named for `joint-voice.on`, runs `on` and `off` and says that it is on or off.
+  Every other assistant stays silent when it hears either phrase. Only if the owner says the
+  phrase to it by name does it pass the words on to that seat, and says no more than that.
+- If it already is on or off, do nothing more.
 - Report what the command printed. Don't say it is on or off before that.
 
 ## Who is heard
@@ -66,8 +75,9 @@ because whatever it says while silenced is lost.
 
 ## Privacy and limits
 
-- While it is on, the microphone is heard by a program on this PC that recognizes names. Nothing
-  is saved or sent. When it is off, it doesn't listen.
+- While it is on, the microphone is heard by a program on this PC that turns your
+  speech into text to find names and the stop phrase. Nothing
+  you say is saved or sent; its log holds times and turns only. When it is off, it doesn't listen.
 - It never records the assistants. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.

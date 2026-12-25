@@ -118,6 +118,22 @@ function processesForRoot(processes, root) {
   return processes.filter((item) => samePath(item.root, root));
 }
 
+// joint-voice.js runs these; it finds them next to itself.
+const JOINT_VOICE_FILES = [
+  'config.example.json',
+  'extension/core.js',
+  'helper/Gate.cs',
+  'helper/bridge.mjs',
+  'helper/ear.py',
+  'helper/end.ps1',
+  'helper/gate.ps1',
+  'helper/limits.mjs',
+  'helper/switch.mjs',
+  'helper/turns.mjs',
+  'relay/chime.py',
+  'voice/voice.py'
+];
+
 function bootstrapCoordinationRoot(repo, root) {
   const busDir = path.join(root, '.ai-bus');
   const created = [];
@@ -138,6 +154,7 @@ function bootstrapCoordinationRoot(repo, root) {
   const sources = [
     [path.join(repo, 'bin', 'tool-catalog.js'), path.join(busDir, 'bin', 'tool-catalog.js')],
     [path.join(repo, 'bin', 'joint-voice.js'), path.join(busDir, 'bin', 'joint-voice.js')],
+    ...JOINT_VOICE_FILES.map((file) => [path.join(repo, 'bin', 'joint-voice', file), path.join(busDir, 'bin', 'joint-voice', file)]),
     [path.join(repo, 'templates', 'tool-catalog.json'), path.join(busDir, 'bin', 'tool-catalog.defaults.json')],
     [capabilitySource, capabilityDestination],
       [path.join(repo, 'dist', 'mailbox.js'), path.join(busDir, 'bin', 'mailbox.js')],

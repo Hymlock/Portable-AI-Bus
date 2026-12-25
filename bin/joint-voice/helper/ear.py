@@ -1,0 +1,75 @@
+"""Listens to the microphone on this PC and prints one JSON line per event. Nothing is saved or sent anywhere.
+start: speech began   again: speech went on after a short pause   words: the line so far, after a pause ('' for a cough)
+n: counts every start and again; words carry the n they belong to, so late ones can be told apart. Any failure here ends the program, and with it the helper."""
+import argparse, collections, ctypes as C, json, os, pathlib, sys, queue, threading, time
+import numpy as np
+from ctypes import wintypes as W
+from faster_whisper import WhisperModel
+ap = argparse.ArgumentParser(); ap.add_argument('--config', required=True); ap.add_argument('--models', required=True); ap.add_argument('--model', default='base.en'); ap.add_argument('--device', default=''); ap.add_argument('--file', help='practice: a 16 kHz mono 16-bit raw file, played in real time instead of the microphone'); ap.add_argument('--quiet', type=int, default=200); ap.add_argument('--limit', type=float, default=15, help='seconds the recognizer may take before this gives up'); args = ap.parse_args()
+R, N = 16000, 320; out = threading.Lock()
+turn = [0]; waiting = [None]
+def say(bump=False, only=None, **e):
+    with out: # counting and printing are one step, so words of an earlier line can never come after a newer start
+        if only is not None and only != turn[0]: return
+        turn[0] += bump; print(json.dumps({'at': time.time() * 1000, 'n': turn[0], **e}), flush=True)
+# The helper holds this pipe open. When it goes away, even by a crash, listening stops at once.
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+names = ' and '.join(a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants'])
+model = WhisperModel(args.model, device='cpu', compute_type='int8', cpu_threads=6, download_root=args.models, local_files_only=True)
+def hear(a):
+    s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, initial_prompt='A conversation with assistants called ' + names + '.'); return ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8)
+hear(np.zeros(R, np.float32))
+
+def microphone():
+    w = C.WinDLL('winmm')
+    class F(C.Structure): _pack_ = 1; _fields_ = [('t', W.WORD), ('c', W.WORD), ('r', W.DWORD), ('b', W.DWORD), ('a', W.WORD), ('bits', W.WORD), ('x', W.WORD)]
+    class H(C.Structure): _fields_ = [('d', C.c_void_p), ('n', W.DWORD), ('rec', W.DWORD), ('u', C.c_void_p), ('f', W.DWORD), ('l', W.DWORD), ('nx', C.c_void_p), ('rs', C.c_void_p)]
+    class I(C.Structure): _fields_ = [('m', W.WORD), ('p', W.WORD), ('v', W.UINT), ('name', C.c_wchar * 32), ('fm', W.DWORD), ('ch', W.WORD), ('r', W.WORD)]
+    dev = 0xFFFFFFFF # Windows' default microphone
+    if args.device:
+        hit = []
+        for i in range(w.waveInGetNumDevs()):
+            c = I(); w.waveInGetDevCapsW(C.c_size_t(i), C.byref(c), C.sizeof(c)); hit += [i] if c.name.startswith(args.device[:31]) else []
+        if len(hit) != 1: raise SystemExit('microphone not found, or more than one matches')
+        dev = hit[0]
+    for f in ('waveInPrepareHeader', 'waveInAddBuffer'): getattr(w, f).argtypes = [C.c_void_p, C.c_void_p, W.UINT]
+    w.waveInStart.argtypes = [C.c_void_p]; h = C.c_void_p()
+    if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): raise SystemExit('could not open the microphone')
+    bufs = []
+    for _ in range(50): b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)); w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); bufs.append((b, x))
+    w.waveInStart(h); k = 0; last = time.time()
+    while True:
+        b, x = bufs[k]
+        if not x.f & 1:
+            if time.time() - last > 3: raise SystemExit('the microphone stopped')
+            time.sleep(.005); continue
+        last = time.time(); yield np.frombuffer(b.raw, '<i2').astype(np.float32) / 32768; x.f &= ~1; w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); k = (k + 1) % len(bufs)
+def practice():
+    a = np.fromfile(args.file, '<i2').astype(np.float32) / 32768; t = time.time(); say(ev='playing')
+    for i in range(0, len(a) - N, N): time.sleep(max(0, t + i / R - time.time())); yield a[i:i + N]
+    while True: time.sleep(N / R); yield np.zeros(N, np.float32) # quiet after the end, like a microphone
+
+jobs = queue.Queue()
+def recognize():
+    try: work()
+    except BaseException as x: print('the recognizer failed:', type(x).__name__, file=sys.stderr, flush=True); os._exit(3)
+def work():
+    while True:
+        v, frames = jobs.get()
+        while not jobs.empty(): v, frames = jobs.get() # only the newest line matters
+        waiting[0] = time.time()
+        text = ' '.join(hear(np.concatenate(frames[i:i + 2500])) for i in range(0, len(frames), 2500)).strip()
+        waiting[0] = None; say(only=v, ev='words', text=text)
+threading.Thread(target=recognize, daemon=True).start()
+before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250); say(ev='ready') # a second of lead-in keeps a short name before a pause
+for f in practice() if args.file else microphone():
+    v = float(np.sqrt((f ** 2).mean())); recent.append(v); hot = v > max(.01, 3 * float(np.percentile(recent, 10))) # a steady noise, such as a fan, stops counting as speech within seconds
+    if waiting[0] and time.time() - waiting[0] > args.limit: print('the recognizer took too long', file=sys.stderr, flush=True); os._exit(4)
+    if not talking:
+        before.append(f); loud = loud + 1 if hot else 0
+        if loud >= 4: talking = True; asked = False; still = 0; line = list(before); before.clear(); say(True, ev='start')
+        continue
+    line.append(f); still = 0 if hot else still + 1
+    if hot and asked and still == 0: asked = False; say(True, ev='again')
+    if still * 20 >= args.quiet and not asked: asked = True; jobs.put((turn[0], list(line)))
+    if still * 20 >= 1500: talking = False; loud = 0; before.clear() # the line is over
