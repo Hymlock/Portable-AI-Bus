@@ -128,6 +128,14 @@ test('VS Code command shim resolves to the actual program',async t=>{
   };
   assert.equal((await api.install(['ext'],o))[0].status,'installed');
   assert.deepEqual(launch,[exe,[cli,'--install-extension',vsix,'--force'],'1']);
+  // VS Code only takes a removed extension off its list. The folder stays for a while.
+  const list=path.join(o.stateDir,'.vscode/extensions/extensions.json');
+  fs.writeFileSync(list,JSON.stringify([{identifier:{id:'local-dev.portable-ai-bus'},relativeLocation:'bus'}]));
+  assert.ok((await api.detect(o)).have.ext);
+  o.run=async()=>({code:0});
+  assert.equal((await api.uninstall(['ext'],o))[0].status,'failed');
+  o.run=async()=>{fs.writeFileSync(list,'[]');return {code:0}};
+  assert.equal((await api.uninstall(['ext'],o))[0].status,'removed');
 });
 test('old Node is not replaced and a corrupt fallback MSI is never run',async t=>{
   const o=fixture(t);o.inventory.paths={'node.exe':{path:__filename,version:'18.0.0'}};
@@ -279,6 +287,21 @@ test('a repaired package stays the user\'s, and Node.js stays for programs in an
   o.env.NPM_CONFIG_PREFIX=path.join(o.stateDir,'tools');
   fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{node:[{kind:'package',key:'node',method:'winget',path:p['node.exe'].path,how:'PATH'}]}}));
   assert.match((await api.uninstall(['node'],o))[0].reason,/typescript/);
+});
+test('removing Grok names the folder that its own installer made',async t=>{
+  const o=fixture(t),p=o.inventory.paths,pkg=path.join(o.stateDir,'npm/node_modules/@xai-official/grok/package.json');
+  o.env.GROK_HOME=path.join(o.stateDir,'grokhome');
+  p['node.exe']={path:file(path.join(o.stateDir,'node/node.exe')),version:'22.0.0'};
+  file(path.join(o.stateDir,'node/node_modules/npm/bin/npm-cli.js'));
+  o.run=async(cmd,args)=>{
+    if(args.includes('install')){file(pkg,JSON.stringify({name:'@xai-official/grok',version:'1'}));file(path.join(o.env.GROK_HOME,'bin/grok.exe'),'MZ')}
+    if(args.includes('uninstall'))fs.unlinkSync(pkg);
+    return {code:0};
+  };
+  assert.equal((await api.install(['grok'],o))[0].status,'installed');
+  const row=(await api.uninstall(['grok'],o))[0];
+  assert.equal(row.status,'removed');assert.equal(row.kept.length,1);assert.ok(row.kept[0].startsWith(o.env.GROK_HOME+', because'));
+  assert.ok(fs.existsSync(path.join(o.env.GROK_HOME,'bin/grok.exe')));
 });
 test('winget results become sentences, and what was there before is not setup\'s',async t=>{
   const o=fixture(t),p=o.inventory.paths;

@@ -106,7 +106,11 @@ async function detect(o={}) {
     if(isFile(exe)&&have.codex?.path===exe)have.codex={path:exe,version:app.Version,how:'Store'};
   }
   const ext=path.join(home,'.vscode','extensions');
-  let folders=[];try{folders=fs.readdirSync(ext,{withFileTypes:true})}catch{};for(const folder of folders){
+  let folders=[];try{folders=fs.readdirSync(ext,{withFileTypes:true})}catch{}
+  // VS Code takes a removed extension off this list at once, but deletes its folder only later.
+  const listed=json(path.join(ext,'extensions.json')),known=Array.isArray(listed)&&listed.map(e=>String(e?.relativeLocation||path.posix.basename(String(e?.location?.path||''))).toLowerCase());
+  for(const folder of folders){
+    if(known&&!known.includes(folder.name.toLowerCase()))continue;
     const file=path.join(ext,folder.name,'package.json'),p=json(file);
     if(!p)continue;
     const id=({'openai.chatgpt':'codex','anthropic.claude-code':'claude','xai.grok':'grok','local-dev.portable-ai-bus':'ext'})[(p.publisher+'.'+p.name).toLowerCase()];
