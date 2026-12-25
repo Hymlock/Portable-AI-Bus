@@ -32,6 +32,7 @@ async function run() {
   const second = path.join(fixtureRoot, 'second');
   const shutdownState = process.env.PAB_VSCODE_SHUTDOWN_STATE;
   assert.ok(shutdownState, 'PAB_VSCODE_SHUTDOWN_STATE is required.');
+  await waitFor(() => vscode.extensions.getExtension('local-dev.portable-ai-bus')?.isActive, 'automatic activation');
   if (process.env.PAB_EXPECT_INSTALLED === '1') await assertInstalledExtension();
   await fs.mkdir(path.join(first, 'docs'), { recursive: true });
   await fs.mkdir(path.join(first, '.git', 'info'), { recursive: true });

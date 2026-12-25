@@ -17,6 +17,7 @@ const harnessManager = new HarnessManager();
 const PAUSED_TEXT = 'The bus is paused. Work that has begun isn\'t stopped. Run "Portable AI Bus: Continue the Bus" to go on.';
 
 export async function activate(context: vscode.ExtensionContext) {
+  if (!vscode.workspace.isTrusted) return;
   const bus = new WorkspaceBus(context);
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
   statusBar.command = 'portableAiBus.showStatus';
@@ -948,7 +949,7 @@ async function maybeOfferInitialization(bus: WorkspaceBus) {
       'Initialize'
     );
     if (choice === 'Initialize') {
-      await bus.initializeWorkspace(root);
+      await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
     }
   } catch {
     return;

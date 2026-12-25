@@ -72,6 +72,7 @@
     }
   },
   "activationEvents": [
+    "onStartupFinished",
     "onChatParticipant:portable-ai-bus.assistant",
     "onCommand:portableAiBus.initializeWorkspace",
     "onCommand:portableAiBus.startTask",
