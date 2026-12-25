@@ -78,7 +78,7 @@ On Windows, the setup program is the easiest way. On a Mac or Linux, or if you l
 ### With the setup program (Windows)
 
 1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.12.0.exe`. To check that the file is complete and unchanged, open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.12.0.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
-2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install.
+2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. The C++ development kit can take an hour or more to install. What you already have is marked. Nothing is installed until you press Install.
 3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
 
 You can let setup install what you ticked, or get a text for an assistant that you already use, so that it fits the install to your computer.

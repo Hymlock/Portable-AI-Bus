@@ -18,7 +18,7 @@ const GROUPS = [
     { id: 'voice', n: 'Joint voice', d: 'Talk with two or more voice assistants in one conversation and hear them one at a time. Each needs its own app. English only. Installs Python and faster-whisper, and Microsoft\'s Visual C++ runtime if it is missing.' },
     { id: 'hear', n: 'Small English speech model', d: 'Joint voice needs a speech model to hear who you are talking to.', p: 'voice', m: 1 }] },
   { t: 'Building kits', d: 'Each kit is separate. Take only the ones for things you want to build.', i: [
-    { id: 'cpp', n: 'C++ development kit', d: 'For building programs, libraries and game plugins in C++. Microsoft\'s C++ Build Tools, CMake, Ninja and vcpkg.' },
+    { id: 'cpp', n: 'C++ development kit', d: 'For building programs, libraries and game plugins in C++. Microsoft\'s C++ Build Tools, CMake, Ninja and vcpkg. This one can take an hour or more, so let it finish.' },
     { id: 'sky', n: 'Skyrim plugin add-on', d: 'CommonLibSSE-NG, the library for making Skyrim plugins. Uses the C++ development kit.', p: 'cpp' },
     { id: 'apk', n: 'Android app kit', d: 'Android command-line tools and Java, for making APK files.' },
     { id: 'exe', n: 'Windows program kit', d: 'NSIS and Electron, for making setup files and EXE programs.' }] },
