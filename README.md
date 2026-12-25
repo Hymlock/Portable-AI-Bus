@@ -6,6 +6,8 @@ You talk to one of them in its own chat window. The bus can also run Claude, Cod
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
 It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.12.0.
 
+**Ready to install?** On Windows, download the setup program from [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and see [how it works](#with-the-setup-program-windows). On a Mac or Linux, or to do it yourself, install it [with VS Code](#with-vs-code) or [without](#without-vs-code).
+
 ## Try it in a few minutes, without an assistant
 
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
@@ -46,7 +48,7 @@ The bus refuses the second request with an error, because "codex already holds l
 - **Node.js 22 or newer**, also for workers started from VS Code. The automatic tests use version 24.
 - **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
-- **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part.
+- **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part directly. The separate way for an assistant on another computer is a [remote helper](docs/REMOTE-HELPER.md).
 
 | Assistant | Install | Sign in | Check |
 |---|---|---|---|
@@ -75,9 +77,9 @@ On Windows, the setup program is the easiest way. On a Mac or Linux, or if you l
 
 ### With the setup program (Windows)
 
-1. On this project's GitHub page, open "Releases" and download `Portable-AI-Bus-Setup-0.12.0.exe`. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
+1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.12.0.exe`. To check that the file is complete and unchanged, open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.12.0.exe`, and compare the result with the one on the release page. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
 2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install.
-3. The last page shows how to start the bus. The easiest way is to paste one sentence to your assistant.
+3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
 
 You can let setup install what you ticked, or get a text for an assistant that you already use, so that it fits the install to your computer.
 

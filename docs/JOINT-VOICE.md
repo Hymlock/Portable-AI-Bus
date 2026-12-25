@@ -11,7 +11,7 @@ It is optional and **off by default**. It never starts by itself.
 - Windows. On other systems `on` says that it isn't supported.
 - Each assistant's voice call open in its own program. Two assistants in one program can't be
   silenced separately.
-- Python with `faster-whisper`, and a speech model already on the PC. The bus installs neither.
+- Python with `faster-whisper`, and a speech model on the PC. The Windows setup program can install both: tick "Joint voice" and "Small English speech model". The bus itself, without setup, installs neither.
 - Headphones are strongly recommended, but not required. Through speakers, the microphone can pick up the
   assistants' voices and take them for yours. That can wake the wrong assistant, or keep joint voice from ever going
   quiet. We haven't tested it with speakers.
@@ -22,6 +22,8 @@ On a Mac or on Linux, stop here: joint voice needs Windows, so don't install any
 ## The first time
 
 It understands English only. You need Python 3.9 or newer and Node.js 22 or newer.
+
+**If you used the setup program** and ticked joint voice with its speech model, steps 1 and 2 are done. The last page of setup, under "Joint voice", has a text to copy. It names the two paths for the settings `python` and `models`, and asks your assistant to go through the other settings with you. Paste it when the bus runs in your project, then go on with step 4. **Otherwise,** start with step 1.
 
 1. Install the speech recognition: `python -m pip install faster-whisper`. This and the next step use the internet.
    `python -c "import sys; print(sys.executable)"` shows the path for the setting `python`. Use the same Python for both.

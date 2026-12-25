@@ -140,7 +140,9 @@ A remote helper works on another computer, so neither of these stops it. Its con
 2. Copy everything you want to keep out of `.ai-bus` and `tmp/ai-prompts`: messages, settings, proof of work, and anything you put there yourself. Keep the copy private. Check that it is complete.
 3. In VS Code, run **Portable AI Bus: Remove Workspace Bus**. It keeps instruction files that you changed, and `.ai-bus/toolchains`. It deletes everything else in `.ai-bus`, and `tmp/ai-prompts`, even files that you changed there.
 
-Without VS Code there is no command for this. You would delete the project's own `.ai-bus` folder by hand, never a folder above it, and that also deletes your toolchains and leaves the instruction files behind.
+Without VS Code, but with the Windows setup program: open **Portable AI Bus** from the Start menu, choose **Your projects**, and press **Remove the bus** beside the project. It offers to save a backup of the messages first, and it ends the bus in this project itself.
+
+With neither of the two there is no command for this. You would delete the project's own `.ai-bus` folder by hand, never a folder above it, and that also deletes your toolchains and leaves the instruction files behind.
 
 Two commands in VS Code are easy to mix up with this. **Put the Bus's Files Away** and **Bring the Bus's Files Back** are about the bus's instruction files. The first one also ends a server that this window started, and the second one doesn't start it again. Neither one pauses or continues the work.
 
