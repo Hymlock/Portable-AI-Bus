@@ -6,6 +6,40 @@ You talk to one of them in its own chat window. By default, the other two work i
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
 It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.10.0.
 
+## Try it in a few minutes, without an assistant
+
+You need only Git and Node.js 22 or newer. You play both assistants yourself, in a folder of its own, `bus-demo`. Nothing is sent to an AI company.
+
+```bash
+git clone https://github.com/Hymlock/Portable-AI-Bus.git
+cd Portable-AI-Bus
+npm ci --ignore-scripts
+npm run compile
+node dist/mailbox.js init --root ../bus-demo --agents claude,codex
+node dist/mailbox.js send --root ../bus-demo --from claude --to codex --kind task --subject "Login page" --body "Please check login.txt."
+node dist/mailbox.js inbox --root ../bus-demo --for codex
+```
+
+The last command shows the message that Claude left for Codex. Now let both ask for the same file:
+
+```bash
+echo hello > ../bus-demo/login.txt
+node dist/mailbox.js claim --root ../bus-demo --agent codex --paths login.txt --why "checking it"
+node dist/mailbox.js claim --root ../bus-demo --agent claude --paths login.txt --why "editing it"
+```
+
+The bus refuses the second request, because "codex already holds login.txt". This is how two assistants keep out of each other's files. Delete the folder `bus-demo` when you are done. `--ignore-scripts` leaves out a part that real workers on Windows need, so run `npm ci` once more, without it, before you go on.
+
+## What has been tried
+
+| System | Automatic tests | Real use with assistants |
+|---|---|---|
+| Windows | Yes | Yes, the bus is made and used on it |
+| Linux (Ubuntu) | Yes, but many worker tests run only on Windows | Nobody has told us yet |
+| Mac | The same | Nobody has told us yet |
+
+**Do you have a Mac or Linux?** [This test](docs/TEST-MAC-LINUX.md) takes about 15 minutes, costs nothing and needs no assistant. "Everything worked" helps as much as a fault.
+
 ## What you need
 
 - **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
@@ -27,7 +61,12 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 
 ## Install
 
-**Commit your project to Git first.** The workers change files and run programs without asking you. The [guide for people](HUMAN_GUIDE.md) says more about that.
+Know this before you start:
+
+- **Workers in the background change files and run programs without asking you.** They have the same rights as your account. Commit your project to Git first, or try the bus in a copy. The [guide for people](HUMAN_GUIDE.md) says more about that.
+- **They use your own accounts** with Claude, Codex or Grok, so they count against the limits of your plan or your bill.
+- **Messages are kept on your computer,** in the folder `.ai-bus`. Each assistant sends what it reads to its own company. A remote helper, if you turn one on, gets its messages through GitHub.
+- **You can take it out again.** [Remove](docs/DISTRIBUTION.md#remove) lists what is deleted and what stays.
 
 If you have VS Code, take the first way, even if you chat in another window. It also gives your assistants their instructions.
 
@@ -228,7 +267,7 @@ All names start with `portableAiBus.`
 - **Assistants.** Any assistant can have a seat, which is its own place on the bus with its own mailbox. You can add seats. An assistant takes part in one of two ways:
   - **In its own window.** You open the assistant's app yourself, and it reads its mail when you ask it to. This is the way for every other assistant, as long as it can run the bus's commands on your computer. The bus sets no fixed number of them.
   - **In the background, without a window.** The bus can run the command line versions of Claude, Codex and Grok by itself, with no app open, if they are installed and signed in. They then answer their mail on their own. At most two of them run at the same time.
-- **Systems.** Windows is the main system. Automatic tests are set up for Windows, Ubuntu and macOS. Many worker tests run only on Windows, and nobody has told us yet how the bus works on a real Mac. If you have a Mac or Linux, [a test of 15 minutes](docs/TEST-MAC-LINUX.md) would help. It needs no paid assistant.
+- **Systems.** Windows is the main system. See [what has been tried](#what-has-been-tried).
 - **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
 - **A pause doesn't stop running work.** To end the bus, use `bus-restart.js` with `--stop-only`, see the [operator guide](OPERATOR.md). `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
 - **Your chat window.** The bus can't wake another company's chat window by itself.

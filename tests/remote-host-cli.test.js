@@ -110,7 +110,7 @@ test('the sender of a task outside the approval is told once, without the text o
    if(name==='mailbox_inbox')return {result:{messages:[row(input.afterSeq+1)]}};
    if(name==='mailbox_status')return {result:{brief:true,halted,agents:['duet','alice'],unread:{alice:0},queue:{unread:{alice:0},maxUnreadPerSeat:1}}};
    if(broken)throw Error('no connection');
-   if(failed.has(id))throw Object.assign(Error('Harness request failed (409 recorded_failure): the bus is halted'),{code:'recorded_failure'});
+   if(failed.has(id))throw Object.assign(Error('Harness request failed (409 recorded_failure): BUS HALTED: test'),{code:'recorded_failure'});
    if(race){failed.add(id);throw Error('the bus is halted');}
    sent.push({name,input,id});return {result:{seq:99}};
  },controller:(_m,a)=>({run:async()=>{

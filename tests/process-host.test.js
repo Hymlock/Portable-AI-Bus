@@ -240,6 +240,19 @@ test('outside Windows a timeout is reported only when the old run is gone', asyn
   assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
 });
 
+test('outside Windows a failed attempt to end the program is no end', async () => {
+  let gone = false;
+  const child = standIn((self) => {
+    if (self.signals.length > 1) return;
+    setTimeout(() => self.emit('error', new Error('kill EPERM')), 5);
+    setTimeout(() => { gone = true; self.emit('exit', 0); self.emit('close', 0); }, 300);
+  });
+  const result = await withStandIn(child, 20);
+  assert.equal(gone, true);
+  assert.equal(result.code, 124);
+  assert.equal(result.failureKind, undefined);
+});
+
 test('outside Windows an answer just before the time limit is an answer', async () => {
   const child = standIn();
   const running = withStandIn(child, 200);

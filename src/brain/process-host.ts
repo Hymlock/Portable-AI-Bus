@@ -109,7 +109,7 @@ type PtyModule = {
 type SpawnedProcess = {
   stdout: NodeJS.ReadableStream;
   stderr: NodeJS.ReadableStream;
-  once(event: 'error', listener: (error: Error) => void): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
   once(event: 'close' | 'exit', listener: (code: number | null) => void): unknown;
   kill(signal?: NodeJS.Signals): boolean;
 };
@@ -554,12 +554,10 @@ async function runSpawn(
         ? { code: 124, stdout, stderr: stderr || 'Process timed out.' }
         : { code: code ?? -1, stdout, stderr });
     };
-    child.once('error', (error) => finish({
-      code: -1,
-      stdout,
-      stderr: errorMessage(error),
-      failureKind: 'broken'
-    }));
+    child.on('error', (error) => {
+      // After the time limit this says only that the program could not be ended. It may still work.
+      if (!timedOut) finish({ code: -1, stdout, stderr: errorMessage(error), failureKind: 'broken' });
+    });
     child.once('close', ended);
     // `close` waits for everything that the program started and left running, such as a test server. The answer is
     // complete without them, so it counts a second after the program itself has ended.

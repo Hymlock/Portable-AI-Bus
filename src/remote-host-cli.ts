@@ -85,7 +85,7 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
         told.add(seq);return;
       }catch(failure){
         if((failure as {code?:unknown})?.code!=='recorded_failure')throw failure;
-        if(!/\bhalted\b/i.test((failure as Error).message)){told.add(seq);return;}
+        if(!/BUS HALTED: /.test((failure as Error).message)){told.add(seq);return;}
       }
     }catch{ // A notice must never stop the connection.
       if(options.signal?.aborted||waiting.has(seq))return;
