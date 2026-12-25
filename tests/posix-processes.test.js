@@ -4,29 +4,48 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { spawn } = require('node:child_process');
-const { commandLineFromArguments, commandLineFromPs, identifyNodeProcess, listNodeProcesses, processesForRoot, stopExactProcesses } = require('../scripts/bus-processes.js');
+const { argvFromPs, identifyNodeProcess, listNodeProcesses, processesForRoot, stopExactProcesses } = require('../scripts/bus-processes.js');
 
 const posixOnly = process.platform === 'win32' ? 'macOS and Linux only' : false;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+const fromPs = (pid, line) => { const argv = argvFromPs(line); return argv && identifyNodeProcess({ pid, argv }); };
+
 test('a project folder with a space is read whole, from ps and from the argument list', () => {
-  const fromPs = identifyNodeProcess({ pid: 1, commandLine: commandLineFromPs('/usr/bin/node /kit/dist/harness.js serve --root /work/Game Two --workdir /work/Game Two --port 0') });
-  const fromProc = identifyNodeProcess({ pid: 2, commandLine: commandLineFromArguments(['node', '/kit/dist/harness.js', 'serve', '--root', '/work/Game Two', '--workdir', '/work/Game Two', '--port', '0']) });
-  for (const item of [fromPs, fromProc]) {
+  const ps = fromPs(1, '/usr/bin/node /kit two/dist/harness.js serve --root /work/Game Two --workdir /work/Game Two --port 0');
+  const proc = identifyNodeProcess({ pid: 2, argv: ['node', '/kit two/dist/harness.js', 'serve', '--root=/work/Game Two', '--workdir', '/work/Game Two', '--port', '0'] });
+  for (const item of [ps, proc]) {
     assert.equal(item.type, 'harness');
     assert.equal(item.root, '/work/Game Two');
     assert.equal(item.workdir, '/work/Game Two');
   }
-  assert.deepEqual(processesForRoot([fromPs, fromProc], '/work/Game'), [], 'the bus of /work/Game must not claim them');
-  const last = identifyNodeProcess({ pid: 3, commandLine: commandLineFromPs('node /kit/scripts/bus-supervise.js --seats codex,grok --root /work/Game Two') });
+  assert.deepEqual(processesForRoot([ps, proc], '/work/Game'), [], 'the bus of /work/Game must not claim them');
+  assert.equal(identifyNodeProcess({ pid: 3, argv: ['node', '/kit/harness.js', 'serve', '--root', '/work/Game" Two'] }).root, '/work/Game" Two');
+  const last = fromPs(4, 'node /kit/scripts/bus-supervise.js --seats codex,grok --root /work/Game Two');
   assert.equal(last.root, '/work/Game Two');
   assert.deepEqual(last.seats, ['codex', 'grok']);
 });
 
-test('a shell or an editor that only mentions the bus is not a bus program', () => {
-  assert.equal(commandLineFromPs('sh -c node /kit/dist/harness.js serve --root /work/a'), undefined);
-  assert.equal(commandLineFromArguments(['vim', '/kit/dist/harness.js', 'serve']), undefined);
+test('a program that only mentions the bus is not a bus program', () => {
+  const tail = ['/kit/dist/harness.js', 'serve', '--root', '/work/Game'];
+  assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '/work/other.js', ...tail] }), undefined);
+  assert.equal(identifyNodeProcess({ pid: 123, commandLine: 'node.exe C:/work/other.js C:/kit/dist/harness.js serve --root C:/work/Game' }), undefined);
+  assert.equal(identifyNodeProcess({ pid: 123, commandLine: '"C:/Program Files/node.exe" "C:/work/note.js" "C:/kit/dist/harness.js serve --root C:/work/Game"' }), undefined);
+  assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '-e', 'x', ...tail] }), undefined);
+  assert.equal(fromPs(123, `node /work/other.js ${tail.join(' ')}`), undefined);
+  assert.equal(argvFromPs(`sh -c node ${tail.join(' ')}`), undefined);
+  assert.equal(argvFromPs('node /kit/dist/harness.js serve --root /work/a --root /work/b'), undefined);
+});
+
+test('a server started with --root . belongs only to the project whose endpoint names it', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bus-dot-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, '.ai-bus', 'runtime', 'harness'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.ai-bus', 'runtime', 'harness', 'endpoint.json'), '{"pid":31}');
+  const list = [31, 32].map((pid) => ({ type: 'harness', pid, root: '.', workdir: '.' }));
+  assert.deepEqual(processesForRoot(list, root).map((item) => item.pid), [31]);
+  assert.deepEqual(processesForRoot(list, process.cwd()), []);
 });
 
 test('nothing is stopped if one of the programs belongs to another user', async () => {

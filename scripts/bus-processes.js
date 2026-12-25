@@ -36,30 +36,60 @@ function samePath(left, right) {
   return normalize(left) === normalize(right);
 }
 
+/** Windows gives one line. Split it the way Windows programs do: quotes group, \" is a quote. */
+function splitWindowsCommandLine(commandLine) {
+  const args = [];
+  let current = '', started = false, inQuotes = false;
+  for (let i = 0; i < commandLine.length; i += 1) {
+    const char = commandLine[i];
+    if (char === '\\') {
+      let count = 1;
+      while (commandLine[i + 1] === '\\') { count += 1; i += 1; }
+      if (commandLine[i + 1] === '"') {
+        current += '\\'.repeat(Math.floor(count / 2));
+        if (count % 2) { current += '"'; i += 1; }
+      } else current += '\\'.repeat(count);
+      started = true;
+    } else if (char === '"') { inQuotes = !inQuotes; started = true;
+    } else if (/\s/.test(char) && !inQuotes) {
+      if (started) args.push(current);
+      current = ''; started = false;
+    } else { current += char; started = true; }
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+/**
+ * Only the script that Node really runs counts, and only its own options. Words further along the
+ * line may be anything: a program that merely gets the path of harness.js as input is not the bus,
+ * and --stop-only must never end it.
+ */
 function identifyNodeProcess(processInfo) {
   const commandLine = String(processInfo.commandLine || processInfo.CommandLine || '');
+  const argv = processInfo.argv ?? splitWindowsCommandLine(commandLine);
   const pid = Number(processInfo.pid ?? processInfo.ProcessId);
   if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
-  const root = optionFromCommandLine(commandLine, '--root');
-  const workdir = optionFromCommandLine(commandLine, '--workdir') ?? root;
-  if (/harness\.js(?:"|\s).*\bserve\b/i.test(commandLine)) {
-    return { type: 'harness', pid, root, workdir, commandLine };
+  let at = 1;
+  while (at < argv.length && argv[at].startsWith('-')) at += 1;   // Node's own flags
+  const script = String(argv[at] ?? '').replace(/\\/g, '/');
+  const args = argv.slice(at + 1);
+  const option = (name) => {
+    const index = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`));
+    if (index < 0) return undefined;
+    return args[index] === name ? args[index + 1] : args[index].slice(name.length + 1);
+  };
+  const root = option('--root');
+  const base = { pid, root, workdir: option('--workdir') ?? root, commandLine: commandLine || argv.join(' ') };
+  if (/(?:^|\/)harness\.js$/i.test(script) && args[0] === 'serve') return { type: 'harness', ...base };
+  if (/(?:^|\/)brain\/cli\.js$/i.test(script)) {
+    return { type: 'brain', ...base, seat: option('--seat'), brain: option('--brain') };
   }
-  if (/brain[\\/]cli\.js(?:"|\s)/i.test(commandLine)) {
+  if (/(?:^|\/)bus-supervise\.js$/i.test(script)) {
     return {
-      type: 'brain', pid, root, workdir,
-      seat: optionFromCommandLine(commandLine, '--seat'),
-      brain: optionFromCommandLine(commandLine, '--brain'),
-      commandLine
-    };
-  }
-  if (/bus-supervise\.js(?:"|\s)/i.test(commandLine)) {
-    return {
-      type: 'supervisor', pid, root, workdir,
-      seats: String(optionFromCommandLine(commandLine, '--seats') || '')
-        .split(',').map((seat) => seat.trim()).filter(Boolean),
-      brain: optionFromCommandLine(commandLine, '--brain'),
-      commandLine
+      type: 'supervisor', ...base,
+      seats: String(option('--seats') || '').split(',').map((seat) => seat.trim()).filter(Boolean),
+      brain: option('--brain')
     };
   }
   return undefined;
@@ -88,35 +118,36 @@ function identifyNodeProcess(processInfo) {
  */
 const PROCESS_QUERY_TIMEOUT_MS = 10_000;
 
-// Windows quotes an argument with a space; other systems report it bare. Without the quotes a
-// root such as "/work/Game Two" was read as "/work/Game", which is another project's bus.
-const quoted = (value) => (/\s/.test(value) ? `"${value}"` : value);
-
 /** Only Node itself: a shell that was asked to start the bus has the same words on its line. */
 function isNodeProgram(program) {
   return program === process.execPath || /^node(?:js)?$/.test(path.posix.basename(program));
 }
 
-/** One process from its exact argument list (Linux, /proc/PID/cmdline). */
-function commandLineFromArguments(args) {
-  return isNodeProgram(args[0] || '') ? args.map(quoted).join(' ') : undefined;
+/**
+ * macOS: `ps` joins the arguments with spaces and shows no quotes, so "/work/Game Two" has to be put
+ * together again. The bus writes its options as `--name value`, and a value goes on until the next
+ * option. A line that doesn't have exactly this form is not ours, and nothing is guessed about it.
+ */
+function argvFromPs(line) {
+  const program = line.startsWith(`${process.execPath} `) ? process.execPath : line.split(/\s/, 1)[0];
+  if (!isNodeProgram(program)) return undefined;
+  const match = line.slice(program.length).match(/^\s+(\/?(?:(?! --).)+?\.js)((?: serve)?)((?: --[a-z][\w-]*(?: |=)(?!--)(?:(?! --[a-z]).)+)+)\s*$/);
+  if (!match || /\.js\s/.test(match[1])) return undefined;
+  const options = [...match[3].matchAll(/ (--[a-z][\w-]*)(?: |=)((?:(?! --[a-z]).)+)/g)].flatMap((item) => [item[1], item[2].trimEnd()]);
+  if (new Set(options.filter((_, index) => index % 2 === 0)).size * 2 !== options.length) return undefined;
+  return [program, match[1], ...(match[2] ? ['serve'] : []), ...options];
 }
 
-/** One process from a `ps` line (macOS). A value goes on until the next option or the end. */
-function commandLineFromPs(line) {
-  const rest = line.startsWith(`${process.execPath} `) ? line.slice(process.execPath.length) : undefined;
-  if (rest === undefined && !isNodeProgram(line.split(/\s/, 1)[0])) return undefined;
-  return `node${rest ?? line.slice(line.split(/\s/, 1)[0].length)}`
-    .replace(/(\s--[a-z][\w-]*)(?:\s+|=)(?!--)(.+?)(?=\s+--[a-z]|\s*$)/g, (_, name, value) => `${name} ${quoted(value)}`);
-}
-
+/** Linux keeps the exact list. */
 function listFromProc() {
   return fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map((name) => {
     try {
-      const args = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0');
-      if (args[args.length - 1] === '') args.pop();
-      const commandLine = commandLineFromArguments(args);
-      return commandLine && identifyNodeProcess({ pid: Number(name), commandLine });
+      const argv = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0');
+      if (argv[argv.length - 1] === '') argv.pop();
+      const item = isNodeProgram(argv[0] || '') ? identifyNodeProcess({ pid: Number(name), argv }) : undefined;
+      if (!item) return undefined;
+      const from = (value) => (value && !path.isAbsolute(value) ? path.resolve(fs.readlinkSync(`/proc/${name}/cwd`), value) : value);
+      return { ...item, root: from(item.root), workdir: from(item.workdir) };
     } catch { return undefined; }   // it ended meanwhile, or belongs to somebody else
   }).filter(Boolean);
 }
@@ -145,13 +176,22 @@ function listNodeProcesses() {
   }
   return (result.stdout || '').split(/\r?\n/).map((line) => {
     const match = line.trim().match(/^(\d+)\s+(.+)$/);
-    const commandLine = match && commandLineFromPs(match[2]);
-    return commandLine ? identifyNodeProcess({ pid: Number(match[1]), commandLine }) : undefined;
+    const argv = match && argvFromPs(match[2]);
+    return argv ? identifyNodeProcess({ pid: Number(match[1]), argv, commandLine: match[2] }) : undefined;
   }).filter(Boolean);
 }
 
 function processesForRoot(processes, root) {
-  return processes.filter((item) => samePath(item.root, root));
+  // `--root .` means the folder in which that program was started, not ours. Two projects can both
+  // have one, so only the server that this project's own endpoint file names is accepted.
+  let serverPid;
+  try {
+    serverPid = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', 'harness', 'endpoint.json'), 'utf8')).pid;
+  } catch { /* no server was started here */ }
+  return processes.filter((item) => (item.root && !path.isAbsolute(item.root)
+    ? item.type === 'harness' && item.pid === serverPid
+    : samePath(item.root, root)))
+    .map((item) => (item.workdir === item.root ? { ...item, root, workdir: root } : item));
 }
 
 // joint-voice.js runs these; it finds them next to itself.
@@ -295,8 +335,7 @@ async function stopExactProcesses(processes, timeoutMs = 15_000, { platform = pr
 
 module.exports = {
   bootstrapCoordinationRoot,
-  commandLineFromArguments,
-  commandLineFromPs,
+  argvFromPs,
   identifyNodeProcess,
   listNodeProcesses,
   optionFromCommandLine,
