@@ -26,12 +26,32 @@ const { MailboxStore } = require('../dist/mailbox.js');
 const execFileAsync = promisify(execFile);
 
 async function run() {
+  const { nodeAdvice } = require('../dist/extension');
+  assert.match(nodeAdvice(''), /Install Node/);
+  assert.match(nodeAdvice('v20.1.0'), /Update/);
+  assert.equal(nodeAdvice('v22.0.0'), '');
+  const memory = new Map();
+  const stateBus = new WorkspaceBus({ workspaceState: { get: k => memory.get(k), update: (k,v) => memory.set(k,v) } });
+  await stateBus.rememberServer('one', true);
+  assert.equal(stateBus.serverWanted('one'), true);
+  assert.ok(!stateBus.serverWanted('two'));
+  await stateBus.rememberServer('one', false);
+  assert.equal(stateBus.serverWanted('one'), false);
+  const { fromVscodeStream } = require('../dist/vscode-lm-worker');
+  const stream = fromVscodeStream((async function* () { yield {}; yield new vscode.LanguageModelTextPart('kept'); })());
+  assert.deepEqual((await stream.next()).value, { type: 'text', text: 'kept' });
+  const startup = await fs.readFile(path.join(__dirname, '../scripts/bus-up.js'), 'utf8');
+  assert.match(startup, /inside VS Code, it ends when you close that window/);
+  const contributions = require('../package.json').contributes;
+  assert.ok(!contributions.chatParticipants[0].isSticky);
+  assert.ok(contributions.commands.some(c => c.command === 'portableAiBus.mailboxStatus'));
   const fixtureRoot = process.env.PAB_VSCODE_FIXTURE_ROOT;
   assert.ok(fixtureRoot, 'PAB_VSCODE_FIXTURE_ROOT is required.');
   const first = path.join(fixtureRoot, 'first');
   const second = path.join(fixtureRoot, 'second');
   const shutdownState = process.env.PAB_VSCODE_SHUTDOWN_STATE;
   assert.ok(shutdownState, 'PAB_VSCODE_SHUTDOWN_STATE is required.');
+  await waitFor(() => vscode.extensions.getExtension('local-dev.portable-ai-bus')?.isActive, 'automatic activation');
   if (process.env.PAB_EXPECT_INSTALLED === '1') await assertInstalledExtension();
   await fs.mkdir(path.join(first, 'docs'), { recursive: true });
   await fs.mkdir(path.join(first, '.git', 'info'), { recursive: true });
@@ -48,17 +68,37 @@ async function run() {
     config.update('reminders.notifyStaleWorkers', false, vscode.ConfigurationTarget.Workspace)
   ]);
 
+  async function pickFirst() {
+    const choice = vscode.commands.executeCommand('portableAiBus.chooseFolder');
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+    await choice;
+  }
+  await assert.rejects(new WorkspaceBus({ workspaceState: new Map() }).getWorkspaceRoot(), /Choose a project/);
+  await pickFirst();
   // Without a bus, a command says so and leaves nothing behind.
   await assert.rejects(vscode.commands.executeCommand('portableAiBus.pauseBus'), /This project has no bus yet/);
   assert.equal(existsSync(path.join(first, '.ai-bus', 'runtime')), false);
   await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
+  for (const dir of ['.ai-bus', 'tmp/ai-prompts']) {
+    assert.equal((await fs.readFile(path.join(first, dir, '.gitignore'), 'utf8')).trim(), '*');
+  }
   await vscode.commands.executeCommand('portableAiBus.pauseBus');
   assert.equal((await new MailboxStore(first).status()).halted, true);
+  await vscode.commands.executeCommand('portableAiBus.showStatus');
+  const page = vscode.window.activeTextEditor.document;
+  assert.equal(page.uri.scheme, 'portable-ai-bus');
+  assert.equal(page.languageId, 'plaintext');
+  assert.equal(page.isUntitled, false);
+  assert.match(page.getText(), /Read at/);
   await vscode.commands.executeCommand('portableAiBus.continueBus');
   assert.equal((await new MailboxStore(first).status()).halted, false);
   await new MailboxStore(first).registerAgents(['helper']);
   // A new task keeps a copy of the last one's files, and a bus is only removed when it is one and nothing else runs it.
   const staged = new WorkspaceBus({});
+  await fs.access(path.join(first, '.ai-bus/bin/foreign-text.js'));
+  const price = '$10, $& and $1,000';
+  assert.equal(staged.replaceSection('## Cost\nold', 'Cost', price), '## Cost\n' + price + '\n');
   await fs.writeFile(path.join(first, 'docs', 'ai-review.md'), 'a review by hand\n', 'utf8');
   await staged.initTask(first, { task: 'Next' });
   const copies = path.join(first, '.ai-bus', 'runtime', 'earlier-tasks');
@@ -92,6 +132,8 @@ async function run() {
     await fs.access(path.join(first, relative));
   }
   let manifest = JSON.parse(await fs.readFile(path.join(first, '.ai-bus', 'install-state.json'), 'utf8'));
+  assert.equal(manifest.extensionVersion, require('../package.json').version);
+  assert.match(await new WorkspaceBus({extension:{packageJSON:{version:'next'}}}).upgradeNotice(first), /Stop its workers/);
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(await fs.readFile(path.join(first, 'CLAUDE.md'), 'utf8'), 'project-owned claude instructions\n');
   assert.equal(await fs.readFile(path.join(first, 'docs', 'ai-plan.md'), 'utf8'), 'project-owned plan\n');
@@ -208,6 +250,7 @@ async function run() {
   await fs.symlink(outside, path.join(unsafe, '.ai-bus', 'bin'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.symlink(outside, path.join(unsafe, 'docs'), process.platform === 'win32' ? 'junction' : 'dir');
   await updateWorkspaceFoldersAndWait(0, 0, [unsafe], [], [unsafe, second]);
+  await pickFirst();
   await assert.rejects(
     vscode.commands.executeCommand('portableAiBus.initializeWorkspace'),
     /ancestor outside its root/

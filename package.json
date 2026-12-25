@@ -1,7 +1,7 @@
 {
   "name": "portable-ai-bus",
   "displayName": "Portable AI Bus",
-  "description": "Chat-first multi-agent workflow staging and mailbox for Visual Studio Code workspaces.",
+  "description": "Use the Command Palette to coordinate assistants and check their mail.",
   "version": "0.10.0",
   "publisher": "local-dev",
   "preview": true,
@@ -72,6 +72,7 @@
     }
   },
   "activationEvents": [
+    "onStartupFinished",
     "onChatParticipant:portable-ai-bus.assistant",
     "onCommand:portableAiBus.initializeWorkspace",
     "onCommand:portableAiBus.startTask",
@@ -98,6 +99,7 @@
   ],
   "contributes": {
     "commands": [
+      { "command": "portableAiBus.chooseFolder", "title": "Portable AI Bus: Choose Project" },
       {
         "command": "portableAiBus.initializeWorkspace",
         "title": "Portable AI Bus: Initialize Workspace"
@@ -201,7 +203,6 @@
         "name": "ai-bus",
         "fullName": "Portable AI Bus",
         "description": "Initialize, run, and manage the bus workflow and multi-agent mailbox in this workspace.",
-        "isSticky": true,
         "commands": [
           {
             "name": "help",

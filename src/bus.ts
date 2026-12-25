@@ -38,6 +38,7 @@ type ProvidersConfig = {
 };
 
 type Manifest = {
+  extensionVersion?: string;
   schemaVersion?: 1 | 2;
   installedAt: string;
   installedFiles: string[];
@@ -122,11 +123,25 @@ const EXCLUDE_BLOCK_END = '# END AI_BUS_LOCAL';
 export class WorkspaceBus {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
-  async getWorkspaceRoot(): Promise<string> {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) {
-      throw new Error('Open a workspace folder before using Portable AI Bus.');
-    }
+  serverWanted(root: string) {
+    return this.context.workspaceState.get<boolean>('server:' + root, false);
+  }
+
+  rememberServer(root: string, wanted: boolean) {
+    return this.context.workspaceState.update('server:' + root, wanted);
+  }
+
+  async getWorkspaceRoot(interactive = false, choose = false): Promise<string> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) throw new Error('Open a folder first.');
+    if (folders.length === 1) return folders[0].uri.fsPath;
+    const saved = this.context.workspaceState.get<string>('busFolder');
+    const current = folders.find(folder => folder.uri.toString() === saved);
+    if (current && !choose) return current.uri.fsPath;
+    if (!interactive) throw new Error('Choose a project with a bus command first.');
+    const folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: 'Which project should the bus use?' });
+    if (!folder || !vscode.workspace.getWorkspaceFolder(folder.uri)) throw new vscode.CancellationError();
+    await this.context.workspaceState.update('busFolder', folder.uri.toString());
     return folder.uri.fsPath;
   }
 
@@ -180,6 +195,20 @@ export class WorkspaceBus {
 
   private async installOverlayUnlocked(root: string): Promise<Manifest> {
     const paths = this.getPaths(root);
+    // A linked worktree has a .git file. A subfolder may have no .git at all.
+    for (const dir of [paths.busDir, paths.promptDir]) {
+      const ignore = path.join(dir, '.gitignore');
+      await this.assertContainedPath(root, ignore, 'private folder exclusions');
+      await fs.mkdir(dir, { recursive: true });
+      try {
+        await fs.writeFile(ignore, '*\n', { flag: 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if ((await fs.lstat(ignore)).isSymbolicLink() || (await fs.readFile(ignore, 'utf8')).trim() !== '*') {
+          throw new Error('Check the private folder before continuing. Its .gitignore must contain only *: ' + dir);
+        }
+      }
+    }
     await this.stageBundle(root);
     const previousOwnership = await this.reconcilePendingInstall(root, await this.readOwnershipLedger(root));
     if (previousOwnership?.suspendedFiles) {
@@ -253,6 +282,7 @@ export class WorkspaceBus {
     await this.updateExcludeFile(paths, [...BASE_EXCLUDE_ENTRIES, ...installedFiles]);
 
     const manifest: Manifest = {
+      extensionVersion: this.context.extension?.packageJSON.version,
       schemaVersion: 2,
       installedAt: new Date().toISOString(),
       installedFiles: Array.from(new Set(installedFiles)).sort(),
@@ -677,6 +707,7 @@ export class WorkspaceBus {
     const copies = [
       { from: 'bin', to: path.join(paths.busDir, 'bin') },
       { from: 'templates/tool-catalog.json', to: path.join(paths.busDir, 'bin', 'tool-catalog.defaults.json') },
+      { from: 'dist/foreign-text.js', to: path.join(paths.busDir, 'bin', 'foreign-text.js') },
       { from: 'dist/seat-name.js', to: path.join(paths.busDir, 'bin', 'seat-name.js') },
       { from: 'dist/lock-owner.js', to: path.join(paths.busDir, 'bin', 'lock-owner.js') },
       { from: 'dist/mailbox.js', to: path.join(paths.busDir, 'bin', 'mailbox.js') },
@@ -1145,6 +1176,7 @@ export class WorkspaceBus {
   }
 
   private async updateExcludeFile(paths: BusPaths, entries: string[]) {
+    if (!(await fs.lstat(path.join(paths.root, '.git')).catch(() => undefined))?.isDirectory()) return;
     await this.assertContainedPath(paths.root, paths.excludePath, 'Git exclude file');
     if (!(await this.exists(path.dirname(paths.excludePath)))) {
       return;
@@ -1166,6 +1198,7 @@ export class WorkspaceBus {
   }
 
   private async clearExcludeFile(paths: BusPaths) {
+    if (!(await fs.lstat(path.join(paths.root, '.git')).catch(() => undefined))?.isDirectory()) return;
     const excludePath = paths.excludePath;
     await this.assertContainedPath(paths.root, excludePath, 'Git exclude file');
     if (!(await this.exists(excludePath))) {
@@ -1327,7 +1360,15 @@ export class WorkspaceBus {
     if (!pattern.test(markdown)) {
       throw new Error(`Missing section: ${heading}`);
     }
-    return markdown.replace(pattern, block);
+    return markdown.replace(pattern, () => block);
+  }
+
+  async upgradeNotice(root: string) {
+    const manifest = await this.readManifest(this.getPaths(root).manifestPath);
+    const installed = manifest?.extensionVersion;
+    if (!manifest || installed === this.context.extension.packageJSON.version) return;
+    return installed ? 'This project uses bus version ' + installed + '. Stop its workers and run Initialize Workspace.'
+      : 'This project has no recorded bus version. Stop its workers and run Initialize Workspace.';
   }
 
   private async readManifest(manifestPath: string) {

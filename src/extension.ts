@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -17,7 +18,12 @@ const harnessManager = new HarnessManager();
 const PAUSED_TEXT = 'The bus is paused. Work that has begun isn\'t stopped. Run "Portable AI Bus: Continue the Bus" to go on.';
 
 export async function activate(context: vscode.ExtensionContext) {
+  if (!vscode.workspace.isTrusted) return;
   const bus = new WorkspaceBus(context);
+  context.subscriptions.push(pageChanges, vscode.workspace.registerTextDocumentContentProvider('portable-ai-bus', {
+    onDidChange: pageChanges.event,
+    provideTextDocumentContent: uri => pages.get(uri.toString()) ?? 'Run the command again to refresh this page.'
+  }), vscode.workspace.onDidCloseTextDocument(doc => pages.delete(doc.uri.toString())));
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
   statusBar.command = 'portableAiBus.showStatus';
   context.subscriptions.push(statusBar);
@@ -26,6 +32,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const reminderTracker = new ReminderTracker();
   let reminderTimer: NodeJS.Timeout | undefined;
   let reminderPollActive = false;
+  const checkedVersions = new Set<string>();
   let workflowSync = Promise.resolve();
 
   const refreshStatusBar = async () => {
@@ -37,6 +44,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
     try {
       const root = await bus.getWorkspaceRoot();
+      if (!checkedVersions.has(root) && await bus.isInitialized(root)) {
+        checkedVersions.add(root);
+        const notice = await bus.upgradeNotice(root);
+        if (notice) void vscode.window.showWarningMessage(notice);
+      }
       if (!(await bus.isInitialized(root))) {
         statusBar.text = bus.phaseLabel();
         statusBar.tooltip = 'Portable AI Bus is not initialized in this workspace.';
@@ -66,6 +78,11 @@ export async function activate(context: vscode.ExtensionContext) {
         // Mailbox may not be initialized yet.
       }
 
+      if (bus.serverWanted(root) && !harnessManager.owns(root)) {
+        const endpoint = await fs.readFile(path.join(root, '.ai-bus/runtime/harness/endpoint.json'), 'utf8')
+          .then(text => JSON.parse(text)).catch(() => undefined);
+        if (!endpoint || !lockOwnerAlive({ pid: endpoint.pid })) label += ' | Server off';
+      }
       statusBar.text = label;
       statusBar.tooltip = tooltip;
       statusBar.show();
@@ -116,7 +133,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const restartReminderTimer = () => {
     if (reminderTimer) clearInterval(reminderTimer);
     const seconds = vscode.workspace.getConfiguration('portableAiBus').get<number>('reminders.intervalSeconds', 15);
-    reminderTimer = setInterval(() => void checkReminders(), Math.max(5, Math.min(600, seconds)) * 1_000);
+    reminderTimer = setInterval(() => { void checkReminders(); void refreshStatusBar(); }, Math.max(5, Math.min(600, seconds)) * 1_000);
     reminderTimer.unref();
   };
   context.subscriptions.push(new vscode.Disposable(() => {
@@ -124,11 +141,16 @@ export async function activate(context: vscode.ExtensionContext) {
   }));
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('portableAiBus.chooseFolder', async () => {
+      await bus.getWorkspaceRoot(true, true);
+      await refreshStatusBar();
+      await checkReminders();
+    }),
     vscode.commands.registerCommand('portableAiBus.initializeWorkspace', async () => {
       await withWorkspaceAction(bus, async (root) => {
         await bus.initializeWorkspace(root);
         void refreshStatusBar();
-        void vscode.window.showInformationMessage('Portable AI Bus is ready in this project. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
+        await explainStart(root, true);
       });
     }),
     vscode.commands.registerCommand('portableAiBus.startTask', async () => {
@@ -153,6 +175,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (validation === undefined) return;
 
         await startTask(bus, root, { task, goal, validation });
+        await explainStart(root, false);
         await showMarkdownDocument('Portable AI Bus Status', bus.renderStatus(await bus.getStatus(root)));
         void refreshStatusBar();
       });
@@ -181,6 +204,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.suspend', async () => {
       await withBus(bus, async (root) => {
+        await bus.rememberServer(root, false);
         await harnessManager.stop(root);
         await bus.suspend(root);
         reminderTracker.reset(root);
@@ -222,6 +246,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (confirmed !== 'Delete the Bus') {
           return;
         }
+        await bus.rememberServer(root, false);
         await harnessManager.stop(root);
         await bus.remove(root);
         removed = true;
@@ -404,7 +429,7 @@ export async function activate(context: vscode.ExtensionContext) {
               `Provider/model: ${model.vendor} / ${model.id}`,
               `Private tools: ${allowedTools.join(', ') || 'none'}`,
               `Granted capabilities: ${grantedCapabilities.join(', ') || 'none'}`,
-              `Bound: ${maxTurns} model turns. Model and tool use may consume provider quota and send tool results to that provider.`
+              `Bound: ${maxTurns} model turns and 2 minutes. Model and tool use may consume provider quota and send tool results to that provider.`
             ].join('\n')
           },
           'Run'
@@ -420,6 +445,7 @@ export async function activate(context: vscode.ExtensionContext) {
               prompt,
               allowedTools,
               maxTurns,
+              onStopped: (reason, partial) => showMarkdownDocument('Worker stopped', [reason, partial].join('\n\n')),
               token
             })
           );
@@ -439,6 +465,8 @@ export async function activate(context: vscode.ExtensionContext) {
         if (await bus.isSuspended(root)) throw new Error('Resume Portable AI Bus before starting the harness.');
         const port = vscode.workspace.getConfiguration('portableAiBus').get<number>('harness.port', 0);
         const result = await harnessManager.start(root, port);
+        await bus.rememberServer(root, true);
+        void refreshStatusBar();
         if (result.started) {
           void vscode.window.showInformationMessage(
             'The server of the bus is running. Only this computer can reach it. It ends when you close this window.'
@@ -450,6 +478,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.stopHarness', async () => {
       await withWorkspaceAction(bus, async (root) => {
+        await bus.rememberServer(root, false);
         if (await harnessManager.stop(root)) {
           void vscode.window.showInformationMessage('The server has ended. Background workers may still be running.');
         } else {
@@ -533,7 +562,9 @@ export async function activate(context: vscode.ExtensionContext) {
         if (event.affectsConfiguration('portableAiBus.reminders')) restartReminderTimer();
         if (event.affectsConfiguration('portableAiBus.workflow')) {
           workflowSync = workflowSync.then(async () => {
+            const selected = await bus.getWorkspaceRoot().catch(() => undefined);
             for (const folder of vscode.workspace.workspaceFolders ?? []) {
+              if (folder.uri.fsPath !== selected) continue;
               const root = folder.uri.fsPath;
               if (!(await bus.isInitialized(root)) || await bus.isSuspended(root)) continue;
               const ownedHarness = harnessManager.owns(root);
@@ -567,9 +598,10 @@ export async function activate(context: vscode.ExtensionContext) {
     mailboxWatcher.onDidDelete(() => void refreshStatusBar())
   );
 
+  if (vscode.chat?.createChatParticipant) {
   const participant = vscode.chat.createChatParticipant('portable-ai-bus.assistant', async (request, _chatContext, stream) => {
     try {
-      const root = await bus.getWorkspaceRoot();
+      const root = await bus.getWorkspaceRoot(true);
       const action = parseChatAction(request);
       await handleChatAction(bus, root, action, stream);
       void refreshStatusBar();
@@ -579,14 +611,15 @@ export async function activate(context: vscode.ExtensionContext) {
   });
   participant.iconPath = new vscode.ThemeIcon('hubot');
   context.subscriptions.push(participant);
+  }
 
   if (bus.getConfiguration().autoInitializeOnOpen) {
     void maybeOfferInitialization(bus);
   }
-  if (vscode.workspace.getConfiguration('portableAiBus').get<boolean>('harness.autoStart', false)) {
+  {
     void (async () => {
       const root = await bus.getWorkspaceRoot().catch(() => undefined);   // no folder is open: nothing to start
-      if (!root) return;
+      if (!root || !(bus.serverWanted(root) || vscode.workspace.getConfiguration('portableAiBus').get<boolean>('harness.autoStart', false))) return;
       try {
         if (await bus.isInitialized(root) && !(await bus.isSuspended(root))) {
           await vscode.commands.executeCommand('portableAiBus.startHarness');
@@ -693,6 +726,31 @@ async function pause(root: string) {
 }
 
 /** An existing bus only gets the new task. Its other files stay as they are. */
+export function nodeAdvice(version: string) {
+  if (!/^v\d+\./.test(version)) return 'VS Code could not find Node.js. Install Node.js 22 or newer from nodejs.org and restart VS Code.';
+  if (Number(version.split('.')[0].slice(1)) < 22) return 'Update Node.js to version 22 or newer and restart VS Code.';
+  return '';
+}
+
+async function explainStart(root: string, installed: boolean) {
+  const prefix = installed ? 'Check the files in docs before committing. They may appear in Git. ' : '';
+  const leases = await fs.readFile(path.join(root, '.ai-bus', 'runtime', 'harness', 'leases.json'), 'utf8')
+    .then(text => JSON.parse(text)).catch(() => undefined);
+  const active = leases?.state === 'running' && leases.leases?.some((l: {lastHeartbeatAt: string}) =>
+    Date.now() - Date.parse(l.lastHeartbeatAt) <= leases.staleAfterMs);
+  const version = await new Promise<string>(resolve => execFile('node', ['--version'],
+    { timeout: 3000, windowsHide: true, cwd: process.execPath.substring(0, process.execPath.lastIndexOf(path.sep)) },
+    (error, stdout) => resolve(error ? '' : stdout.trim())));
+  const advice = nodeAdvice(version);
+  const message = prefix + (advice || (active ? 'A worker checked in recently.' : 'This command did not start any assistants.'));
+  const note = message + (!active && !advice ? ' Ask your assistant to start the bus in this project.' : '');
+  if (active || advice) void vscode.window.showInformationMessage(note);
+  else void vscode.window.showInformationMessage(note, 'Copy the Request').then(choice => {
+    if (choice) void vscode.env.clipboard.writeText('Please start the Portable AI Bus in this project. Read .ai-bus/HUMAN_GUIDE.md first and ask me which assistants I am signed in to.');
+  });
+  return note;
+}
+
 async function startTask(bus: WorkspaceBus, root: string, task: { task: string; goal?: string; validation?: string }) {
   await (await bus.isInitialized(root) ? bus.initTask(root, task) : bus.initializeWorkspace(root, task));
 }
@@ -743,7 +801,7 @@ async function handleChatAction(
       return;
     case 'init':
       await bus.initializeWorkspace(root);
-      stream.markdown('Portable AI Bus is ready in this project. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
+      stream.markdown(await explainStart(root, true));
       return;
     case 'status':
       stream.markdown(['```text', bus.renderStatus(await bus.getStatus(root)), '```'].join('\n'));
@@ -752,6 +810,7 @@ async function handleChatAction(
       stream.markdown(['```text', await bus.getPrompt(root), '```'].join('\n'));
       return;
     case 'suspend':
+      await bus.rememberServer(root, false);
       await harnessManager.stop(root);
       await bus.suspend(root);
       stream.markdown('The instruction files of the bus are put away. This doesn\'t pause the work, and nothing was deleted.');
@@ -791,6 +850,7 @@ async function handleChatAction(
         [
           `Started task: **${escapeMarkdown(action.task)}**`,
           '',
+          await explainStart(root, false),
           action.goal ? `Goal: ${escapeMarkdown(action.goal)}` : '',
           '```text',
           bus.renderStatus(await bus.getStatus(root)),
@@ -812,7 +872,7 @@ async function handleChatAction(
         return;
       }
       const messages = await mailboxFor(root).inbox(agent);
-      stream.markdown(renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`));
+      stream.markdown(new vscode.MarkdownString().appendText(renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`)));
       return;
     }
     case 'mailboxSend':
@@ -901,7 +961,7 @@ function renderMessagesMarkdown(messages: BusMessage[], heading: string) {
 /** VS Code shows the error of a command by itself, so it is only put into plain words here. */
 async function withWorkspaceAction(bus: WorkspaceBus, action: (root: string) => Promise<void>) {
   try {
-    await action(await bus.getWorkspaceRoot());
+    await action(await bus.getWorkspaceRoot(true));
   } catch (error) {
     throw new Error(asErrorMessage(error), { cause: error });
   }
@@ -927,13 +987,15 @@ async function fileExists(candidate: string) {
   }
 }
 
+const pages = new Map<string, string>();
+const pageChanges = new vscode.EventEmitter<vscode.Uri>();
+
 async function showMarkdownDocument(title: string, content: string) {
-  const document = await vscode.workspace.openTextDocument({
-    content,
-    language: 'markdown'
-  });
+  const uri = vscode.Uri.from({ scheme: 'portable-ai-bus', path: '/' + title + '.txt' });
+  pages.set(uri.toString(), content.replace(/command:/gi, 'command∶') + '\n\nRead at ' + new Date().toLocaleString());
+  pageChanges.fire(uri);
+  const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document, { preview: true });
-  void vscode.window.showInformationMessage(title);
 }
 
 async function maybeOfferInitialization(bus: WorkspaceBus) {
@@ -948,7 +1010,7 @@ async function maybeOfferInitialization(bus: WorkspaceBus) {
       'Initialize'
     );
     if (choice === 'Initialize') {
-      await bus.initializeWorkspace(root);
+      await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
     }
   } catch {
     return;

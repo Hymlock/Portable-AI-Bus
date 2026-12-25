@@ -43,7 +43,7 @@ The bus refuses the second request with an error, because "codex already holds l
 
 ## What you need
 
-- **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
+- **Node.js 22 or newer**, also for workers started from VS Code. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
 - **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
 - **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part.
