@@ -26,6 +26,10 @@ const { MailboxStore } = require('../dist/mailbox.js');
 const execFileAsync = promisify(execFile);
 
 async function run() {
+  const { nodeAdvice } = require('../dist/extension');
+  assert.match(nodeAdvice(''), /Install Node/);
+  assert.match(nodeAdvice('v20.1.0'), /Update/);
+  assert.equal(nodeAdvice('v22.0.0'), '');
   const fixtureRoot = process.env.PAB_VSCODE_FIXTURE_ROOT;
   assert.ok(fixtureRoot, 'PAB_VSCODE_FIXTURE_ROOT is required.');
   const first = path.join(fixtureRoot, 'first');

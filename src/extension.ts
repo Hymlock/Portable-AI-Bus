@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -129,7 +130,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await withWorkspaceAction(bus, async (root) => {
         await bus.initializeWorkspace(root);
         void refreshStatusBar();
-        void vscode.window.showInformationMessage('Check the files in docs before you commit. They may appear in Git. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
+        await explainStart(root, true);
       });
     }),
     vscode.commands.registerCommand('portableAiBus.startTask', async () => {
@@ -154,6 +155,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (validation === undefined) return;
 
         await startTask(bus, root, { task, goal, validation });
+        await explainStart(root, false);
         await showMarkdownDocument('Portable AI Bus Status', bus.renderStatus(await bus.getStatus(root)));
         void refreshStatusBar();
       });
@@ -694,6 +696,31 @@ async function pause(root: string) {
 }
 
 /** An existing bus only gets the new task. Its other files stay as they are. */
+export function nodeAdvice(version: string) {
+  if (!/^v\d+\./.test(version)) return 'VS Code could not find Node.js. Install Node.js 22 or newer from nodejs.org and restart VS Code.';
+  if (Number(version.split('.')[0].slice(1)) < 22) return 'Update Node.js to version 22 or newer and restart VS Code.';
+  return '';
+}
+
+async function explainStart(root: string, installed: boolean) {
+  const prefix = installed ? 'Check the files in docs before committing. They may appear in Git. ' : '';
+  const leases = await fs.readFile(path.join(root, '.ai-bus', 'runtime', 'harness', 'leases.json'), 'utf8')
+    .then(text => JSON.parse(text)).catch(() => undefined);
+  const active = leases?.state === 'running' && leases.leases?.some((l: {lastHeartbeatAt: string}) =>
+    Date.now() - Date.parse(l.lastHeartbeatAt) <= leases.staleAfterMs);
+  const version = await new Promise<string>(resolve => execFile('node', ['--version'],
+    { timeout: 3000, windowsHide: true, cwd: process.execPath.substring(0, process.execPath.lastIndexOf(path.sep)) },
+    (error, stdout) => resolve(error ? '' : stdout.trim())));
+  const advice = nodeAdvice(version);
+  const message = prefix + advice || (active ? 'A worker checked in recently.' : 'This command did not start any assistants.');
+  const note = message + (!active && !advice ? ' Ask your assistant to start the bus in this project.' : '');
+  if (active || advice) void vscode.window.showInformationMessage(note);
+  else void vscode.window.showInformationMessage(note, 'Copy the Request').then(choice => {
+    if (choice) void vscode.env.clipboard.writeText('Please start the Portable AI Bus in this project. Read .ai-bus/HUMAN_GUIDE.md first and ask me which assistants I am signed in to.');
+  });
+  return note;
+}
+
 async function startTask(bus: WorkspaceBus, root: string, task: { task: string; goal?: string; validation?: string }) {
   await (await bus.isInitialized(root) ? bus.initTask(root, task) : bus.initializeWorkspace(root, task));
 }
@@ -744,7 +771,7 @@ async function handleChatAction(
       return;
     case 'init':
       await bus.initializeWorkspace(root);
-      stream.markdown('Check the files in docs before you commit. They may appear in Git. To start the background workers, you need Node.js 22 or newer and a terminal. The guide shows the command.');
+      stream.markdown(await explainStart(root, true));
       return;
     case 'status':
       stream.markdown(['```text', bus.renderStatus(await bus.getStatus(root)), '```'].join('\n'));
@@ -792,6 +819,7 @@ async function handleChatAction(
         [
           `Started task: **${escapeMarkdown(action.task)}**`,
           '',
+          await explainStart(root, false),
           action.goal ? `Goal: ${escapeMarkdown(action.goal)}` : '',
           '```text',
           bus.renderStatus(await bus.getStatus(root)),
