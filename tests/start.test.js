@@ -128,15 +128,17 @@ test('startup hints use status only, in parallel, with no account details or rea
     child.unref = () => {};
     if (file === 'hang') return child;
     setImmediate(() => {
-      child.stdout.end(JSON.stringify({loggedIn:false,email:'private@example.com'}));
-      child.stderr.end('secret-key\nNot logged in\n');
-      child.emit('close', file === 'ok' ? 0 : 1);
+      child.stdout.end(file === 'empty' ? '' : JSON.stringify({loggedIn:file === 'ok',email:'private@example.com'}));
+      child.stderr.end(file === 'empty' ? '' : 'secret-key\nNot logged in\n');
+      child.emit('close', ['ok','negative','empty'].includes(file) ? 0 : 1);
     });
     return child;
   };
   const checks = ['codex','cli','grok'].map(kind => signInHint(kind,kind,'.',fake));
   assert.deepEqual(calls,[['codex',['login','status']],['cli',['auth','status']]]);
-  assert.deepEqual(await Promise.all(checks),['not signed in â€” run codex login','not signed in â€” run claude auth login','']);
+  assert.deepEqual(await Promise.all(checks),['not signed in','not signed in','']);
+  assert.equal(await signInHint('cli','negative','.',fake),'not signed in');
+  for(const kind of ['cli','codex'])assert.equal(await signInHint(kind,'empty','.',fake),'unknown');
   assert.equal(await signInHint('codex','hang','.',fake,15),'unknown');
   assert.equal(await signInHint('cli','ok','.',fake),'signed in');
   assert.equal(await signInHint('cli','bad','.',()=>{throw Error('private')}),'unknown');
@@ -167,7 +169,8 @@ test('standard npm shims use Node directly and a bare batch file stays unknown',
     fs.writeFileSync(shim,'exit /b 17');
     assert.equal(await signInHint(kind,shim,base),'unknown');
     fs.mkdirSync(path.dirname(js),{recursive:true});
-    fs.writeFileSync(js,'process.exitCode=JSON.stringify(process.argv.slice(2))==='+JSON.stringify(JSON.stringify(args))+'?0:17');
+    const answer = kind === 'codex' ? 'Logged in using ChatGPT' : JSON.stringify({loggedIn:true});
+    fs.writeFileSync(js,'console.log('+JSON.stringify(answer)+');process.exitCode=JSON.stringify(process.argv.slice(2))==='+JSON.stringify(JSON.stringify(args))+'?0:17');
     assert.equal(await signInHint(kind,shim,base),'signed in');
     assert.match(workerSummary(name,[{type:'brain',seat:name}],()=>true,'not signed in'),/Started\. Not signed in\. Run /);
   }

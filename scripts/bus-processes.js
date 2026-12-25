@@ -401,11 +401,17 @@ function signInHint(kind, command, cwd, launch = require('node:child_process').s
       child.stderr.on('data', codex ? collect : () => {});
       child.once('error', () => finish('unknown'));
       child.once('close', code => {
-        if (code === 0) return finish('signed in');
-        if (code !== 1) return finish('unknown');
-        if (codex) return finish(/^\s*not logged in\s*$/im.test(output) ? 'not signed in â€” run codex login' : 'unknown');
+        if (code !== 0 && code !== 1) return finish('unknown');
+        if (codex) {
+          const no = /^\s*not logged in\s*$/im.test(output);
+          const yes = /^\s*logged in(?: using .+)?\s*$/im.test(output);
+          if (yes === no) return finish('unknown');
+          return finish(no ? 'not signed in' : code === 0 ? 'signed in' : 'unknown');
+        }
         try {
-          if (JSON.parse(output).loggedIn === false) return finish('not signed in â€” run claude auth login');
+          const { loggedIn } = JSON.parse(output);
+          if (loggedIn === false) return finish('not signed in');
+          if (loggedIn === true && code === 0) return finish('signed in');
         } catch { /* older CLI or failed check */ }
         finish('unknown');
       });
