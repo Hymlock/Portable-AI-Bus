@@ -15,9 +15,9 @@ function build(catalog) {
   const facts = Object.fromEntries(catalog.map((c) => [c.id, c]));
   for (const g of GROUPS) {
     g.i = g.i.filter((i) => !i.fromList);
-    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', page: facts[i.id]?.page ?? '' });
+    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', page: facts[i.id]?.source ?? '' });
     if (g.list) g.i = g.i.flatMap((i) => [i, ...models.items.filter((m) => i.use && m.use === i.use).map((m) => ({
-      id: m.id, n: m.name, d: m.text, s: m.files.reduce((a, f) => a + f.bytes, 0) / 1e9, p: i.id, g: m.gpuGb ?? 0, m: 1, fromList: 1, lic: m.licence, page: m.page, src: m.page, free: m.business !== false, kind: m.group ?? m.use }))]);
+      id: m.id, n: m.name, d: m.text, s: m.files.reduce((a, f) => a + f.bytes, 0) / 1e9, p: i.id, g: m.gpuGb ?? 0, m: 1, fromList: 1, lic: m.licence, about: m.gpuFrom !== 'maker', page: m.licensePage ?? m.page, src: m.page, free: m.business !== false, kind: m.group ?? m.use }))]);
   }
   ALL = GROUPS.flatMap((g) => g.i); BY = Object.fromEntries(ALL.map((i) => [i.id, i]));
 }
@@ -29,7 +29,7 @@ const kids = (id) => ALL.filter((i) => i.p === id);
 // A "24 GB" card reports a little less, because the driver keeps some for itself.
 const card = () => (S.pc?.gpu?.gb ? Math.ceil(S.pc.gpu.gb / 2) * 2 : 0);
 const need1 = (i) => (i.use ? Math.min(...kids(i.id).map(need1), 99) : i.g || 0);
-const why = (i) => { const g = need1(i); if (g === 99 || g <= card()) return ''; return `Needs a graphics card with ${i.use ? 'at least ' : ''}${g} GB of its own memory. ` + (card() ? `Yours has ${card()} GB.` : 'This computer has none.'); };
+const why = (i) => { const g = need1(i); if (g === 99 || g <= card()) return ''; return `Needs a graphics card with ${i.use ? 'at least ' : i.about ? 'about ' : ''}${g} GB of its own memory. ` + (card() ? `Yours has ${card()} GB.` : 'This computer has none.'); };
 const best = (i) => { if (!i.g || why(i)) return false; const same = kids(i.p).filter((k) => k.kind === i.kind && !why(k)); return same.find((k) => k.g === Math.max(...same.map((x) => x.g))) === i; };
 const picks = () => ALL.filter((i) => !has(i.id) && (i.req || on(i.id)));
 const systemDrive = () => S.suggestion[0];
@@ -42,19 +42,23 @@ function block() {
   for (const d in n) if (n[d] > free(d)) return `Drive ${d}: is too small for this. Untick about ${gb(n[d] - free(d))}${drives().length > 1 && picks().some((i) => i.m) ? ', or put the models on another drive' : ''}.`;
   return anyAI() ? '' : 'Choose at least one assistant to go on.';
 }
+// ComfyUI's add-ons and the C++ kit are fetched with Git.
+const USES_GIT = ['comfy', 'cpp'];
+const needs = () => { if (!has('git') && !on('git') && USES_GIT.some(on)) S.on.push('git'); };
 function toggle(id) {
   if (on(id)) { const drop = [id]; for (let k = 0; k < drop.length; k++) drop.push(...kids(drop[k]).map((i) => i.id)); S.on = S.on.filter((x) => !drop.includes(x)); }
-  else for (let i = BY[id]; i; i = BY[i.p]) if (!on(i.id) && !has(i.id)) S.on.push(i.id);
+  else { for (let i = BY[id]; i; i = BY[i.p]) if (!on(i.id) && !has(i.id)) S.on.push(i.id); }
+  needs();
 }
 const btn = (a, t, c = '', dis = '', more = '') => `<button data-a="${a}" class="${c}" ${dis ? 'disabled' : ''} ${more}>${t}</button>`;
 const link = (url, t) => (url?.startsWith('https://') ? `<button class="link" data-a="open" data-url="${esc(url)}">${esc(t)}</button>` : esc(t));
 
 // ---------- the pages ----------
 const row = (i) => {
-  const no = why(i), h = has(i.id), d = i.p ? (BY[i.p].p ? 2 : 1) : 0, lock = no || h || i.req, size = gb(i.s);
-  return `<label class="row k${d} ${lock ? 'off' : ''}" for="c-${esc(i.id)}"><input type="checkbox" id="c-${esc(i.id)}" data-t="${esc(i.id)}" ${h || i.req || on(i.id) ? 'checked' : ''} ${lock ? 'disabled' : ''}><span><b>${esc(i.n)}</b>${best(i) && !h ? '<span class="tag">Best fit for your card</span>' : ''}<small>${esc(i.d)}</small>${no ? `<small class="warn">${no}</small>` : ''}${i.id === 'comfy' && !card() && !h ? '<small class="warn">It opens on this computer, but making anything would be very slow.</small>' : ''}${i.id === 'voice' && on('voice') && !on('hear') && !has('hear') ? '<small class="warn">Joint voice won\'t work until you add a speech model.</small>' : ''}</span><span class="sz">${h ? '<span class="ok">Already installed</span>' : i.req ? (size ? size + ', required' : 'Required') : size}</span></label>`;
+  const no = why(i), h = has(i.id), d = i.p ? (BY[i.p].p ? 2 : 1) : 0, lock = no || h || i.req || (i.id === 'git' && USES_GIT.some(on)), size = gb(i.s);
+  return `<label class="row k${d} ${lock ? 'off' : ''}" for="c-${esc(i.id)}"><input type="checkbox" id="c-${esc(i.id)}" data-t="${esc(i.id)}" ${h || i.req || on(i.id) ? 'checked' : ''} ${lock ? 'disabled' : ''}><span><b>${esc(i.n)}</b>${best(i) && !h ? '<span class="tag">Best fit for your card</span>' : ''}<small>${esc(i.d)}</small>${no ? `<small class="warn">${no}</small>` : ''}${i.id === 'comfy' && !card() && !h ? '<small class="warn">It opens on this computer, but making anything would be very slow.</small>' : ''}${i.id === 'git' && !h && USES_GIT.some(on) ? `<small>Needed for ${esc(USES_GIT.filter(on).map(nameOf).join(' and '))}.</small>` : ''}${i.id === 'voice' && on('voice') && !on('hear') && !has('hear') ? '<small class="warn">Joint voice won\'t work until you add a speech model.</small>' : ''}</span><span class="sz">${h ? '<span class="ok">Already installed</span>' : i.req ? (size ? size + ', required' : 'Required') : size}</span></label>`;
 };
-const facts = () => { const p = S.pc, have = ALL.filter((i) => has(i.id) && i.id !== 'bus').map((i) => i.n); return [['Windows', p.windows], ['Processor', p.cpu], ['Memory', `${Math.round(p.ramGb)} GB`], ['Graphics card', p.gpu ? `${p.gpu.name}, ${card()} GB of its own memory` : 'No separate card'], ['Free space', drives().map((d) => `${d}: ${Math.round(free(d))} GB`).join(', ')], ['Already installed', have.join(', ') || 'None of the tools on our list']]; };
+const facts = () => { const p = S.pc, have = ALL.filter((i) => has(i.id) && i.id !== 'bus').map((i) => i.n); return [['Windows', p.windows ? `Windows ${Number(p.windows.split('.')[2]) >= 22000 ? 11 : 10}` : 'Not known'], ['Processor', p.cpu], ['Memory', `${Math.round(p.ramGb)} GB`], ['Graphics card', p.gpu ? `${p.gpu.name}, ${card()} GB of its own memory` : 'No separate card'], ['Free space', drives().map((d) => `${d}: ${Math.round(free(d))} GB`).join(', ')], ['Already installed', have.join(', ') || 'None of the tools on our list']]; };
 const verdict = () => (card() >= 24 ? 'This computer can run every tool on the list, including the large models.' : card() ? 'This computer can run all the tools and the smaller models. Models that are too large for it will be greyed out.' : 'All the tools will work. Picture, video and sound models need a separate graphics card, so they will be greyed out.');
 const nameOf = (id) => BY[id]?.n ?? id;
 function where() {
@@ -211,7 +215,7 @@ Before you install anything:
 3. Show me a short plan with the folders you will use and the space it needs. Wait for my yes.
 
 What I want:
-${l.map((i) => `- ${i.n}${i.id === 'bus' ? ` (from ${HOMEPAGE}), in ${S.bus} unless another folder fits better` : i.fromList ? ` (model for ComfyUI, from ${i.page})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}
+${l.map((i) => `- ${i.n}${i.id === 'bus' ? ` (from ${HOMEPAGE}), in ${S.bus} unless another folder fits better` : i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}
 
 Rules:
 - Use only official download pages.
@@ -303,7 +307,7 @@ document.addEventListener('input', (e) => {
 window.setup.on((p) => {
   if (p.closing) { ask('Setup is still working', 'Please wait until it is finished, or press Stop first. Closing now could leave something half done.', 'OK', () => {}, 'Go back'); return; }
   S.progress = p;
-  if (S.step === 4 && S.jobs.includes(p.id)) { for (const x of S.jobs) if (S.state[x] === 'now' && x !== p.id) S.state[x] = 'done'; S.state[p.id] = p.phase === 'done' ? 'done' : p.phase === 'failed' ? 'failed' : 'now'; }
+  if (S.step === 4 && S.jobs.includes(p.id)) { for (const x of S.jobs) if (S.state[x] === 'now' && x !== p.id) S.state[x] = 'done'; S.state[p.id] = ['installed', 'already', 'done'].includes(p.phase) ? 'done' : ['failed', 'skipped'].includes(p.phase) ? 'failed' : 'now'; }
   if (!$('#dlg').open) draw();
 });
 (async () => {

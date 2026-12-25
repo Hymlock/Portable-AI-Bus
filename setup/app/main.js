@@ -62,17 +62,15 @@ const elsewhere = (bus) => { const old = read().bus; return old && !sameFolder(o
 async function placeBus(bus, icon) {
   const problem = files.folderProblem(bus) || elsewhere(bus);
   if (problem) throw new Error(problem);
-  files.installBus(packed('bus'), bus, VERSION);
+  const home = path.join(bus, 'Setup'), here = path.dirname(process.execPath), window = app.isPackaged && !sameFolder(home, here);
+  // This window goes along, so that it can be opened again without the downloaded file.
+  const sources = [[packed('bus'), ''], ...(window ? [[here, 'Setup/']] : [])];
+  for (let tries = 0; ; tries++) {
+    // During an update the old window may need a moment to close.
+    try { files.installBus(sources, bus, VERSION, window ? '' : 'Setup/'); break; } catch (error) { if (tries > 5 || !/still in use/.test(error.message)) throw error; await new Promise((r) => setTimeout(r, 1000)); }
+  }
   save({ bus: path.resolve(bus), icon });
   if (!app.isPackaged) return;
-  const home = path.join(bus, 'Setup'), here = path.dirname(process.execPath);
-  if (!sameFolder(home, here)) {
-    // This window goes along, so that it can be opened again without the downloaded file.
-    fs.rmSync(`${home}.new`, { recursive: true, force: true });
-    fs.cpSync(here, `${home}.new`, { recursive: true });
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-    fs.renameSync(`${home}.new`, home);
-  }
   const target = path.join(home, path.basename(process.execPath)), { start, desk } = links(), description = 'Start, pause and manage the Portable AI Bus';
   shell.writeShortcutLink(start, 'create', { target, cwd: home, description });
   if (icon) shell.writeShortcutLink(desk, 'create', { target, args: '--panel', cwd: home, description });
@@ -83,14 +81,12 @@ async function placeBus(bus, icon) {
 }
 async function takeBusAway() {
   const { bus } = read(), { start, desk } = links();
+  // This window's own folder can only go once the window has closed. The package's cleaner does that.
+  const inside = app.isPackaged && sameFolder(path.join(bus, 'Setup'), path.dirname(process.execPath)), own = path.join(bus, 'Setup', 'Remove setup.exe');
+  const { left } = files.removeBus(bus, inside ? 'Setup/' : '');
   for (const link of [start, desk]) if (ownLink(link, bus)) fs.rmSync(link, { force: true });
-  const { left } = files.removeBus(bus);
-  if (app.isPackaged) {
-    await run('reg.exe', ['delete', KEY, '/f']).catch(() => {});
-    // This window's own folder can only go once the window has closed. The package's uninstaller does that.
-    const own = path.join(bus, 'Setup', 'Remove setup.exe');
-    if (fs.existsSync(own)) uninstaller = own;
-  }
+  if (app.isPackaged) await run('reg.exe', ['delete', KEY, '/f']).catch(() => {});
+  if (inside && fs.existsSync(own)) uninstaller = own;
   save({ bus: '', icon: false });
   return left;
 }
@@ -110,7 +106,7 @@ const ACTIONS = {
   },
   detect: async () => (found = await engine.detect()),
   catalog: () => engine.catalog(),
-  models: () => engine.models({ url: process.env.PORTABLE_AI_BUS_MODELS || MODELS, fetch: (url, options) => net.fetch(url, options) }),
+  models: () => engine.models({ url: MODELS }),
   ours: () => engine.ours(),
   folder: (dir) => files.folderProblem(dir) || elsewhere(dir),
   async browse(title, start) {
@@ -130,7 +126,9 @@ const ACTIONS = {
     const results = [], tools = ids.filter((id) => id !== 'bus');
     if (tools.length) results.push(...await engine.install(tools, { assets: { vsix: packed('portable-ai-bus.vsix') }, busDir: bus, modelDir, signal, on: tell }));
     if (ids.includes('bus')) {
+      found = await engine.detect();
       if (signal.aborted) results.push({ id: 'bus', status: 'skipped', reason: 'You stopped the install.' });
+      else if (!found.have.node) results.push({ id: 'bus', status: 'skipped', reason: 'The bus needs Node.js, which is missing. Install Node.js, then try again.' });
       else {
         tell({ id: 'bus', phase: 'setting up' });
         try { await placeBus(bus, icon); results.push({ id: 'bus', status: 'installed' }); } catch (error) { results.push({ id: 'bus', status: 'failed', reason: error.message }); }
@@ -153,7 +151,7 @@ const ACTIONS = {
   },
   report: () => engine.readReport(fs.existsSync(REPORT) ? fs.readFileSync(REPORT, 'utf8').slice(0, 200_000) : ''),
   async verify(ids) {
-    const list = [...await engine.verify(ids.filter((id) => id !== 'bus'))], { waiting } = read();
+    const list = [...await engine.verify(ids.filter((id) => id !== 'bus'), { modelDir: read().waiting?.modelDir, busDir: read().waiting?.bus })], { waiting } = read();
     if (ids.includes('bus')) {
       // The report only says where to look. The bus counts when its programs are really there.
       const said = ACTIONS.report().items.filter((item) => /portable ai bus/i.test(item.name)).map((item) => item.path);

@@ -53,6 +53,8 @@ function backup(root, to) {
   const from = path.join(root, '.ai-bus');
   // A development kit can be several gigabytes, and neither an update nor a removal touches it.
   fs.cpSync(from, path.join(target, '.ai-bus'), { recursive: true, errorOnExist: true, force: false, filter: (f) => path.relative(from, f).split(path.sep)[0] !== 'toolchains' });
+  const prompts = path.join(root, 'tmp', 'ai-prompts');
+  if (fs.existsSync(prompts)) fs.cpSync(prompts, path.join(target, 'tmp', 'ai-prompts'), { recursive: true });
   return target;
 }
 
@@ -60,7 +62,11 @@ async function main() {
   const root = path.resolve(option('--root') ?? '');
   if (!option('--root')) throw new Error('Which project? Give its folder after --root.');
   if (command !== 'status' && !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`This folder doesn't exist: ${root}`);
-  const has = fs.existsSync(path.join(root, '.ai-bus'));
+  const has = fs.existsSync(path.join(root, '.ai-bus', 'bin', 'mailbox.js'));
+  if (fs.lstatSync(path.join(root, '.ai-bus'), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('The .ai-bus folder of this project is a link to another place, so setup leaves it alone.');
+  // The bus makes these two folders if they are missing. Only what it made is taken away again.
+  const MADE = path.join(root, '.ai-bus', 'setup-made.json'), missing = ['tmp', 'docs'].filter((name) => !fs.existsSync(path.join(root, name)));
+  const note = () => { if (!has && missing.length) fs.writeFileSync(MADE, JSON.stringify(missing)); };
   const mustHave = () => { if (!has) throw new Error(`No bus was found in ${root}.`); };
   const stop = () => node('scripts/bus-down.js', ['--root', root], root);
   switch (command) {
@@ -70,11 +76,13 @@ async function main() {
       else if (path.relative(BUS, root) === '' || !path.relative(BUS, root).startsWith('..') && !path.isAbsolute(path.relative(BUS, root))) throw new Error('This is the folder of the bus itself. Choose the folder of your project.');
       const saved = has && option('--to') ? backup(root, option('--to')) : undefined;
       await workspaceBus().installOverlay(root);
+      note();
       return say({ ...status(root), backup: saved });
     }
     case 'start': {
       const seat = option('--console') ?? 'claude', brains = option('--brains') || 'none';
       const out = node('scripts/bus-up.js', ['--root', root, '--console', seat, '--brains', brains], root);
+      note();
       return say({ ...status(root), out });
     }
     // The click in the window is the owner's word, so it also counts while a seat still has unread mail.
@@ -86,10 +94,12 @@ async function main() {
       mustHave(); stop();
       const saved = option('--to') ? backup(root, option('--to')) : undefined;
       const bus = workspaceBus();
+      let made = [];
+      try { made = JSON.parse(fs.readFileSync(MADE, 'utf8')).filter((name) => name === 'tmp' || name === 'docs'); } catch { /* the bus found both there */ }
       // A bus that was only ever started by command has no list of its files yet. Setting it up writes that list.
       if (!fs.existsSync(path.join(root, '.ai-bus', 'install-state.json'))) await bus.installOverlay(root);
       await bus.remove(root);
-      for (const name of ['tmp', 'docs']) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
+      for (const name of made) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
       return say({ state: 'none', backup: saved });
     }
     default: throw new Error('usage: bus-tool.js <status|add|update|remove|backup|start|pause|resume|stop> --root PROJECT');

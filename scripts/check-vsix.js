@@ -46,7 +46,10 @@ const REQUIRED = [
   { prefix: 'extension/dist/reward-accounts.js', why: 'virtual reward and talent runtime' },
   { prefix: 'extension/dist/talent-directory.js', why: 'virtual reward and talent runtime' },
   { prefix: 'extension/dist/talent-playbooks.js', why: 'transferable specialist playbooks' },
-  { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
+  { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' },
+  // 0.11.0 went out without bus-down.js, which the guide tells people to use. So every script the extension copies is asked for.
+  ...[...new Set(fs.readFileSync(path.join(__dirname, '..', 'src', 'bus.ts'), 'utf8').match(/scripts\/[\w-]+\.js/g))]
+    .map((file) => ({ prefix: `extension/${file}`, why: 'the extension copies it into projects' }))
 ];
 
 /** Everything listed in a zip's central directory. Throws if the file is not a zip. */

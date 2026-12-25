@@ -37,55 +37,95 @@ function folderProblem(busDir) {
   return fs.readdirSync(text).length ? 'This folder already holds other files. Choose an empty or new folder.' : '';
 }
 
-/** Copies the packed bus into its folder. All new files first get other names, so that a full disk leaves the old version whole. */
-function installBus(payload, busDir, version) {
+const isLink = (file) => Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+/** The full path of a listed file, or null if it would lead out of the bus's folder, also through a folder that was turned into a link. */
+function inside(busDir, rel) {
+  const base = path.resolve(busDir), full = path.resolve(base, rel), way = path.relative(base, full);
+  if (!way || way.startsWith('..') || path.isAbsolute(way)) return null;
+  for (let dir = full; dir.length > base.length; dir = path.dirname(dir)) if (isLink(dir)) return null;
+  return full;
+}
+// During an update a file may have its old or its new content, so the list can hold both.
+const listed = (list, rel) => [list?.files[rel] ?? []].flat();
+const untouched = (list, rel, full) => fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() && listed(list, rel).includes(hash(full));
+
+/**
+ * Puts the packed files into the bus's folder. sources: [[folder, 'prefix/']], keep: a prefix whose files stay as they are.
+ * Everything is copied and compared first. Then the files change places, and if one of them can't, all of them go back.
+ * A file that the user changed or put there is moved to "Kept files", never overwritten.
+ */
+function installBus(sources, busDir, version, keep = '') {
   const problem = folderProblem(busDir);
   if (problem) throw new Error(problem);
-  const names = walk(payload), before = readList(busDir), ready = [], list = {};
-  const write = (files) => fs.writeFileSync(path.join(busDir, LIST), JSON.stringify({ product: 'portable-ai-bus', version, files }, null, 1));
+  if (isLink(busDir)) throw new Error('This folder is a link to another place. Choose the real folder.');
+  const before = readList(busDir), names = sources.flatMap(([dir, prefix]) => walk(dir).map((rel) => [prefix + rel, path.join(dir, rel)]));
+  const made = !fs.existsSync(busDir), next = {}, moved = [], kept = [];
+  fs.mkdirSync(busDir, { recursive: true });
+  const work = fs.mkdtempSync(path.join(busDir, 'setup-work-')), fresh = path.join(work, 'new'), old = path.join(work, 'old');
+  const write = (files, v = version) => { const tmp = path.join(work, LIST); fs.writeFileSync(tmp, JSON.stringify({ product: 'portable-ai-bus', version: v, files }, null, 1)); fs.renameSync(tmp, path.join(busDir, LIST)); };
+  const move = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); moved.push([from, to]); };
   try {
-    for (const rel of names) {
-      const to = path.join(busDir, rel), tmp = `${to}.setup-new`;
+    for (const [rel, from] of names) {
+      if (!inside(busDir, rel)) throw new Error(`${rel} would lead out of this folder, because a part of the way is a link.`);
+      const to = path.join(fresh, rel);
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      ready.push([tmp, to]);
-      fs.copyFileSync(path.join(payload, rel), tmp);
-      list[rel] = hash(path.join(payload, rel));
-      if (hash(tmp) !== list[rel]) throw new Error(`The copy of ${rel} is damaged.`);
+      fs.copyFileSync(from, to);
+      next[rel] = hash(from);
+      if (hash(to) !== next[rel]) throw new Error(`The copy of ${rel} is damaged.`);
     }
-    // The list first: whatever happens from here on, every file has an owner.
-    write({ ...(before?.files ?? {}), ...list });
+    if (before && keep) for (const rel of Object.keys(before.files)) if (rel.startsWith(keep) && !next[rel]) next[rel] = before.files[rel];
+    // Written first, so that every file has an owner even if the computer goes off in the next moment.
+    if (before) write(Object.fromEntries([...new Set([...Object.keys(before.files), ...Object.keys(next)])].map((rel) => [rel, [...new Set([...listed(before, rel), next[rel]].flat().filter(Boolean))]])));
+    const stamp = path.join('Kept files', new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
+    for (const rel of new Set([...Object.keys(before?.files ?? {}), ...names.map(([n]) => n)])) {
+      if (keep && rel.startsWith(keep)) continue;
+      const full = inside(busDir, rel);
+      if (full && fs.lstatSync(full, { throwIfNoEntry: false })) {
+        const mine = untouched(before, rel, full), same = !mine && next[rel] && fs.lstatSync(full).isFile() && hash(full) === next[rel];
+        // A file of the user's that this version no longer has simply stays where it is.
+        if (!mine && !next[rel]) continue;
+        if (!mine && !same) { move(full, path.join(busDir, stamp, rel)); kept.push(rel); } else move(full, path.join(old, rel));
+      }
+      if (next[rel] && fs.existsSync(path.join(fresh, rel))) move(path.join(fresh, rel), path.join(busDir, rel));
+    }
+    write(next);
   } catch (error) {
-    for (const [tmp] of ready) fs.rmSync(tmp, { force: true });
-    if (!before) prune(busDir);
-    throw error.code === 'ENOSPC' ? new Error('The drive is full. Nothing was changed.') : error;
+    for (const [from, to] of moved.reverse()) { fs.mkdirSync(path.dirname(from), { recursive: true }); fs.renameSync(to, from); }
+    if (before) write(before.files, before.version); else fs.rmSync(path.join(busDir, LIST), { force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+    prune(busDir, made);
+    if (error.code === 'ENOSPC') throw new Error('The drive is full. Nothing was changed.');
+    if (['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw new Error('A file of the bus is still in use, or this folder may not be changed. Nothing was changed. Close the programs that use the bus and try again.');
+    throw error;
   }
-  for (const [tmp, to] of ready) fs.renameSync(tmp, to);
-  for (const rel of Object.keys(before?.files ?? {})) if (!list[rel]) removeOne(busDir, rel);
-  write(list);
-  return { files: names.length };
-}
-
-function removeOne(busDir, rel) {
-  const base = path.resolve(busDir), full = path.resolve(base, rel), inside = path.relative(base, full);
-  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return;
-  // A folder that was turned into a link leads somewhere else, so nothing behind it is touched.
-  for (let dir = path.dirname(full); dir.length > base.length; dir = path.dirname(dir)) if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
-  fs.rmSync(full, { force: true });
+  try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* an old program file that is still open; it does no harm */ }
+  prune(busDir, false);
+  return { files: names.length, kept };
 }
 /** Takes away empty folders from the inside out. A folder with anything in it stays. */
-function prune(dir) {
+function prune(dir, self = true) {
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) prune(path.join(dir, entry.name));
-  try { fs.rmdirSync(dir); } catch { /* not empty */ }
+  if (self) try { fs.rmdirSync(dir); } catch { /* not empty */ }
 }
-/** Removes what is on the list. Returns what was left because somebody else put it there. */
-function removeBus(busDir) {
+/** Removes the files on the list that nobody changed. Returns what stays. keep: a prefix that something else removes. */
+function removeBus(busDir, keep = '') {
   const list = readList(busDir);
-  if (!list) throw new Error('This folder has no list of the bus\'s files, so nothing was removed.');
-  for (const rel of Object.keys(list.files)) removeOne(busDir, rel);
+  if (!list || isLink(busDir)) throw new Error('This folder has no list of the bus\'s files, so nothing was removed.');
+  const gone = [];
+  try {
+    for (const rel of Object.keys(list.files)) {
+      const full = keep && rel.startsWith(keep) ? null : inside(busDir, rel);
+      if (full && untouched(list, rel, full)) { fs.rmSync(full); gone.push(rel); }
+    }
+  } catch (error) {
+    // The rest stays on the list, so the same button works again once the file is free.
+    throw new Error(`${gone.length ? 'The bus is only partly removed' : 'Nothing was removed'}, because a file is still in use (${error.code}). Close the programs that use the bus and try again.`);
+  }
   fs.rmSync(path.join(busDir, LIST), { force: true });
+  for (const name of fs.readdirSync(busDir)) if (/^setup-work-\w{6}$/.test(name)) fs.rmSync(path.join(busDir, name), { recursive: true, force: true });
   prune(busDir);
-  return { left: fs.existsSync(busDir) ? walk(busDir).filter((file) => !file.startsWith('Setup/')) : [] };
+  return { left: fs.existsSync(busDir) ? walk(busDir).filter((file) => !(keep && file.startsWith(keep))) : [] };
 }
 const busVersion = (busDir) => readList(busDir)?.version ?? null;
 
