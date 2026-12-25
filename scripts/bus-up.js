@@ -186,13 +186,17 @@ if(checkOnly){
   process.exit(0);
 }
 // Before anything starts: with other settings the bus would only get half of what was asked for.
-const supervisors = processesForRoot(listNodeProcesses(), root)
-  .filter((item) => item.type === 'supervisor');
-const matchingSupervisors = supervisors.filter((item) =>
-  samePath(item.workdir, workdir)
-  && samePath(item.brain, brainFile)
-  && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','));
-if (supervisors.length > 0 && !(supervisors.length === 1 && matchingSupervisors.length === 1)) throw otherSettings();
+const running = processesForRoot(listNodeProcesses(), root);
+const supervisors = running.filter((item) => item.type === 'supervisor');
+const sameWorker = (item) => samePath(item.workdir, workdir) && samePath(item.brain, brainFile);
+const fits = {
+  harness: (item) => samePath(item.workdir, workdir),
+  supervisor: (item) => supervisors.length === 1 && sameWorker(item)
+    && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','),
+  brain: (item) => item.seat !== consoleSeat && (!brainSeats.includes(item.seat)
+    || (sameWorker(item) && running.filter((other) => other.type === 'brain' && other.seat === item.seat).length === 1))
+};
+if (running.some((item) => fits[item.type] && !fits[item.type](item))) throw otherSettings();
 
 function otherSettings() {
   const given = process.argv.slice(2);
@@ -249,25 +253,26 @@ function harnessAlive() {
   return true;
 }
 
-/** The server that VS Code runs inside itself: alive, but not one of the bus's own programs. */
-function otherServer() {
+/** Who holds the lock of this project's server. `own`: one of the bus's own programs, perhaps still starting. Otherwise it is VS Code. */
+function serverOwner() {
   let owner;
   try {
     owner = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', 'harness', 'server.lock'), 'utf8'));
   } catch { return undefined; }
   if (!Number.isSafeInteger(owner?.pid) || !require(path.join(DIST, 'lock-owner.js')).lockOwnerAlive(owner)) return undefined;
-  return processesForRoot(listNodeProcesses(), root).some((item) => item.type === 'harness' && item.pid === owner.pid) ? undefined : owner.pid;
+  return { pid: owner.pid, own: listNodeProcesses().some((item) => item.type === 'harness' && item.pid === owner.pid) };
 }
 
-const otherPid = otherServer();
+const serverLock = serverOwner();
 if (harnessAlive()) {
   log('harness      already serving');
-} else if (otherPid) {
-  throw new Error(`Another program (process ${otherPid}) already runs the server of this project. This is nearly always VS Code.\n`
+} else if (serverLock && !serverLock.own) {
+  throw new Error(`Another program (process ${serverLock.pid}) already runs the server of this project. This is nearly always VS Code.\n`
     + 'Stop it there: open the Command Palette and choose "Portable AI Bus: Stop Harness". Then run this command again.\n'
     + "If VS Code isn't open, restart the computer and try again.");
 } else {
-  launchHidden(
+  // Another start may have begun a moment ago: then its server only needs time, not a second one.
+  if (!serverLock) launchHidden(
     process.execPath,
     [path.join(DIST, 'harness.js'), 'serve', '--root', root, '--workdir', workdir, '--claim-repo', claimRepo, '--port', '0'],
     path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')

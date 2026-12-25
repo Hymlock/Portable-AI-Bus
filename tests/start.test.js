@@ -63,3 +63,35 @@ test('a synced folder gets a warning at the first start only, and no refusal', (
   for (const parts of [['Users', 'a', 'onedrive-tools', 'p'], ['Users', 'a', 'My Drivers', 'p']])
     assert.equal(onSyncedDrive(parts.join('\\')), false, parts.join('/'));
 });
+
+test('a worker with other settings is refused before anything starts, also without a supervisor', async (t) => {
+  const { base, root, up } = setup(t);
+  const dir = path.join(base, 'brain');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'cli.js'), 'console.log("up"); setInterval(() => {}, 1000);');
+  const child = spawn(process.execPath, [path.join(dir, 'cli.js'), '--root', root, '--workdir', root,
+    '--brain', path.join(base, 'other.js'), '--seat', 'grok'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise((resolve) => child.stdout.once('data', resolve));
+  const result = up();
+  assert.match(result.stderr, /already running in this project with other settings/);
+  assert.equal(fs.existsSync(path.join(root, '.ai-bus')), false, 'nothing was written');
+});
+
+test('a server that is just starting is waited for, not doubled and not called VS Code', async (t) => {
+  const { base, root, up, owner } = setup(t);
+  const dir = path.join(base, 'dist');
+  fs.mkdirSync(dir);
+  // The project is its working folder, and it takes the lock two seconds before it says where it answers.
+  fs.writeFileSync(path.join(dir, 'harness.js'), `const fs = require('fs');
+    setTimeout(() => fs.writeFileSync('.ai-bus/runtime/harness/endpoint.json', JSON.stringify({ pid: process.pid })), 3000);
+    console.log('up'); setInterval(() => {}, 1000);`);
+  const child = spawn(process.execPath, [path.join(dir, 'harness.js'), 'serve', '--root', '.', '--workdir', '.'],
+    { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => child.kill());
+  await new Promise((resolve) => child.stdout.once('data', resolve));
+  owner(child.pid);
+  const result = up('--brains', 'none');
+  assert.match(result.stdout, /harness      started/, result.stderr);
+  assert.doesNotMatch(result.stderr, /VS Code/);
+  assert.equal(fs.existsSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')), false, 'no second server');
+});

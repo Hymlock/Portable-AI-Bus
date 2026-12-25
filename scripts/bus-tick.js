@@ -53,7 +53,10 @@ const { recordBeat, heartbeatNotice } = require('./operator-heartbeat');
 
 /** The bus's own list of failures. Before the first compile there is none, and no worker either. */
 function failureKind(detail) {
-  try { return require('../dist/brain/chain').classifyFailure(detail ?? ''); } catch { return undefined; }
+  for (const compiled of ['../dist', '../bin']) {   // a project has its copy in .ai-bus/bin
+    try { return require(`${compiled}/brain/chain`).classifyFailure(detail ?? ''); } catch { /* the other place */ }
+  }
+  return undefined;
 }
 
 /** Courtesy kinds, matching the runner's `ackKinds` and the brain's `RECEIPT_KINDS`. */
