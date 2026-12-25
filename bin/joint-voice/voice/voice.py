@@ -61,23 +61,30 @@ PIPE = 'voice-bridge-' + hashlib.sha256(str(DIR).lower().encode()).hexdigest()[:
 def helper(): # is one running for this folder? It holds this name for as long as it lives (see bridge.mjs)
     try: return PIPE in os.listdir('//./pipe/')
     except OSError: return True # can't tell: not "off"
+def called(apps):
+    try: names = {a['app'].lower(): a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants']}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError): names = {} # the program's own name will do
+    return ' and '.join(names.get(a.lower(), a) for a in sorted(apps))
 def left_over(): # after a restart of the PC no guard is there any more, and Windows still remembers the mute. Only programs on the notes of a mute switch that is gone are opened.
     # Windows can't tell that mute from one the user made since then, so whatever was opened is said
     if not any((DIR / 'gate').glob('*.txt')): return ''
     try: apps = [l[7:] for l in look(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'helper' / 'gate.ps1'), '-Dir', str(DIR / 'gate'), '-Restore'], 15).splitlines() if l.startswith('opened ')]
     except (subprocess.TimeoutExpired, OSError): return ''
-    try: names = {a['app'].lower(): a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants']}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError): names = {} # the program's own name will do
-    return apps and f" The sound of {' and '.join(names.get(a.lower(), a) for a in apps)} was still off from an earlier run and is on again. If you had muted it yourself, mute it once more." or ''
+    return apps and f" The sound of {called(apps)} was still off from an earlier run and is on again. If you had muted it yourself, mute it once more." or ''
+def noted(): # the programs on the notes, and those with a mute that was never confirmed: after a restart these are left alone
+    try: rows = [l.split('\t') for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines()]; left = {r[1] for r in rows if r[0] == 'mine'}; return left, {r[1] for r in rows if r[0] in ('tried', 'unsure')} - left
+    except (OSError, ValueError, IndexError): return {'?'}, set()
+def still(): # said when it is turned on: a program that isn't back yet is opened later, when nothing can be said any more
+    left, unsure = noted(); left.discard('?')
+    return (f" The sound of {called(left)} was still off from an earlier run. It comes back by itself with the program. If you had muted it yourself, mute it once more then." if left else '') + (' ' + check(unsure) if unsure else '')
+def check(apps): return f"Please check {called(apps)} in the Windows volume mixer: it may still be muted."
 def closed(): # what the mute switch still has on its notes: programs that are not yet seen open again
     for _ in range(40):
-        try: rows = [l.split('\t') for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines()]; left = {r[1] for r in rows if r[0] == 'mine'}; unsure = {r[1] for r in rows if r[0] == 'tried'} - left # tried: a mute that was never confirmed, so after a restart it is left alone
-        except (OSError, ValueError, IndexError): left = {'?'}; unsure = set()
+        left, unsure = noted()
         if not left and not unsure: return ''
         time.sleep(.1)
-    check = f"Please check {', '.join(sorted(unsure))} in the Windows volume mixer: it may still be muted."
-    if not left: return check
-    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.' + (' ' + check if unsure else '')
+    if not left: return check(unsure)
+    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.' + (' ' + check(unsure) if unsure else '')
 def touch(p):
     try: p.write_text('')
     except OSError: pass
@@ -162,7 +169,7 @@ def run(c):
     if not mine: return write(answer(args.id), 'failed', 'Joint voice is already on or starting.')
     for f in DIR.glob('answer-*'): f.unlink(missing_ok=True) # left over from a command that was stopped
     mine.truncate(0); mine.write(f'{os.getpid()} {process(os.getpid())}'); mine.flush()
-    opened = left_over()
+    opened = left_over(); later = still()
     with Log() as log:
         def note(*x): print(time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time() * 1000), *x, file=log)
         lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 0), ('quietMinutes', 60), ('warnMinutes', 2)))
@@ -178,7 +185,7 @@ def run(c):
         while h.poll() is None:
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:
-                if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.' + opened); play('on', chime.START, 2)
+                if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.' + opened + later); play('on', chime.START, 2)
                 if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed']['to'], turn, note, notes)
                 if x.get('warned') and x['warned'] != warned: warned = x['warned']; note('warning'); play('warn', chime.WARN)
             if CANCEL.exists(): touch(STOP)
