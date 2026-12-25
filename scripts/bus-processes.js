@@ -170,7 +170,7 @@ const JOINT_VOICE_FILES = [
   'voice/voice.py'
 ];
 
-function bootstrapCoordinationRoot(repo, root) {
+function bootstrapCoordinationRoot(repo, root, outdated = []) {
   const busDir = path.join(root, '.ai-bus');
   const created = [];
   // A new bus folder is private: it holds messages and logs. An existing one keeps its rights.
@@ -235,6 +235,7 @@ function bootstrapCoordinationRoot(repo, root) {
           created.push(destination);
         }
       }
+      else if (!fs.readFileSync(destination).equals(fs.readFileSync(source))) outdated.push(destination);
       continue;
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });

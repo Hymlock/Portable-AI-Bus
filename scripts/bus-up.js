@@ -174,7 +174,9 @@ if(checkOnly){
 // --- 1. runtime kit and seats ----------------------------------------------------
 
 const stagedRepo = path.basename(REPO).toLowerCase() === '.ai-bus';
-const created = stagedRepo ? [] : bootstrapCoordinationRoot(REPO, root);
+const outdated = [];
+const created = stagedRepo ? [] : bootstrapCoordinationRoot(REPO, root, outdated);
+if (outdated.length) log(`note         ${outdated.length} command(s) in .ai-bus/bin are from another version. Run scripts/install-bin.js to update them.`);
 if (created.length) log(`bootstrap    installed ${created.length} missing coordination asset(s)`);
 // A busy three-seat engagement crossed 535 rounds in one evening. 550 looked generous when it
 // was chosen, but in practice it was a silent shutdown scheduled fifteen messages later.
