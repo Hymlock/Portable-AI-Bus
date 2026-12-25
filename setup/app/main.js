@@ -48,7 +48,7 @@ async function nodePath() {
 }
 async function busTool(command, root, ...rest) {
   const { bus } = read(), tool = path.join(bus, 'setup', 'app', 'bus-tool.js');
-  if (!bus || !fs.existsSync(tool)) throw new Error('The bus is not installed on this computer.');
+  if (!bus || !fs.existsSync(tool)) throw new Error(bus && files.busVersion(bus) ? 'The bus isn\'t complete. Open the setup file that you downloaded and choose "Repair".' : 'The bus is not installed on this computer.');
   let out;
   try { out = await run(await nodePath(), [tool, command, '--root', root, '--bus', bus, ...rest], { timeout: 240_000 }); } catch (error) { if (!error.out) throw error; out = error.out; }
   const answer = JSON.parse(out.trim().split('\n').at(-1));

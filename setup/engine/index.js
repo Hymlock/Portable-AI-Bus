@@ -16,7 +16,7 @@ function readReport(text){
 const {models,lookup,directory,download,checkedFile,partOf,dropPart}=require('./downloads');
 const {locked,ours,removeFiles,same}=require('./receipts');
 const {change,fail}=require('./packages');
-const {installTree,clear,connected}=require('./private');
+const {installTree,settle,clear,connected}=require('./private');
 const nameOf=id=>items.get(id)?.name||lookup(id)?.name||id;
 function errorResult(id,e,o){
   if(e.skip)return result(id,'skipped',e.message);
@@ -44,6 +44,7 @@ async function verify(ids,o={}){
     return result(id,ok?'already':'failed',ok?'Found on this computer.':'It wasn\'t found on this computer.');
   }));
 }
+const all=tx=>Object.values(tx.state.tools).flat();
 async function batch(ids,o,action){
   return locked(o,async tx=>{
     const out=[],waiting=Object.entries(tx.state.tools).flatMap(([id,list])=>list.filter(r=>r.kind==='pending').map(r=>[id,r]));
@@ -53,6 +54,8 @@ async function batch(ids,o,action){
       for(const [,r] of waiting)if(have[r.key])Object.assign(r,{kind:'package',path:have[r.key].path,version:have[r.key].version,how:have[r.key].how});
       tx.save();
     }
+    // A power cut came right before the last step.
+    for(const r of all(tx).filter(r=>r.from))try{await settle(r,o);tx.save()}catch{/* it is said when its turn comes */}
     for(const id of ids){
       const report=(phase,done=0,total=1)=>o.on?.({id,phase,done,total});
       try{
@@ -66,7 +69,6 @@ async function batch(ids,o,action){
     return out;
   });
 }
-const all=tx=>Object.values(tx.state.tools).flat();
 async function installModel(id,model,tx,o,progress){
   const root=directory(o.modelDir),total=model.files.reduce((s,f)=>s+f.bytes,0);
   let done=0,added=false;
@@ -177,6 +179,7 @@ async function uninstall(ids,o={}){
           if(after&&(rec.key==='ext'||same(after.path||'.',rec.path||'.')))fail(tool+' is still there. Its own uninstaller stopped.');
         }
       }else if(rec.kind==='tree'||rec.kind==='model'){
+        if(rec.from)await settle(rec,o);
         const ref=rec.kind==='model'&&all(tx).find(r=>r.kind==='reference'&&same(r.file,rec.file));
         if(ref)Object.assign(ref,rec);
         else for(const file of await removeFiles(rec))kept.push(file+', because it holds files that setup didn\'t put there');

@@ -131,3 +131,14 @@ test('a cut-off removal shows, an older setup file is refused, and a full drive 
   assert.ok(files.halfDone(bus));
   assert.deepStrictEqual(files.removeBus(bus).left, []);
 });
+
+test('two updates in the same second keep both changed files', only, (t) => {
+  const { v1, v2, bus } = place(t), { toISOString } = Date.prototype;
+  Date.prototype.toISOString = () => '2026-01-02T03:04:05.000Z';
+  try {
+    files.installBus(v1, bus, '1.0.0');
+    put(bus, { 'a.txt': 'first' }); files.installBus(v2, bus, '2.0.0');
+    put(bus, { 'a.txt': 'second' }); files.installBus(v2, bus, '3.0.0');
+  } finally { Date.prototype.toISOString = toISOString; }
+  assert.deepStrictEqual(files.walk(path.join(bus, 'Kept files')).map((f) => read(path.join(bus, 'Kept files'), f)).sort(), ['first', 'second']);
+});

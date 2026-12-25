@@ -60,6 +60,24 @@ function connected(have,modelDir){
   try{return fs.readFileSync(path.join(path.dirname(have.path),'extra_model_paths.yaml'),'utf8').includes(JSON.stringify(modelDir))}catch{return false}
 }
 const place=(key,o,pc)=>key==='hear'?path.join(pc.have.voice.path,'models'):key==='comfy'?path.join(directory(o.modelDir),'PAB-ComfyUI'):path.join(folder(o),key);
+/**
+ * ComfyUI and the C++ libraries are put together under a name of their own and get their real name when they are complete.
+ * So nothing that somebody saves in the finished folder is ever taken for setup's. Joint voice can't be moved, and lies in setup's own data folder.
+ */
+const STAGED=['comfy','sky','vcpkg'],workName=id=>'PAB-'+id.slice(0,7);
+/** Gives a complete tool its real name. The note of it is already written. */
+async function settle(rec,o){
+  for(let n=0;fs.lstatSync(rec.from,{throwIfNoEntry:false});n++){
+    try{fs.rmdirSync(rec.root)}catch{/* it isn't there */}
+    if(fs.lstatSync(rec.root,{throwIfNoEntry:false}))fail('There are already files in '+rec.root+', and setup leaves them alone. Move this folder away, then try again.');
+    try{fs.renameSync(rec.from,rec.root)}catch(e){
+      // A virus scanner often looks at new files first.
+      if(n>=20)fail('Setup can\'t finish '+rec.root+', because a file in '+rec.from+' is in use. Close other programs, then try again.');
+      await new Promise(r=>setTimeout(r,o.pause??1000));
+    }
+  }
+  delete rec.from;
+}
 /** While setup works in a folder, this file shows since when and until when. It lies beside setup's own list. */
 const beat=(rec,o)=>path.join(folder(o),'making-'+rec.id+'.time');
 /**
@@ -67,7 +85,7 @@ const beat=(rec,o)=>path.join(folder(o),'making-'+rec.id+'.time');
  * Whatever got there or changed after setup stopped isn't setup's and stays. Returns what stays.
  */
 async function clear(rec,o){
-  const base=folder(o),fine=rec.key==='comfy'?path.basename(rec.root)==='PAB-ComfyUI':[...['voice','sky','vcpkg'].map(k=>path.join(base,k)),path.join(base,'voice','models')].some(p=>same(p,rec.root));
+  const base=folder(o),fine=STAGED.includes(rec.key)?path.basename(rec.root)===workName(String(rec.id)):[path.join(base,'voice'),path.join(base,'voice','models')].some(p=>same(p,rec.root));
   const st=fs.lstatSync(rec.root,{throwIfNoEntry:false}),sign=/^[0-9a-f-]{36}$/.test(rec.id)&&beat(rec,o);
   if(!st){if(sign)gone(sign);return []}
   if(!fine||!sign||!st.isDirectory()||st.isSymbolicLink())fail('Setup can\'t tell whether everything in '+rec.root+' is its own, so it left this folder alone. Remove it yourself if you don\'t need it.');
@@ -104,17 +122,18 @@ async function installTree(key,pc,o,progress,tx,id){
     const space=fs.statfsSync(parent);
     if(space.bavail*space.bsize<10e9)fail('ComfyUI needs about 10 GB on drive '+root.slice(0,2)+' while it is set up. Make room or choose another drive.');
   }
-  for(const [other,list] of Object.entries(tx.state.tools))for(const old of list.filter(r=>r.kind==='making'&&same(r.root,root))){await clear(old,o);tx.drop(other,old)}
+  for(const [other,list] of Object.entries(tx.state.tools))for(const old of list.filter(r=>r.kind==='making'&&r.key===key)){await clear(old,o);tx.drop(other,old)}
   if(fs.lstatSync(root,{throwIfNoEntry:false})){
     let empty=false;try{empty=!fs.readdirSync(root).length}catch{}
     if(!empty)fail('There are already files in '+root+', and setup leaves them alone. Move this folder away, then try again.');
   }
   // Noted before the folder exists, so that a power cut leaves nothing that setup doesn't know.
-  const making={kind:'making',key,root,id:randomUUID()},sign=beat(making,o);
+  const id0=randomUUID(),work=STAGED.includes(key)?path.join(parent,workName(id0)):root,making={kind:'making',key,root:work,id:id0},sign=beat(making,o);
   fs.writeFileSync(sign,'',{flag:'wx'});
   const rec=tx.record(id,making),clock=setInterval(()=>{const now=new Date();fs.utimes(sign,now,now,()=>{})},1000);
   try{
-    directory(root);
+    if(work!==root&&fs.lstatSync(work,{throwIfNoEntry:false}))fail('Try again.');
+    directory(work);
     if(key==='voice'){
       await invoke(pc,o,pc.have.python.path,['-m','venv',root]);
       const python=path.join(root,'Scripts/python.exe');
@@ -129,15 +148,18 @@ async function installTree(key,pc,o,progress,tx,id){
         await download({to,bytes,sha256,url:'https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c/'+to},root,o,n=>progress(done+n,total));
         done+=bytes;
       }
-    }else if(key==='comfy')await comfy(root,pc,o,progress);
-    else if(key==='sky')await checkout(pc,o,root,'CharmedBaryon/CommonLibSSE-NG','b93280e832f263dbef44e44cbe2936622a02f91a');
+    }else if(key==='comfy')await comfy(work,pc,o,progress);
+    else if(key==='sky')await checkout(pc,o,work,'CharmedBaryon/CommonLibSSE-NG','b93280e832f263dbef44e44cbe2936622a02f91a');
     else if(key==='vcpkg'){
-      await checkout(pc,o,root,'microsoft/vcpkg','93b43bed9b476f9a4d0b49137cb3f419073f2dfe');
+      await checkout(pc,o,work,'microsoft/vcpkg','93b43bed9b476f9a4d0b49137cb3f419073f2dfe');
       // What bootstrap-vcpkg.bat does, but without a command line that trips over an & in the user's name.
-      await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'scripts/bootstrap.ps1'),'-disableMetrics']);
+      await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(work,'scripts/bootstrap.ps1'),'-disableMetrics']);
     }
-    const done=await snapshot(root);
-    clearInterval(clock);delete rec.id;Object.assign(rec,done,{key});tx.save();gone(sign);
+    const done=await snapshot(work);
+    clearInterval(clock);
+    if(fs.existsSync(root)&&work!==root&&fs.readdirSync(root).length)fail('There are already files in '+root+', and setup leaves them alone. Move this folder away, then try again.');
+    delete rec.id;Object.assign(rec,done,{key,root},work===root?{}:{from:work});tx.save();gone(sign);
+    if(rec.from){await settle(rec,o);tx.save()}
   }catch(e){
     // Half a tool is no use. The next try starts afresh.
     clearInterval(clock);
@@ -147,4 +169,4 @@ async function installTree(key,pc,o,progress,tx,id){
     throw e;
   }
 }
-module.exports={installTree,clear,connected,edition};
+module.exports={installTree,settle,clear,connected,edition};

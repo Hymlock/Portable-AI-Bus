@@ -292,3 +292,27 @@ test('a removal survives missing files, keeps changed ones and Python, and Git w
   fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools:{git:[{kind:'package',key:'git',method:'winget',path:p['git.exe'].path,version:'1',how:'PATH'}]}}));
   assert.match((await api.uninstall(['git'],o))[0].reason,/vcpkg/);
 });
+test('a kit is put together under another name, so nothing in the finished folder is taken for setup\'s',async t=>{
+  const o=fixture(t),p=o.inventory.paths,root=path.join(o.stateDir,'sky'),mine=path.join(root,'mine.txt');
+  p['git.exe']={path:file(path.join(o.stateDir,'git.exe')),version:'1'};
+  const list=()=>JSON.parse(fs.readFileSync(path.join(o.stateDir,'installed.json'),'utf8')).tools;
+  o.run=async(cmd,args)=>{
+    if(args.includes('checkout')){assert.match(path.basename(args[1]),/^PAB-[0-9a-f]{7}$/);file(path.join(args[1],'include/RE/Skyrim.h'));file(mine)}
+    return {code:0};
+  };
+  // Somebody made a folder of the real name in the meantime.
+  assert.match((await api.install(['sky'],o))[0].reason,/already files/);
+  assert.deepEqual(fs.readdirSync(root),['mine.txt']);
+  assert.equal(fs.readdirSync(o.stateDir).filter(n=>n.startsWith('PAB-')||n.startsWith('making-')).length,0);
+  fs.unlinkSync(mine);
+  const run=o.run;o.run=async(...a)=>{const r=await run(...a);if(fs.existsSync(mine))fs.unlinkSync(mine);return r};
+  assert.equal((await api.install(['sky'],o))[0].status,'installed');
+  assert.equal(list().sky[0].from,undefined);
+  // A power cut before the new name: the next start gives it.
+  const tools=list();fs.renameSync(root,path.join(o.stateDir,'PAB-1234567'));tools.sky[0].from=path.join(o.stateDir,'PAB-1234567');
+  fs.writeFileSync(path.join(o.stateDir,'installed.json'),JSON.stringify({format:1,tools}));
+  assert.equal((await api.install(['sky'],o))[0].status,'already');
+  file(mine);
+  assert.equal((await api.uninstall(['sky'],o))[0].kept.length,1);
+  assert.deepEqual(fs.readdirSync(root),['mine.txt']);
+});

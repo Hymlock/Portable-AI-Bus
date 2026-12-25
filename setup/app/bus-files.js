@@ -89,7 +89,10 @@ function installBus(sources, busDir, version, keep = '') {
   // Named on the list before it exists, so that a run that was cut off never leaves a nameless folder.
   const work = path.join(busDir, `setup-work-${randomBytes(3).toString('hex')}`), fresh = path.join(work, 'new'), old = path.join(work, 'old');
   const move = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); moved.push([from, to]); };
-  const stamp = path.join('Kept files', new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
+  // Two updates can fall into the same second, and neither may replace what the other one kept.
+  const day = path.join('Kept files', new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
+  let stamp = day;
+  for (let n = 2; fs.existsSync(path.join(busDir, stamp)); n++) stamp = `${day}-${n}`;
   try {
     writeList(busDir, { version: '0.0.0', files: {}, ...before, changing: true, to: version, work: path.basename(work) });
     fs.mkdirSync(work);

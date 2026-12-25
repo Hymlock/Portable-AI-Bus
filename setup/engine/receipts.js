@@ -9,7 +9,7 @@ const text=x=>typeof x==='string'&&x.length>0,place=x=>text(x)&&path.isAbsolute(
 const FITS={
   part:r=>place(r.file),reference:r=>place(r.file),model:r=>place(r.file)&&/^[0-9a-f]{64}$/.test(r.sha256)&&Number.isInteger(r.bytes),
   making:r=>place(r.root)&&text(r.key),pending:r=>text(r.key),package:r=>text(r.key),
-  tree:r=>place(r.root)&&Array.isArray(r.files)&&r.files.every(f=>text(f?.name)&&text(f.sha256))&&(!r.dirs||Array.isArray(r.dirs)&&r.dirs.every(text))
+  tree:r=>place(r.root)&&Array.isArray(r.files)&&r.files.every(f=>text(f?.name)&&text(f.sha256))&&(!r.from||place(r.from))&&(!r.dirs||Array.isArray(r.dirs)&&r.dirs.every(text))
 };
 /** The list, and whether something in it can't be used. */
 function load(o){
