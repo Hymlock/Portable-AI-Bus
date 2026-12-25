@@ -27,11 +27,16 @@ export function offPhrase(text, phrases, assistants) {
   const s = sentences(text), rest = i => s.slice(i).join(' '); if (isPhrase(rest(0), phrases, assistants)) return true;
   const i = s.findIndex((_, i) => i && isPhrase(rest(i), phrases.slice(0, 1), assistants)); return i > 0 && !rest(i).includes('?') && !NOT.test(s[i - 1]);
 }
-// Only for a line that has become too long to be understood as a whole (see ear.py). There the phrase counts in the middle too, as a sentence of its own that isn't taken back.
-// The line comes in pieces that overlap, and two in a row must have it: a piece may begin or end in the middle of a sentence, and "Don't / end joint voice" is no order.
+// Only for a line that has become too long to be understood as a whole (see ear.py). There the phrase can count in the middle too, as a sentence of its own that isn't taken back. But said once, it may just be talked about, so it must be said twice within a minute.
+// The line comes in pieces that overlap. A piece may begin or end in the middle of a sentence ("Don't / end joint voice"), so two in a row must have the phrase. One that was said once is in no more than three in a row, so it is a second time when one piece has it twice, or when it is there again three pieces later.
 export class LongLine {
-  constructor(phrases, assistants) { Object.assign(this, { phrases, assistants }); }
-  piece({ line, k, text }) { const s = sentences(text), hit = s.some((x, i) => isPhrase(x, this.phrases, this.assistants) && !x.includes('?') && !NOT.test(s[i - 1] ?? '') && !BACK.test(s[i + 1] ?? '')), last = this.last; this.last = { line, k, hit }; return hit && !!last?.hit && last.line === line && last.k === k - 1; }
+  constructor(phrases, assistants) { Object.assign(this, { phrases, assistants, line: null, had: [] }); }
+  piece({ line, k, text }) {
+    if (line !== this.line) { this.line = line; this.had = []; }
+    const s = sentences(text), n = this.had[k] = s.filter((x, i) => isPhrase(x, this.phrases, this.assistants) && !x.includes('?') && !NOT.test(s[i - 1] ?? '') && !BACK.test(s[i + 1] ?? '')).length, before = this.had[k - 1] ?? 0;
+    if (!n || !before) return false; if (n > 1 || before > 1) return true;
+    for (let i = Math.max(1, k - 12); i <= k - 3; i++) if (this.had[i] && this.had[i - 1]) return true; return false;
+  }
 }
 // Why the recognizer ended, from what it wrote last. No ". " inside a reason: voice.py takes it up to there.
 const CAUSES = [

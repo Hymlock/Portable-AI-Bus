@@ -10,7 +10,7 @@ from ctypes import wintypes as W
 for k in ('SystemRoot', 'windir'): # a bus may start this with only a few of Windows' own settings
     if not os.environ.get(k): b = ctypes.create_unicode_buffer(260); ctypes.windll.kernel32.GetWindowsDirectoryW(b, 260); os.environ[k] = b.value
 NO_WINDOW, NEW_GROUP, BREAKAWAY, PAUSED = 0x08000000, 0x200, 0x01000000, 4; PLAIN = re.compile(r'[\w.+() -]{1,80}')
-ap = argparse.ArgumentParser(); ap.add_argument('cmd', choices=['on', 'off', 'status', 'run']); ap.add_argument('--config', default=str(HERE / 'settings.json')); ap.add_argument('--dir'); ap.add_argument('--practice', help='a sound file in place of the microphone; no notes are sent then, only written down'); ap.add_argument('--id', default=''); ap.add_argument('--began', type=float, help='when the command "on" was given, in ms since 1970'); args = ap.parse_args()
+ap = argparse.ArgumentParser(); ap.add_argument('cmd', choices=['on', 'off', 'status', 'run']); ap.add_argument('--config', default=str(HERE / 'settings.json')); ap.add_argument('--dir'); ap.add_argument('--practice', help='a sound file in place of the microphone; no notes are sent then, only written down'); ap.add_argument('--id', default=''); ap.add_argument('--seen', help='the word in the file "cancel" when the command "on" was given'); ap.add_argument('--began', help='no longer used'); args = ap.parse_args()
 DIR = pathlib.Path(args.dir or pathlib.Path(args.config).resolve().parent / 'state').resolve() # next to the settings, so everyone who uses the same settings means the same helper
 STATUS, LAST, LOG, LOCK, CANCEL, STOP = (DIR / n for n in ('status.json', 'last.json', 'last.txt', 'voice.lock', 'cancel', 'stop')); answer = lambda me: DIR / f'answer-{me}.json'
 
@@ -89,24 +89,26 @@ def closed(): # what the mute switch still has on its notes: programs that are n
         time.sleep(.1)
     if not left: return check(unsure)
     return 'Not yet opened: ' + ', '.join(sorted(left)) + '. Open that program, check that its speaker is connected, and then turn joint voice off once more.' + (' ' + check(unsure) if unsure else '')
-def touch(p):
-    try: p.write_text(''); os.utime(p)
+def touch(p): # asks to stop: every request is a new word
+    try: p.write_text(uuid.uuid4().hex)
     except OSError: pass
 def upper(t): return t[:1].upper() + t[1:]
 
-def cancelled(): # every "off" since the command "on" was given counts. The file is never deleted: a newer one could be lost that way. If the PC's clock was changed, one that is new since the first look counts all the same, and an old one with a time in the future doesn't
-    if args.began is None: args.began = (int(process(os.getpid()) or 116444736000000000) - 116444736000000000) / 10000 # when this program started
-    try: at = CANCEL.stat().st_mtime_ns / 1e6
-    except OSError: at = None
-    if not hasattr(args, 'before'): args.before = at
-    return at is not None and (at != args.before or args.began <= at < time.time() * 1000 + 5000)
+def cancelled(): # every "off" since the command "on" was given counts. No time of day is compared, because the PC's clock can be changed: --seen is the word that lay there then, and any other one is new. Older versions write no word, only the file: that shows in its own time, which is only ever compared with itself
+    for _ in range(20): # never deleted: a newer request could be lost that way
+        try: now = (CANCEL.read_text('utf-8', 'replace').strip(), CANCEL.stat().st_mtime_ns); break
+        except FileNotFoundError: now = None; break
+        except OSError: now = ('?', 0); time.sleep(.02) # it is being written
+    if not hasattr(args, 'first'): args.first = now
+    if args.seen is None: args.seen = now[0] if now else ''
+    return now is not None and (now[0] != args.seen or now != args.first)
 def live(): # the status of the helper that is on now. After a crash an old one can still lie there while a new helper starts
     x = read(STATUS) or {}; return x if x.get('until') and x.get('pid') and x.get('born') and process(x['pid']) == str(x['born']) else {}
 def on(c):
     if held(): return 0, 'Joint voice is already on.' if live() else 'Joint voice is still starting or stopping.'
     if others(): return 1, 'Joint voice did not start. ' + ANOTHER
     if cancelled(): return 1, 'Joint voice did not start: it was turned off while starting.'
-    me = uuid.uuid4().hex; cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), 'run', '--config', os.path.abspath(args.config), '--dir', str(DIR), '--id', me, '--began', str(args.began)] + (['--practice', args.practice] if args.practice else []); k = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    me = uuid.uuid4().hex; cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), 'run', '--config', os.path.abspath(args.config), '--dir', str(DIR), '--id', me, '--seen', args.seen] + (['--practice', args.practice] if args.practice else []); k = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     try: p = start(cmd, NEW_GROUP | BREAKAWAY, **k); inside = '' # so that it outlives the program that ran this command
     except OSError: p = start(cmd, NEW_GROUP, **k); inside = ' It could not be started on its own, so it may end together with the program that turned it on.'
     t = time.monotonic()
@@ -181,7 +183,7 @@ class Log: # times and turns only, never words. At most two files of this size, 
     def __enter__(self): return self
     def __exit__(self, *x): self.f.close()
 def run(c):
-    mine = lock(); cancelled() # the first look
+    mine = lock()
     if not mine: return write(answer(args.id), 'failed', 'Joint voice is already on or starting.')
     for f in DIR.glob('answer-*'): f.unlink(missing_ok=True) # left over from a command that was stopped
     mine.truncate(0); mine.write(f'{os.getpid()} {process(os.getpid())}'); mine.flush()
@@ -192,7 +194,7 @@ def run(c):
         why = 'the time limits in the settings are out of range' if not (0 <= full <= 28800 and 0 < idle <= 28800 and 0 <= warn <= 28800) else ready(c)
         full = full or 10 * 365 * 86400 # minutes 0: no limit while it is used; the quiet time still ends it, and the watchdog ends it if the helper hangs
         if why: note('not started:', why); mine.close(); return write(answer(args.id), 'failed', f'Joint voice did not start: {why}.{opened}')
-        cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--began', str(args.began), '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
+        cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--seen', args.seen, '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
         s = c.get('sounds', {}); said = collections.deque(maxlen=50); play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()
         h = start(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
         def drain():
@@ -280,7 +282,7 @@ def read_note_output(p, timeout=5, drain=.5):
             except subprocess.TimeoutExpired: pass
         p.stdout.close()
 if __name__ == '__main__':
-    try: DIR.mkdir(parents=True, exist_ok=True); code, text = off() if args.cmd == 'off' else status() if args.cmd == 'status' else on(settings()) if args.cmd == 'on' else (run(settings()), (0, ''))[1]
+    try: DIR.mkdir(parents=True, exist_ok=True); cancelled(); code, text = off() if args.cmd == 'off' else status() if args.cmd == 'status' else on(settings()) if args.cmd == 'on' else (run(settings()), (0, ''))[1]
     except No as x: code, text = 2, f'Joint voice is not ready: {x}.'
     if sys.stdout and text: print(upper(text), flush=True)
     sys.exit(code)
