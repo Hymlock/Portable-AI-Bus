@@ -210,14 +210,14 @@ If a question does come while you are away, the work waits. A good helper writes
 
 **End it for good.** Do these four things. The first one is the most important, and it works even if your computer is off.
 
-1. **Take the bus's access away.** On GitHub, open **Settings**, **Applications**, **Installed GitHub Apps**. Beside the bus's app, choose **Configure**, then **Uninstall**. From then on, the bus can neither send nor fetch anything there. If another project uses the same app, leave this step out, because it would end that connection too.
-2. **Close the private page,** the issue or pull request. The bus refuses a closed page, and the helper sees that it's over.
-3. **Take the helper's access away.** Remove its account from the repository. If it uses your own GitHub account, take the repository out of the helper's program instead, and delete the rule you gave it there.
+1. **Take the bus's access away.** On GitHub, open **Settings**, **Applications**, **Installed GitHub Apps**. Beside the bus's app, choose **Configure**, then **Uninstall**. From then on, the bus can neither send nor fetch anything there. If another project uses the same app, don't uninstall it, because that would end the other connection too. Under **Repository access**, take out only the repository with this private page.
+2. **Close the private page,** the issue or pull request. The bus refuses a closed page, and the helper sees that it's over. Whoever can open the repository can still read it.
+3. **End the helper itself.** Stop it in its own program, so that it no longer watches the page. Then remove its account from the repository. If it uses your own GitHub account, take the repository out of the helper's program instead, and delete the rule you gave it there.
 4. **Tell your assistant:** "Revoke the remote helper's activation for this project, and end its connection program." This alone isn't enough, because the bus's app and its key would stay valid.
 
-It has ended when the app is no longer under **Installed GitHub Apps** and the private page says **Closed**. What you sent before is still on that page and in the notification mails. If nobody should read it any more, delete the repository.
+It has ended when the app can no longer open that repository, the page says **Closed**, the helper has no access any more, and your assistant has told you that the activation and the connection program are off. What you sent before stays where it is: on the page, in the notification mails, and with the helper's company. Deleting the repository removes the page, but no copies.
 
-**Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime. Don't use "pause" for this: it can't be switched on again.
+**Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime, but an answer to a task that is older than 24 hours is no longer fetched. Don't use "pause" for this: it can't be switched on again.
 
 ## Specialists, credits and demerits
 

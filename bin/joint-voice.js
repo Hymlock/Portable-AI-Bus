@@ -301,8 +301,8 @@ async function jointVoice(command, options = {}) {
   const answer = report(command, result);
   for (const place of places.slice(1)) {
     const more = report(command, await ask(command, place));
+    if (command === 'status' && isOn(answer.text)) continue; // the other folder only holds something old
     if (more.code > answer.code || (command === 'status' && isOn(more.text))) Object.assign(answer, more);
-    else if (command === 'status' && isOn(answer.text)) continue;
     else if (more.code === answer.code && more.text !== answer.text) answer.text += ` ${more.text}`;
   }
   if (before?.code) answer.text += ` From an earlier run: ${before.text}`;

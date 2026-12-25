@@ -16,6 +16,8 @@ fs.mkdirSync(state, { recursive: true });
 fs.appendFileSync(path.join(state, 'calls.txt'), command + '\\n');
 if (command === 'on') fs.writeFileSync(path.join(state, 'seen'), rest[rest.indexOf('--seen') + 1]);
 const mode = fs.existsSync(path.join(state, 'mode')) ? fs.readFileSync(path.join(state, 'mode'), 'utf8') : '';
+const fixed = path.join(state, 'answer.json');
+if (command === 'status' && fs.existsSync(fixed)) { const a = JSON.parse(fs.readFileSync(fixed, 'utf8')); console.log(a.text); process.exit(a.code); }
 if (command === 'on' && mode === 'hang') setInterval(() => {}, 1000);
 else if (command === 'on' && mode === 'slow') {
   const busy = path.join(state, 'starting'), cancel = path.join(state, 'cancel'); fs.writeFileSync(busy, '');
@@ -103,6 +105,22 @@ test('on passes the last request to stop, and first brings back the sound of an 
   assert.equal((await ask('on', { oldState })).code, 0);
   assert.equal(await fs.readFile(path.join(state, 'seen'), 'utf8'), newer);
   assert.equal(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), 'off\n');
+});
+
+test('status says on when one of the two folders is on, whatever the other one says', async (t) => {
+  const { root, state, ask } = await setup(t);
+  const oldState = path.join(root, 'old');
+  for (const place of [state, oldState]) {
+    await fs.mkdir(path.join(place, 'gate'), { recursive: true });
+    await fs.writeFile(path.join(place, 'gate', 'a.txt'), 'mine\tFirstApp');
+  }
+  for (const [on, other] of [[state, oldState], [oldState, state]]) {
+    await fs.writeFile(path.join(on, 'answer.json'), JSON.stringify({ code: 0, text: 'Joint voice is on.' }));
+    await fs.writeFile(path.join(other, 'answer.json'), JSON.stringify({ code: 1, text: 'Not yet opened: FirstApp.' }));
+    const answer = await ask('status', { oldState });
+    assert.equal(answer.code, 0, answer.text);
+    assert.match(answer.text, /^Joint voice is on\./);
+  }
 });
 
 test('joint voice is off by default: without settings, on refuses and starts nothing', async (t) => {
