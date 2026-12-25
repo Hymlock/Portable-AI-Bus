@@ -98,7 +98,10 @@ if (staged.length === 0) {
 let claims;
 try {
   const statePath = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'state.json');
-  claims = JSON.parse(fs.readFileSync(statePath, 'utf8')).claims ?? {};
+  claims = JSON.parse(fs.readFileSync(statePath, 'utf8'))?.claims;
+  // Readable is not enough: without a proper list, "nobody holds anything" would be a guess.
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims) || !Object.values(claims).every((held) =>
+    Array.isArray(held) && held.every((claim) => typeof claim?.path === 'string' && claim.path))) throw new Error('no proper list of claims');
 } catch (error) {
   if (process.argv.includes('--hook') || error.code !== 'ENOENT') {
     console.error(`claim-guard: REFUSING - the records of the bus can't be read at ${root}, so nobody knows who holds these files (${error.code ?? 'damaged'}).`);

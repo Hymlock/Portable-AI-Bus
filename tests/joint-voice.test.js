@@ -55,7 +55,7 @@ async function setup(t, settings) {
       ...settings
     }));
   }
-  const ask = (command, options = {}) => jointVoice(command, { root, helper, state, platform: 'win32', ...options });
+  const ask = (command, options = {}) => jointVoice(command, { root, helper, state, platform: 'win32', pipes: () => [], ...options });
   t.after(async () => {
     await ask('off').catch(() => {});
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -63,6 +63,23 @@ async function setup(t, settings) {
   const calls = async () => (await fs.readFile(path.join(state, 'calls.txt'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
   return { root, helper, state, ask, calls };
 }
+
+test('nobody says Off who could not look: a helper from another place, or one in the older folder', async (t) => {
+  const { root, helper, state, ask } = await setup(t, null);
+  for (const pipes of [() => ['voice-bridge-abc'], () => { throw new Error('no access'); }]) for (const command of ['off', 'status']) {
+    const unsure = await ask(command, { pipes });
+    assert.equal(unsure.code, 1, command);
+    assert.match(unsure.text, /could not be checked/);
+    assert.equal((await ask(command, { pipes, helper: path.join(root, 'nothing') })).code, 1);
+  }
+  const oldState = path.join(root, 'old');
+  await fs.mkdir(oldState);
+  await fs.writeFile(path.join(oldState, 'python.json'), JSON.stringify({ python: process.execPath }));
+  await fs.writeFile(path.join(oldState, 'status.json'), '{}');
+  await ask('off', { oldState });
+  for (const place of [oldState, state]) await fs.access(path.join(place, 'cancel'));
+  assert.match(await fs.readFile(path.join(oldState, 'calls.txt'), 'utf8'), /off/);
+});
 
 test('joint voice is off by default: without settings, on refuses and starts nothing', async (t) => {
   const { ask, calls } = await setup(t, null);

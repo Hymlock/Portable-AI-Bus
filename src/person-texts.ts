@@ -16,7 +16,7 @@ export function busOrder(prompt: string) {
 }
 
 const TEXTS: Array<[RegExp, (found: RegExpExecArray) => string]> = [
-  [/^Open a workspace folder/, () => 'Open the folder of your project first: File, Open Folder.'],
+  [/^Open a folder first/, () => 'Open the folder of your project first: File, Open Folder.'],
   [/^Missing required AI Bus file: (.+)$/, (found) => `A file of the bus is missing: ${found[1]}. Run "Portable AI Bus: Initialize Workspace" to put it back. Your other files stay as they are.`],
   [/^Portable AI Bus is suspended\.|^Resume or remove the suspended overlay/, () => 'The files of the bus are put away. Run "Portable AI Bus: Bring the Bus\'s Files Back".'],
   [/^BUS HALTED: ([\s\S]+)$/, (found) => `The bus is paused: ${found[1]}. So this was refused. Run "Portable AI Bus: Continue the Bus" when you are ready.`],

@@ -214,6 +214,22 @@ function someoneIsNamed(root) {
 /** The voice program keeps this file as long as it is on. */
 const looksOn = (state) => fs.existsSync(path.join(state, 'status.json'));
 
+// One place per user, whatever a program has as its temporary folder. Not in AppData: Windows gives
+// some packaged apps a private copy of that, so two assistants would look at two different folders.
+const HOME = path.join(os.homedir(), '.portable-ai-bus', 'joint-voice');
+/** Where versions before 0.11 kept it. */
+const OLD_HOME = path.join(os.tmpdir(), 'portable-ai-bus-joint-voice');
+
+/** Still on there, or a program there may still be silent. */
+function inUse(state) {
+  try { return looksOn(state) || fs.readdirSync(path.join(state, 'gate')).some((name) => name.endsWith('.txt')); } catch { return false; }
+}
+
+/** Every helper holds such a name for the whole PC as long as it lives, wherever it was started. */
+function helperRuns(pipes) {
+  try { return pipes().some((name) => name.startsWith('voice-bridge-')); } catch { return true; } // can't tell: not "off"
+}
+
 function turnedOffSince(state, time) {
   try { return fs.statSync(path.join(state, 'cancel')).mtimeMs >= time; } catch { return false; }
 }
@@ -223,8 +239,10 @@ async function jointVoice(command, options = {}) {
   const root = path.resolve(options.root ?? process.cwd());
   const platform = options.platform ?? process.platform;
   const helper = options.helper ?? path.join(__dirname, 'joint-voice');
-  // One place per user, not per bus: two buses on one PC must see the same helper.
-  const state = options.state ?? path.join(os.tmpdir(), 'portable-ai-bus-joint-voice');
+  const home = options.state ?? HOME;
+  const old = options.oldState ?? (options.state ? undefined : OLD_HOME);
+  const state = command !== 'on' && old && !inUse(home) && inUse(old) ? old : home;
+  const maybeOn = () => looksOn(state) || helperRuns(options.pipes ?? (() => fs.readdirSync('//./pipe/')));
   const limits = { ...LIMIT_MS, ...options.limits };
   if (!Object.hasOwn(LIMIT_MS, command)) return say(2, 'Usage: joint-voice.js on|off|status [--root PATH]');
   if (platform !== 'win32') {
@@ -232,10 +250,10 @@ async function jointVoice(command, options = {}) {
   }
 
   // Asked before anything that can fail, and for every bus: a start that is still under way sees it too.
-  if (command === 'off') signalStop(state);
+  if (command === 'off') for (const place of [home, old]) if (place) signalStop(place, place === home);
   const entry = path.join(helper, 'voice', 'voice.py');
   if (!isFile(entry)) {
-    if (command !== 'on' && looksOn(state)) {
+    if (command !== 'on' && maybeOn()) {
       return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because this bus has no joint voice files. Run "${command}" on the bus that turned it on.`);
     }
     return command === 'on' ? say(1, 'Not started. The joint voice files are not installed.') : say(0, 'Off. The joint voice files are not installed.');
@@ -259,8 +277,8 @@ async function jointVoice(command, options = {}) {
   // voice program itself knows about a start that is still under way, so it is always the one asked.
   const python = settings.value?.python ?? rememberedPython(state);
   if (!python) {
-    if (!fs.existsSync(path.join(state, PYTHON)) && !looksOn(state)) return say(0, 'Off. It has not been used on this PC.');
-    return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python is gone. Please check the Windows volume mixer.`);
+    if (!fs.existsSync(path.join(state, PYTHON)) && !maybeOn()) return say(0, 'Off. It has not been used on this PC.');
+    return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python isn't known here. Run "${command}" on the bus that turned it on, or check the Windows volume mixer.`);
   }
   const ask = (what) => run(python, [entry, what, '--config', file, '--dir', state], helper, limits[what]);
   // An "off" that came while this command was still preparing. The voice program sees only later ones.
@@ -284,7 +302,9 @@ async function jointVoice(command, options = {}) {
 }
 
 // The voice program ends, or doesn't finish starting, as soon as it sees these two files.
-function signalStop(state) {
+function signalStop(state, make) {
+  // Made if it is missing: a first start may be about to look there.
+  if (make) try { fs.mkdirSync(state, { recursive: true }); } catch { /* the check after this says so */ }
   if (!isDirectory(state)) return;
   for (const name of ['cancel', 'stop']) try { fs.writeFileSync(path.join(state, name), ''); } catch { /* it is asked directly as well */ }
 }

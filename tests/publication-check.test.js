@@ -132,3 +132,13 @@ test('a key that was taken out again is found in the older commits',t=>{
   assert.equal(found.status,1);assert.match(found.stderr,/a\.txt \(version/);
   assert.equal(check(t,{'a.txt':'x'},{before,args:['--since','nothing-here']}).status,2);
 });
+
+test('a repair that is only staged does not hide what is committed',t=>{
+  const before=root=>{
+    cp.execFileSync('git',['-c','user.name=t','-c','user.email='+['t','example.invalid'].join('@'),'commit','-qm','c'],{cwd:root});
+    fs.writeFileSync(path.join(root,'a.txt'),'clean');cp.execFileSync('git',['add','a.txt'],{cwd:root});
+  };
+  const found=check(t,{'a.txt':EXAMPLES[0][1]},{before});
+  assert.equal(found.status,1);assert.match(found.stderr,/a\.txt \(as committed\)/);
+  assert.equal(check(t,{'a.txt':EXAMPLES[0][1]},{before,args:['--staged']}).status,0);
+});

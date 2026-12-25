@@ -7,6 +7,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
+const fixtureVsix = require('./helpers/fixture-vsix.js');
 const packageVersion = require('../package.json').version;
 
 test('distribution dry-run inventories a Dev Kit without writing or copying it', async (t) => {
@@ -36,7 +37,7 @@ test('distribution build copies a supplied kit and hashes VSIX plus payload', as
   const vsix = path.join(fixture, 'verified.vsix');
   await fs.mkdir(path.join(kit, 'tools'), { recursive: true });
   await fs.writeFile(path.join(kit, 'tools', 'ninja.exe'), 'tool');
-  await fs.writeFile(vsix, 'vsix');
+  await fs.writeFile(vsix, fixtureVsix());
 
   await execFileAsync(process.execPath, [
     path.resolve(__dirname, '..', 'scripts', 'build-distribution.js'),
@@ -66,7 +67,7 @@ test('distribution dereferences an internal Dev Kit directory link', async (t) =
   }
   const out = path.join(fixture, 'release');
   const vsix = path.join(fixture, 'verified.vsix');
-  await fs.writeFile(vsix, 'vsix');
+  await fs.writeFile(vsix, fixtureVsix());
   await execFileAsync(process.execPath, [
     path.resolve(__dirname, '..', 'scripts', 'build-distribution.js'),
     '--devkit-root', kit, '--out', out, '--vsix', vsix
@@ -93,4 +94,27 @@ test('distribution rejects a Dev Kit link that escapes its root', async (t) => {
     path.resolve(__dirname, '..', 'scripts', 'build-distribution.js'),
     '--devkit-root', kit, '--out', path.join(fixture, 'release'), '--dry-run'
   ], { windowsHide: true }), /escapes its root/);
+});
+
+test('a release never takes along a package with a file that is not in Git', async (t) => {
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-distribution-private-'));
+  t.after(() => fs.rm(fixture, { recursive: true, force: true }));
+  const vsix = path.join(fixture, 'private.vsix'), out = path.join(fixture, 'release');
+  await fs.mkdir(path.join(fixture, 'kit'));
+  await fs.writeFile(path.join(fixture, 'kit', 'a.txt'), 'a');
+  const key = ['sk-ant', '-api03-', 'q7RkZ2vNf9XbT4mLw8HsJd3YcPg6UaEe5KtVrBn1QxMi0CoSyGhDzFuAlIpOjWq7'].join('');
+  for (const [file, content, reason] of [
+    ['docs/my-notes.md', 'x', /docs\/my-notes\.md, which is not in Git/],
+    ['TESTING.md', 'other words', /TESTING\.md is not as it is in Git/],
+    ['readme.md', key, /readme\.md seems to hold a key/],
+    ['node_modules/node-pty/lib/x.js', key, /node-pty\/lib\/x\.js seems to hold a key/],
+    ['node_modules/nobody-ordered-this/index.js', 'x', /nobody-ordered-this is not in package-lock\.json/]
+  ]) {
+    await fs.writeFile(vsix, fixtureVsix({ [`extension/${file}`]: content }));
+    await assert.rejects(execFileAsync(process.execPath, [
+      path.resolve(__dirname, '..', 'scripts', 'build-distribution.js'), '--devkit-root', path.join(fixture, 'kit'), '--out', out, '--vsix', vsix
+    ], { windowsHide: true }), (error) => reason.test(error.stderr) && !error.stderr.includes(key), file);
+    await fs.rm(out, { recursive: true, force: true });
+  }
+  await assert.rejects(fs.access(path.join(out, 'manifest.json')), { code: 'ENOENT' });
 });

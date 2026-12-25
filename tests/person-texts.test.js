@@ -34,7 +34,7 @@ test('errors are in plain words, with every name, reason and path', async (t) =>
 // These are thrown in src/bus.ts and src/harness.ts, which need VS Code or a running server. Whoever changes them there sees it here.
 test('the texts that are translated are still the ones that the bus uses', () => {
   const source = ['bus.ts', 'harness.ts'].map((name) => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8')).join('\n');
-  for (const start of ['Open a workspace folder', 'Missing required AI Bus file: ', 'Portable AI Bus is suspended.', 'Resume or remove the suspended overlay',
+  for (const start of ['Open a folder first.', 'Missing required AI Bus file: ', 'Portable AI Bus is suspended.', 'Resume or remove the suspended overlay',
 'External overlay ownership evidence is missing', 'Refusing to overwrite a file created while suspended: ']) {
     assert.ok(source.includes(start), start);
     assert.notEqual(plainError(`${start}x`), `${start}x`, start);

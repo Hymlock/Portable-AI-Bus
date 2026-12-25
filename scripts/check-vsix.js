@@ -17,7 +17,9 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
+const { keysIn, KEY_FILE } = require('./publication-patterns.js');
 
 const REQUIRED = [
   { prefix: 'extension/node_modules/node-pty/', why: 'the extension would throw when it spawns a brain' },
@@ -47,8 +49,8 @@ const REQUIRED = [
   { prefix: 'extension/scripts/bus-supervise.js', why: 'the staged startup and restart scripts require the supervisor' }
 ];
 
-/** Filenames listed in a zip's central directory. Throws if the file is not a zip. */
-function zipEntryNames(file) {
+/** Everything listed in a zip's central directory. Throws if the file is not a zip. */
+function zipEntries(file) {
   const buf = fs.readFileSync(file);
 
   // The end-of-central-directory record is last, but a trailing comment may follow it,
@@ -64,7 +66,7 @@ function zipEntryNames(file) {
   let offset = buf.readUInt32LE(eocd + 16);
   if (offset === 0xffffffff) throw new Error(`${file} is zip64; this reader does not handle it`);
 
-  const names = [];
+  const entries = [];
   const CD_SIG = 0x02014b50;
   for (let i = 0; i < count; i += 1) {
     if (buf.readUInt32LE(offset) !== CD_SIG) {
@@ -73,10 +75,17 @@ function zipEntryNames(file) {
     const nameLen = buf.readUInt16LE(offset + 28);
     const extraLen = buf.readUInt16LE(offset + 30);
     const commentLen = buf.readUInt16LE(offset + 32);
-    names.push(buf.toString('utf8', offset + 46, offset + 46 + nameLen));
+    const name = buf.toString('utf8', offset + 46, offset + 46 + nameLen);
+    const method = buf.readUInt16LE(offset + 10), size = buf.readUInt32LE(offset + 20), start = buf.readUInt32LE(offset + 42);
+    entries.push({ name, content() {
+      if (buf.readUInt32LE(start) !== 0x04034b50) throw new Error(`${name} can't be read in ${file}`);
+      const from = start + 30 + buf.readUInt16LE(start + 26) + buf.readUInt16LE(start + 28), packed = buf.subarray(from, from + size);
+      if (method !== 0 && method !== 8) throw new Error(`${name} is packed in a way that this check can't read`);
+      return method === 8 ? zlib.inflateRawSync(packed) : packed;
+    } });
     offset += 46 + nameLen + extraLen + commentLen;
   }
-  return names;
+  return entries;
 }
 
 const repo = path.resolve(__dirname, '..');
@@ -107,11 +116,45 @@ function unknownFiles(names, tracked) {
     && !known.has(name.replace(/^extension\/dist\/(.+?)(\.d\.ts|\.js)(\.map)?$/, 'extension/src/$1.ts')));
 }
 
+/** Every file as Git holds it, committed or staged. */
+function gitFiles() {
+  const git = (args, input) => execFileSync('git', args, { cwd: repo, input, maxBuffer: 1024 * 1024 * 1024 });
+  const rows = git(['ls-files', '-s', '-z']).toString('utf8').split('\0').filter((line) => line && !line.startsWith('160000'))
+    .map((line) => ({ id: line.split(' ')[1], file: line.slice(line.indexOf('\t') + 1) }));
+  const out = git(['cat-file', '--batch'], `${rows.map((row) => row.id).join('\n')}\n`);
+  let at = 0;
+  return new Map(rows.map(({ file }) => {
+    const end = out.indexOf(10, at), size = Number(out.toString('utf8', at, end).split(' ')[2]);
+    at = end + 2 + size;
+    return [file, out.subarray(end + 1, end + 1 + size)];
+  }));
+}
+
+/** What a file must not hold: something else than in Git, a package that nobody ordered, or a key. */
+function wrongContents(entries, files, locked) {
+  const known = new Map([...files].map(([file, content]) => [`extension/${file}`.toLowerCase(), content]));
+  const plain = (content) => content.toString('latin1').replace(/\r\n/g, '\n');
+  const wrong = [];
+  const strangers = new Set();
+  for (const { name, content } of entries) {
+    if (!name.startsWith('extension/') || name.endsWith('/')) continue;
+    const file = name.slice('extension/'.length), bytes = content(), inGit = known.get(name.toLowerCase());
+    // The packing tool changes the links in the readme.
+    if (inGit && file.toLowerCase() !== 'readme.md' && plain(inGit) !== plain(bytes)) wrong.push(`${file} is not as it is in Git`);
+    const dependency = /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/.exec(file)?.[0];
+    if (dependency && !locked.has(dependency)) strangers.add(dependency);
+    if (KEY_FILE.test(file)) wrong.push(`${file} usually holds a key`);
+    for (const key of keysIn(bytes)) wrong.push(`${file} seems to hold a key (${key})`);
+  }
+  return [...wrong, ...[...strangers].map((dependency) => `${dependency} is not in package-lock.json`)];
+}
+
 function main() {
   const target = process.argv[2] || process.cwd();
   const vsix = fs.statSync(target).isDirectory() ? findVsix(target) : target;
 
-  const names = zipEntryNames(vsix);
+  const entries = zipEntries(vsix);
+  const names = entries.map((entry) => entry.name);
   // A zip that parsed to zero entries would satisfy nothing below for the wrong reason.
   if (names.length === 0) throw new Error(`${vsix} lists no entries at all`);
 
@@ -120,8 +163,10 @@ function main() {
   const lower = names.map((name) => name.toLowerCase());
   const has = (prefix) => lower.some((name) => name === prefix || name.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`));
   const missing = [...REQUIRED, ...parts].filter((r) => !has(r.prefix.toLowerCase()));
-  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\0').filter(Boolean);
-  const unknown = unknownFiles(names, tracked);
+  const files = gitFiles();
+  const unknown = unknownFiles(names, [...files.keys()]);
+  const locked = new Set(Object.keys(JSON.parse(files.get('package-lock.json').toString('utf8')).packages));
+  const wrong = wrongContents(entries, files, locked);
   const label = `${path.basename(vsix)} (${names.length} entries)`;
 
   if (missing.length > 0) {
@@ -132,9 +177,10 @@ function main() {
   for (const name of unknown) {
     console.error(`::error::${label} takes along ${name.slice('extension/'.length)}, which is not in Git. It may be private. Remove it, or empty dist and compile again.`);
   }
-  if (missing.length > 0 || unknown.length > 0) process.exit(1);
+  for (const reason of wrong) console.error(`::error::${label}: ${reason}`);
+  if (missing.length > 0 || unknown.length > 0 || wrong.length > 0) process.exit(1);
 
-  console.log(`${label} has every part it needs, and no file that isn't in Git`);
+  console.log(`${label} has every part it needs. Its own files are those in Git, its packages those in package-lock.json, and no usual key was found. What the packages' makers put into them was not compared`);
 }
 
 if (require.main === module) {
@@ -146,4 +192,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { zipEntryNames, unknownFiles, stagedParts };
+module.exports = { REQUIRED, zipEntries, gitFiles, wrongContents, unknownFiles, stagedParts };

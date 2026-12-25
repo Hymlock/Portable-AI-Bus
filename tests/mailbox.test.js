@@ -1128,7 +1128,7 @@ test('operation send resumes lost durable receipt, archive and exact replay; con
  const input={from:'claude',to:'codex',kind:'note',subject:'Operation fixture',body:'Exact canonical payload.',preserveBaton:true,operationId:'fixture:send:1'};
  const baton=(await store.snapshot()).baton;
  const interrupted=new MailboxStore(root,{renameFile:async(src,dst)=>{if(dst.endsWith('.done.json'))throw new Error('fixture lost receipt');return fs.rename(src,dst);}});
- await assert.rejects(interrupted.send(input),/fixture lost receipt/);
+ const incomplete=await interrupted.send(input);assert.equal(incomplete.seq,1);assert.match(incomplete.deliveryWarning,/is delivered, don't send it again[^]*fixture lost receipt/);
  const recovered=await store.send(input);assert.equal(recovered.seq,1);
  assert.equal((await store.inbox('codex')).length,1);assert.deepEqual((await store.snapshot()).baton,baton);
  assert.equal((await store.send(input)).seq,1);

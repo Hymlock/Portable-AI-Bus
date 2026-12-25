@@ -140,8 +140,8 @@ because whatever it says while silenced is lost.
 - The assistants' own calls go on as usual: each company hears you, whoever's turn it is.
 - With `rules` set, the assistants write down their spoken answers as bus messages, and an answer can repeat what you
   said. Other assistants read these messages, so their companies get them too. They stay in `.ai-bus`, archive included, until you delete them.
-- A small log with times, turns, the assistants' names and errors stays in the folder `portable-ai-bus-joint-voice` in
-  your temp folder. You can delete it when joint voice is off.
+- A small log with times, turns, the assistants' names and errors stays in the folder `.portable-ai-bus/joint-voice` in
+  your user folder. You can delete it when joint voice is off.
 - It doesn't record the assistants' sound. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.

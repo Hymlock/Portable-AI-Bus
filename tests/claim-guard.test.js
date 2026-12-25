@@ -248,6 +248,8 @@ test('the hook works with a relative folder, refuses when nobody can tell who ho
   write('mine.txt', 'both\n'); git('add', 'mine.txt'); git('commit', '-qm', 'merged');
 
   write('mine.txt', 'again\n'); git('add', 'mine.txt');
-  fs.writeFileSync(state, '{"claims":'); refused(/nobody knows who holds/);
+  for (const damaged of ['{"claims":', '{}', 'null', '{"claims":[]}', '{"claims":{"grok":{}}}', '{"claims":{"grok":[{}]}}']) {
+    fs.writeFileSync(state, damaged); refused(/nobody knows who holds/);
+  }
   fs.rmSync(state); refused(/nobody knows who holds/);
 });
