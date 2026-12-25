@@ -186,7 +186,7 @@ def run(c):
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:
                 if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.' + opened + later); play('on', chime.START, 2)
-                if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed']['to'], turn, note, notes)
+                if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed'], note, notes)
                 if x.get('warned') and x['warned'] != warned: warned = x['warned']; note('warning'); play('warn', chime.WARN)
             if CANCEL.exists(): touch(STOP)
             time.sleep(.05)
@@ -194,12 +194,13 @@ def run(c):
         r.join(2); why = next((m[1] for l in reversed(said) if (m := re.match(r'Stopped: (.+?)\. ', l + ' '))), 'it was turned off' if h.returncode == 0 else 'the helper stopped unexpectedly'); left = closed(); full = not left; note('off:', why, '|', left or 'all sound is back')
         if started: chime.play(s.get('off') or chime.END, 1, s.get('speaker'))
         write(LAST if started else answer(args.id), 'off', (f'it ended because {why}' if started else f'Joint voice did not start: {why}') + ('.' if full else ', and not all sound is back yet. Please check the volume mixer.') + ('' if started else opened)); mine.close()
-def pass_on(c, name, turn, note, notes): # one note for the next in line each time the one before has finished: a fixed program with its arguments, never through a shell
-    a = next((a for a in c['assistants'] if a['name'] == name), None); note('turn passed to', name); t = a and a.get('onTurn', c.get('onTurn'))
-    if t: threading.Thread(target=send, args=(t, a, turn, note, notes), daemon=True).start()
-def send(t, a, turn, note, notes): # {turn} counts from 1 each time joint voice is turned on, and {time} is the time of day, so an old note can be told from a new one. Never tried twice: two notes could make it answer twice
-    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']).replace('{turn}', str(turn)).replace('{time}', time.strftime('%H:%M:%S')) for p in t['command']]
+def pass_on(c, p, note, notes): # one note for the next in line each time the one before has finished: a fixed program with its arguments, never through a shell
+    name = p['to']; a = next((a for a in c['assistants'] if a['name'] == name), None); note('turn passed to', name); t = a and a.get('onTurn', c.get('onTurn'))
+    if t: threading.Thread(target=send, args=(t, a, p['n'], note, notes, p['at'] / 1000, lambda: (read(STATUS) or {}).get('spoken') == p['spoken']), daemon=True).start()
+def send(t, a, turn, note, notes, at=None, current=lambda: True): # {turn} counts from 1 each time joint voice is turned on, and {time} is the time of day when the turn passed, so an old note can be told from a new one. Never tried twice: two notes could make it answer twice
+    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']).replace('{turn}', str(turn)).replace('{time}', time.strftime('%H:%M:%S', time.localtime(at))) for p in t['command']]
     if args.practice and os.environ.get('JOINT_VOICE_TEST_NOTES') != '1': return note('practice, not sent:', json.dumps(cmd))
+    if not current(): return note(f"note for {a['name']} not sent: the user has spoken since") # or it is ending, or that can't be told
     try: p = notes.start(cmd, t.get('folder'))
     except OSError as x: return note(f"note for {a['name']} failed ({type(x).__name__})")
     if not p: return note(f"note for {a['name']} not sent")
