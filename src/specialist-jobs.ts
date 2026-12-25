@@ -109,7 +109,7 @@ export class SpecialistJobs{
     if(existing){
      const paths=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.job\.json$/.test(n)&&!/^work-\d+\.job\.json$/.test(n));requireJob(paths.length<=10000,'job_history_limit');
      const prior=paths.map(n=>read<Job>(path.join(dir,n))).find(j=>j?.profileId===i.profileId&&j.talentId===i.talentId&&j.revision===revision.sha256);
-     requireJob(prior||this.talent.projectLinkMatches(i.talentId,this.root,i.profileId),'existing_specialist_profile_conflict');
+     requireJob(same(revision.record.profile,profile)||prior||this.talent.projectLinkMatches(i.talentId,this.root,i.profileId),'existing_specialist_profile_conflict');
      revision=specialists.reviseJobRole(i.profileId,revision.sha256,profile.role,true);
     }
     const accounts=new RewardAccounts(this.root);

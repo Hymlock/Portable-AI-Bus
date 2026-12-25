@@ -111,3 +111,17 @@ test('unlinked roles and reserved IDs refuse; linked memory/restart snapshot ret
  assert.deepEqual(specialists.show('memory-critic').memory,{path:'memory.txt',sha256:hash(memory)});
  const mail=await f.bus.show(job.workId);assert.ok(!mail.body.includes(memory)&&!mail.body.includes('Use original context.')&&!mail.body.includes('memory.txt'));
 });
+
+test('interrupted hire with exact profile but no earlier job or link reuses revision; private context never bypasses identity',async t=>{
+ const f=await fixture(t);const {ProjectSpecialists}=require('../dist/project-specialists'),specialists=new ProjectSpecialists(f.root);
+ const profile={id:'critic',name:'Cinema Critic',role:f.hire.role+'\nTalent skills: continuity. Owner-curated guidance only, no privileges.',authority:'review-recommendation'};
+ const first=specialists.enrollMemoryless(profile,true);
+ assert.equal(f.talent.projectLinkMatches(f.hire.talentId,f.root,'critic'),false);
+ const hired=await f.jobs.hire(f.hire);assert.equal(hired.revision,first.sha256);assert.equal(specialists.show('critic').record.revision,1);
+ const other={...profile,id:'private-critic',restartTemplate:'Protected private restart context.'};
+ const raw=JSON.stringify(other);fs.writeFileSync(path.join(f.root,'private-profile.json'),raw);
+ const privateRevision=specialists.enroll('private-profile.json',hash(raw),null,true);
+ await assert.rejects(f.jobs.hire({...f.hire,id:'job-private',profileId:'private-critic'}),/existing_specialist_profile_conflict/);
+ assert.equal(specialists.show('private-critic').sha256,privateRevision.sha256);
+ assert.equal(f.talent.projectLinkMatches(f.hire.talentId,f.root,'private-critic'),false);
+});

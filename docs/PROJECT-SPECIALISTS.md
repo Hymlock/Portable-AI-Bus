@@ -90,8 +90,10 @@ requires operator reconciliation rather than duplicate dispatch.
 Existing hand-enrolled profiles may be hired and revised only if
 their exact project account is already linked to the same owner-local talent
 (active or revoked) or a prior job pins the existing revision and talent.
-Existing credit balance and revoked link state remain intact. An unlinked
-existing profile is not silently adopted. Only role text changes. The existing verified memory snapshot (path, hash,
+Existing credit balance and revoked link state remain intact. An unlinked existing profile is not silently adopted unless its entire
+profile exactly matches the intended memoryless hire, allowing retry of an
+interrupted first hire without a new revision. Any extra memory or restart
+context makes that exact-match exception inapplicable. Only role text changes. The existing verified memory snapshot (path, hash,
 and stored content) and restart template are copied exactly, without re-reading
 the live memory file or placing either in job mail. Existing authority remains
 unchanged; advisory-only profiles cannot become reviewers through a job hire. Job IDs work-<number> are reserved for work index receipts.
