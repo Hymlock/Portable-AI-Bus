@@ -50,7 +50,7 @@ node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 
 `--brains` names the assistants that work in the background. Name only those that you have signed in to, for example `codex` or `codex,grok`. If you have no other assistant, write `--brains none`. The bus is then your assistant's notebook and its proof. If you use the bus from a copy of its repository, the [README](README.md) shows where this command is.
 
-Wait half a minute, then use the command under "See what everyone is doing" to see who is working. After you restart your computer, start the bus again, because it doesn't start by itself. Assistants that were already on the bus stay on its list, a remote helper too.
+Wait half a minute, then use the command under "See what everyone is doing" to see who is working. After you restart your computer, start the bus again, because it doesn't start by itself. Messages, goal and reservations are still there, and a task that was cut off is tried again. Closing the chat window or the terminal doesn't end the workers: they go on, and their answers wait for you. Assistants that were already on the bus stay on its list, a remote helper too.
 
 ## Give a goal
 

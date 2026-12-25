@@ -248,7 +248,21 @@ test('the shipped template lets every seat stop joint voice and no seat start it
   await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify(template));
   await assert.rejects(() => new CapabilityRunner(root).run('joint-voice.on', { seat: 'claude' }));
   // The files of the helper aren't in this workspace, so off has nothing to do anywhere.
-  const receipt = await new CapabilityRunner(root).run('joint-voice.off', { seat: 'claude' });
+  // It must not find the real one of whoever runs this test, nor a helper that another test is just using.
+  const kept = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, TEMP: process.env.TEMP, TMP: process.env.TMP };
+  Object.assign(process.env, { USERPROFILE: root, HOME: root, TEMP: root, TMP: root });
+  let receipt;
+  try {
+    for (let tries = 0; tries < 60; tries += 1) {
+      receipt = await new CapabilityRunner(root).run('joint-voice.off', { seat: 'claude' });
+      if (receipt.status === 'passed') break;
+      assert.match(receipt.stderr.tail, /could not be checked/);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  } finally {
+    for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+  await fs.access(path.join(root, '.portable-ai-bus', 'joint-voice', 'cancel'));
   assert.equal(receipt.status, 'passed');
   assert.match(receipt.stdout.tail, /^Off\./);
 });

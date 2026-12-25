@@ -581,7 +581,7 @@ test('T17 unread counter drift is corrected by recount; refusals need a trusted 
   const orphanSeq = (await readState(f.root)).seq + 1;
   const orphan = { ...template, seq: orphanSeq, to: 'grok', read: false };
   delete orphan.readAt;
-  await fs.writeFile(path.join(inboxDir(f.root), name.replace(/^\d+/, String(orphanSeq).padStart(6, '0'))), JSON.stringify(orphan), 'utf8');
+  await fs.writeFile(path.join(inboxDir(f.root), `${String(orphanSeq).padStart(6, '0')}-${orphan.from}-to-grok.json`), JSON.stringify(orphan), 'utf8');
   assert.equal((await readState(f.root)).queue.unread.grok, 0, 'counter is low after the simulated crash');
   await f.store.archive({ dryRun: false });
   assert.equal((await readState(f.root)).queue.unread.grok, 1, 'archive recount fixes it');

@@ -318,9 +318,10 @@ if (!holder) {
 } else if (holder === consoleSeat) {
   log(`baton        already ${consoleSeat}`);
 } else if (heldSeconds > 900) {
-  log(`baton        ${holder} has held it ${Math.round(heldSeconds)}s - stale, reassigning`);
-  mailbox(['stall-check']);
-  log(`             run: node dist/mailbox.js reassign --to ${consoleSeat} --force --root "${root}"`);
+  // Usual after a night: the computer was off. The start goes on, because the unread mail wakes the holder.
+  const minutes = Math.round(heldSeconds / 60);
+  log(`baton        it has been ${holder}'s turn for ${minutes < 120 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`}. ${brainSeats.includes(holder) ? `${holder} is started now and looks at its mail` : `${holder} is not started by this command`}.`);
+  log(`             If nothing happens within a few minutes, take the turn back: node "${path.join(DIST, 'mailbox.js')}" reassign --to ${consoleSeat} --force --root "${root}"`);
 } else {
   // The rule Hymlock asked for: do not take it if someone else is genuinely using it.
   log(`baton        held by ${holder} (${Math.round(heldSeconds)}s) - LEAVING IT. Another agent is working.`);

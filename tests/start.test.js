@@ -77,6 +77,23 @@ test('a worker with other settings is refused before anything starts, also witho
   assert.equal(fs.existsSync(path.join(root, '.ai-bus')), false, 'nothing was written');
 });
 
+test('a start after a night goes on, although a worker still has the turn', async (t) => {
+  const { base, root } = setup(t);
+  const { MailboxStore } = require('../dist/mailbox.js');
+  const store = new MailboxStore(root);
+  await store.ensureInitialized(['claude', 'codex']);
+  await store.send({ from: 'claude', to: 'codex', kind: 'task', subject: 'evening', body: 'go on' });
+  const file = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'state.json');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(state.baton.holder, 'codex');
+  state.baton.since = new Date(Date.now() - 12 * 3_600_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(state));
+  const result = spawnSync(process.execPath, [BUS_UP, '--root', root, '--brain', path.join(base, 'none.js'), '--brains', 'codex'],
+    { encoding: 'utf8', timeout: 90_000, env: { ...process.env, HOME: base, USERPROFILE: base } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /codex's turn for 12 hours[^]*reassign --to claude[^]*brain:codex +started[^]*supervisor   started/);
+});
+
 test('a server that is just starting is waited for, not doubled and not called VS Code', async (t) => {
   const { base, root, up, owner } = setup(t);
   const dir = path.join(base, 'dist');
@@ -91,7 +108,8 @@ test('a server that is just starting is waited for, not doubled and not called V
   await new Promise((resolve) => child.stdout.once('data', resolve));
   owner(child.pid);
   const result = up('--brains', 'none');
-  assert.match(result.stdout, /harness      started/, result.stderr);
+  // On a busy computer it has found its address before the start looks for the first time.
+  assert.match(result.stdout, /harness      (?:started|already serving)/, result.stderr);
   assert.doesNotMatch(result.stderr, /VS Code/);
   assert.equal(fs.existsSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')), false, 'no second server');
 });

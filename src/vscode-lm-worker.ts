@@ -164,7 +164,7 @@ function workspaceTools(mailbox: MailboxStore, capabilities: CapabilityRunner, s
     }, async (input) => {
       await requireRunning(mailbox);
       const requested = stringArray(input.paths, 'paths');
-      const previous = (await mailbox.status()).claims[seat] ?? [];
+      const previous = (await mailbox.claims())[seat] ?? [];
       if (token.isCancellationRequested) throw new Error('The run was stopped.');
       const held = await mailbox.claim({ agent: seat, paths: requested, why: optionalString(input.why, 'why', 1_000) });
       for (const item of held) if (!previous.some(old => old.path === item.path)) claims.add(item.path);
