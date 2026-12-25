@@ -135,8 +135,8 @@ class Log: # times and turns only, never words. At most two files of this size, 
     def write(self, s):
         with self.lock:
             try:
+                if self.f.tell() + len(s.encode('utf-8', 'replace')) + 2 > self.most: self.f.close(); os.replace(self.path, str(self.path) + '.old'); self.f = open(self.path, 'a', encoding='utf-8', buffering=1)
                 self.f.write(s)
-                if s.endswith('\n') and self.f.tell() > self.most: self.f.close(); os.replace(self.path, str(self.path) + '.old'); self.f = open(self.path, 'a', encoding='utf-8', buffering=1)
             except (OSError, ValueError): # someone is reading it, or the disk is full: joint voice goes on, and this file starts again
                 try: self.f.close()
                 except OSError: pass
@@ -159,7 +159,9 @@ def run(c):
         cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
         s = c.get('sounds', {}); said = collections.deque(maxlen=50); play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()
         h = start(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
-        r = threading.Thread(target=lambda: [(said.append(l.strip()), print(l.strip(), file=log)) for l in iter(lambda: h.stdout.readline(4000), '')], daemon=True); r.start(); started = False; warned = None
+        def drain():
+            for l in iter(lambda: h.stdout.readline(4000), ''): said.append(l.strip()); print(l.strip(), file=log)
+        r = threading.Thread(target=drain, daemon=True); r.start(); started = False; warned = None
         while h.poll() is None:
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:
