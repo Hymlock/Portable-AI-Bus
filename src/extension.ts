@@ -68,6 +68,11 @@ export async function activate(context: vscode.ExtensionContext) {
         // Mailbox may not be initialized yet.
       }
 
+      if (bus.serverWanted(root) && !harnessManager.owns(root)) {
+        const endpoint = await fs.readFile(path.join(root, '.ai-bus/runtime/harness/endpoint.json'), 'utf8')
+          .then(text => JSON.parse(text)).catch(() => undefined);
+        if (!endpoint || !lockOwnerAlive({ pid: endpoint.pid })) label += ' | Server off';
+      }
       statusBar.text = label;
       statusBar.tooltip = tooltip;
       statusBar.show();
@@ -118,7 +123,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const restartReminderTimer = () => {
     if (reminderTimer) clearInterval(reminderTimer);
     const seconds = vscode.workspace.getConfiguration('portableAiBus').get<number>('reminders.intervalSeconds', 15);
-    reminderTimer = setInterval(() => void checkReminders(), Math.max(5, Math.min(600, seconds)) * 1_000);
+    reminderTimer = setInterval(() => { void checkReminders(); void refreshStatusBar(); }, Math.max(5, Math.min(600, seconds)) * 1_000);
     reminderTimer.unref();
   };
   context.subscriptions.push(new vscode.Disposable(() => {
@@ -184,6 +189,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.suspend', async () => {
       await withBus(bus, async (root) => {
+        await bus.rememberServer(root, false);
         await harnessManager.stop(root);
         await bus.suspend(root);
         reminderTracker.reset(root);
@@ -225,6 +231,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (confirmed !== 'Delete the Bus') {
           return;
         }
+        await bus.rememberServer(root, false);
         await harnessManager.stop(root);
         await bus.remove(root);
         removed = true;
@@ -442,6 +449,8 @@ export async function activate(context: vscode.ExtensionContext) {
         if (await bus.isSuspended(root)) throw new Error('Resume Portable AI Bus before starting the harness.');
         const port = vscode.workspace.getConfiguration('portableAiBus').get<number>('harness.port', 0);
         const result = await harnessManager.start(root, port);
+        await bus.rememberServer(root, true);
+        void refreshStatusBar();
         if (result.started) {
           void vscode.window.showInformationMessage(
             'The server of the bus is running. Only this computer can reach it. It ends when you close this window.'
@@ -453,6 +462,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.stopHarness', async () => {
       await withWorkspaceAction(bus, async (root) => {
+        await bus.rememberServer(root, false);
         if (await harnessManager.stop(root)) {
           void vscode.window.showInformationMessage('The server has ended. Background workers may still be running.');
         } else {
@@ -586,10 +596,10 @@ export async function activate(context: vscode.ExtensionContext) {
   if (bus.getConfiguration().autoInitializeOnOpen) {
     void maybeOfferInitialization(bus);
   }
-  if (vscode.workspace.getConfiguration('portableAiBus').get<boolean>('harness.autoStart', false)) {
+  {
     void (async () => {
       const root = await bus.getWorkspaceRoot().catch(() => undefined);   // no folder is open: nothing to start
-      if (!root) return;
+      if (!root || !(bus.serverWanted(root) || vscode.workspace.getConfiguration('portableAiBus').get<boolean>('harness.autoStart', false))) return;
       try {
         if (await bus.isInitialized(root) && !(await bus.isSuspended(root))) {
           await vscode.commands.executeCommand('portableAiBus.startHarness');
@@ -780,6 +790,7 @@ async function handleChatAction(
       stream.markdown(['```text', await bus.getPrompt(root), '```'].join('\n'));
       return;
     case 'suspend':
+      await bus.rememberServer(root, false);
       await harnessManager.stop(root);
       await bus.suspend(root);
       stream.markdown('The instruction files of the bus are put away. This doesn\'t pause the work, and nothing was deleted.');

@@ -122,6 +122,14 @@ const EXCLUDE_BLOCK_END = '# END AI_BUS_LOCAL';
 export class WorkspaceBus {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
+  serverWanted(root: string) {
+    return this.context.workspaceState.get<boolean>('server:' + root, false);
+  }
+
+  rememberServer(root: string, wanted: boolean) {
+    return this.context.workspaceState.update('server:' + root, wanted);
+  }
+
   async getWorkspaceRoot(): Promise<string> {
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder) {

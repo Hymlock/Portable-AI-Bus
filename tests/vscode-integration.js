@@ -30,6 +30,13 @@ async function run() {
   assert.match(nodeAdvice(''), /Install Node/);
   assert.match(nodeAdvice('v20.1.0'), /Update/);
   assert.equal(nodeAdvice('v22.0.0'), '');
+  const memory = new Map();
+  const stateBus = new WorkspaceBus({ workspaceState: { get: k => memory.get(k), update: (k,v) => memory.set(k,v) } });
+  await stateBus.rememberServer('one', true);
+  assert.equal(stateBus.serverWanted('one'), true);
+  assert.ok(!stateBus.serverWanted('two'));
+  await stateBus.rememberServer('one', false);
+  assert.equal(stateBus.serverWanted('one'), false);
   const fixtureRoot = process.env.PAB_VSCODE_FIXTURE_ROOT;
   assert.ok(fixtureRoot, 'PAB_VSCODE_FIXTURE_ROOT is required.');
   const first = path.join(fixtureRoot, 'first');
