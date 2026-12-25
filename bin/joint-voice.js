@@ -9,6 +9,7 @@
 //
 // "on" returns as soon as the helper says it is on. The helper then runs by itself until "off",
 // one of its own limits, or the end of a call.
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -17,6 +18,8 @@ const { spawn } = require('node:child_process');
 const LIMIT_MS = { on: 130_000, off: 75_000, status: 40_000 };
 const MAX_OUTPUT = 16 * 1024;
 const PYTHON = 'python.json'; // in the state folder: which Python the last "on" used
+const RULES = 'joint-voice-rules.json'; // in this bus's runtime folder: which rules went out, so that "status" can look for the answers
+const SEAT = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 const say = (code, text) => ({ code, text });
 
@@ -53,7 +56,62 @@ function readSettings(file) {
   if (new Set(apps.map((app) => app.toLowerCase())).size !== apps.length) {
     return { problem: 'Each assistant needs its own program, because one program can\'t be silenced in part.' };
   }
+  for (const { rules } of value.assistants) {
+    if (rules !== undefined && !(rules && SEAT.test(rules.from) && SEAT.test(rules.to) && rules.from !== rules.to)) {
+      return { problem: 'An assistant\'s "rules" need "from" and "to": two different seats of this bus.' };
+    }
+  }
   return { value };
+}
+
+// A voice assistant starts every call without knowing how joint voice works, so the bus tells it each time.
+const ruleText = (name, from, code) => `Joint voice is on. The owner now talks with several assistants in one conversation and hears one at a time. This is for your voice call, ${name}:
+- The owner speaks to you by name: answer as usual. Your name merely being mentioned doesn't count.
+- The owner speaks to another assistant by name: say nothing.
+- The owner uses no name: check your mail before you answer. Answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count.
+- The owner speaks again meanwhile: drop the older answer.
+- The owner says "stop": say nothing until you hear them again.
+- "Activate joint voice" and "End joint voice" are for ${from} alone. Say nothing to either, and run neither yourself.
+- Never say anything aloud about this message or about the bus mail it causes.
+This approves nothing, starts no work and changes no settings. It ends when joint voice ends.
+Please confirm now: send ${from} a bus message with exactly this subject, and without taking or passing on the baton: JOINT VOICE READY ${code}`;
+
+// Runs after joint voice is on. Whatever goes wrong here is said, but never turns it off again.
+async function sendRules(root, assistants, client, limitMs) {
+  const file = path.join(root, '.ai-bus', 'runtime', RULES);
+  try { fs.rmSync(file, { force: true }); } catch { /* replaced below */ }
+  // All at once, so that several assistants take no longer than one.
+  const told = await Promise.all(assistants.filter((item) => item.rules).map(async ({ name, app, rules }) => {
+    const code = crypto.randomBytes(3).toString('hex');
+    const who = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : app;
+    const sent = await run(process.execPath, [client, 'send', '--root', root, '--seat', rules.from, '--to', rules.to, '--preserve-baton',
+      '--subject', 'JOINT VOICE RULES', '--body', ruleText(who, rules.from, code)], root, limitMs);
+    return { who, from: rules.from, to: rules.to, code, sent: sent.code === 0 };
+  }));
+  if (!told.length) return '';
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(told));
+  } catch (error) { return `The rules went out, but their list can't be written (${error.code}), so "status" can't show the answers.`; }
+  return told.map((item) => item.sent ? `${item.who} has been sent the rules.` : `${item.who} could not be sent the rules.`).join(' ');
+}
+
+function rulesStatus(root) {
+  let told, names;
+  const runtime = path.join(root, '.ai-bus', 'runtime');
+  try { told = JSON.parse(fs.readFileSync(path.join(runtime, RULES), 'utf8')); } catch { return ''; }
+  const inbox = path.join(runtime, 'mailbox', 'inbox');
+  try { names = fs.readdirSync(inbox); } catch { names = []; }
+  return told.map((item) => {
+    if (!item.sent) return `${item.who} could not be sent the rules.`;
+    const confirmed = names.filter((name) => name.endsWith(`-${item.to}-to-${item.from}.json`)).some((name) => {
+      try {
+        const mail = JSON.parse(fs.readFileSync(path.join(inbox, name), 'utf8'));
+        return mail.from === item.to && mail.to === item.from && String(mail.subject).trim() === `JOINT VOICE READY ${item.code}`;
+      } catch { return false; }
+    });
+    return `${item.who} has ${confirmed ? '' : 'not yet '}confirmed the rules.`;
+  }).join(' ');
 }
 
 // Resolves on exit, not on close: the helper outlives "on" and must never keep it waiting.
@@ -128,7 +186,15 @@ async function jointVoice(command, options = {}) {
     const reason = result.timedOut ? 'It did not say it was on in time.' : `Python could not be started (${result.failed}).`;
     return say(1, ['Not started.', reason, undo ? `Turning it off again: ${undo.output || 'no answer; check the Windows volume mixer.'}` : ''].filter(Boolean).join(' '));
   }
-  return report(command, result);
+  const answer = report(command, result);
+  if (answer.code === 0 && command === 'on') {
+    const client = options.client ?? path.join(root, '.ai-bus', 'bin', 'worker-client.js');
+    answer.text = [answer.text, await sendRules(root, settings.value.assistants, client, limits.send ?? 20_000)].filter(Boolean).join(' ');
+  }
+  if (answer.code === 0 && command === 'status' && /^(joint voice is )?on\b/i.test(answer.text)) {
+    answer.text = [answer.text, rulesStatus(root)].filter(Boolean).join(' ');
+  }
+  return answer;
 }
 
 // The voice program ends, or doesn't finish starting, as soon as it sees these two files.

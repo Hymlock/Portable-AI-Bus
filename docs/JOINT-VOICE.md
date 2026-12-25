@@ -28,6 +28,8 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   nothing for this long) and `warnMinutes` (a sound this long before)
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said.
+- `rules` on an assistant, optional: `{ "from": "claude", "to": "codex" }`, two seats of this bus. Each time joint voice is
+  turned on, the bus mails that assistant how to behave on the call, because a new call starts without knowing it.
 
 Until a seat is named, nobody can turn it on from this bus; `off` and `status` work for every seat.
 To name one, put it in `allowedSeats` of `joint-voice.on` in `.ai-bus/capabilities.json`. Name
@@ -53,6 +55,11 @@ node .ai-bus/bin/worker-client.js run --root . --seat <seat> --capability joint-
 node .ai-bus/bin/worker-client.js run --root . --seat <seat> --capability joint-voice.off
 node .ai-bus/bin/worker-client.js run --root . --seat <seat> --capability joint-voice.status
 ```
+
+With `rules` set, `on` also says whether the rules went out, and `status` says whether the assistant has confirmed them.
+The bus can deliver that message, but it can't wake an assistant that is idle in its own chat window. Until the assistant
+has read its mail, it doesn't know the rules. The seat that ran `on` should see to that, or tell the owner. If the
+assistant starts a new call while joint voice is on, turn joint voice off and on again to send the rules anew.
 
 Rules for seats:
 
@@ -83,5 +90,7 @@ because whatever it says while silenced is lost.
 - It never records the assistants. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.
+- If Windows can't confirm a mute twice in a row just as an assistant's program opens a second sound, that sound may stay
+  muted. The helper leaves it alone because it could be your own mute.
 - If an assistant stays silent after `off`, run `joint-voice.status` and check the Windows volume
   mixer.

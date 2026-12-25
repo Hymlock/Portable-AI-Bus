@@ -86,6 +86,28 @@ test('on returns while the helper keeps running, a second on is refused, and off
   assert.deepEqual(await ask('off'), { code: 0, text: 'Already off. All sound is back.' });
 });
 
+test('on mails the rules once, status shows the confirmation, and a failed mail never ends joint voice', async (t) => {
+  const { root, ask } = await setup(t, { assistants: [{ name: 'One', app: 'FirstApp' }, { name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' } }] });
+  const client = path.join(root, 'client.js'), sent = path.join(root, 'sent.json'), inbox = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'inbox');
+  await fs.writeFile(client, `require('node:fs').writeFileSync(${JSON.stringify(sent)}, JSON.stringify(process.argv.slice(2)))`);
+  await fs.mkdir(inbox, { recursive: true });
+  assert.deepEqual(await ask('on', { client }), { code: 0, text: 'On. Two has been sent the rules.' });
+  const args = JSON.parse(await fs.readFile(sent, 'utf8'));
+  assert.deepEqual(args.slice(0, 8), ['send', '--root', root, '--seat', 'one', '--to', 'two', '--preserve-baton']);
+  const code = /JOINT VOICE READY ([0-9a-f]{6})/.exec(args.at(-1))[1];
+  assert.equal((await ask('status')).text, 'On. Two has not yet confirmed the rules.');
+  const mail = (from, subject, name) => fs.writeFile(path.join(inbox, name), JSON.stringify({ from, to: 'one', subject }));
+  await mail('two', 'NOT JOINT VOICE READY ' + code, '000001-two-to-one.json');
+  await mail('three', 'JOINT VOICE READY ' + code, '000002-three-to-one.json');
+  assert.match((await ask('status')).text, /not yet confirmed/);
+  await mail('two', 'JOINT VOICE READY ' + code, '000003-two-to-one.json');
+  assert.equal((await ask('status')).text, 'On. Two has confirmed the rules.');
+  assert.equal((await ask('off')).text, 'Off. All sound is back.');
+  assert.equal((await ask('status')).text, 'Off. All sound is back.');
+  assert.deepEqual(await ask('on', { client: path.join(root, 'gone.js') }), { code: 0, text: 'On. Two could not be sent the rules.' });
+  assert.equal((await ask('status')).text, 'On. Two could not be sent the rules.');
+});
+
 test('an on that never answers is turned off again and reported as not started', async (t) => {
   const { ask, state, calls } = await setup(t);
   await fs.mkdir(state);
@@ -106,7 +128,8 @@ test('wrong settings are explained and start nothing', async (t) => {
     [{ ...good, models: path.join(root, 'nowhere') }, /speech model/],
     [{ ...good, assistants: good.assistants.slice(0, 1) }, /at least two/],
     [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: "x'; calc; '" }] }, /program's name/],
-    [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: 'firstapp' }] }, /its own program/]
+    [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: 'firstapp' }] }, /its own program/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'one' } }] }, /two different seats/]
   ];
   for (const [settings, reason] of cases) {
     await fs.writeFile(file, JSON.stringify(settings));

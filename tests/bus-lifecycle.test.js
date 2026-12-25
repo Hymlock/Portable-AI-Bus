@@ -84,6 +84,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.writeFile(path.join(repo, 'dist', 'project-specialists.js'), 'project-specialists');
   await fsp.writeFile(path.join(repo, 'dist', 'reward-accounts.js'), 'reward-accounts');
   await fsp.writeFile(path.join(repo, 'dist', 'talent-directory.js'), 'talent-directory');
+  await fsp.writeFile(path.join(repo, 'dist', 'specialist-jobs.js'), 'specialist-jobs');
   await fsp.writeFile(path.join(repo, 'dist', 'talent-playbooks.js'), 'talent-playbooks');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-relay.js'), 'remote-relay');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-relay-token.js'), 'remote-relay-token');
@@ -132,6 +133,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/reward-accounts.js',
     '.ai-bus/bin/shared-relay-results.js',
     '.ai-bus/bin/skse-devkit.js',
+    '.ai-bus/bin/specialist-jobs.js',
     '.ai-bus/bin/talent-directory.js',
     '.ai-bus/bin/talent-playbooks.js',
     '.ai-bus/bin/tool-catalog.defaults.json',

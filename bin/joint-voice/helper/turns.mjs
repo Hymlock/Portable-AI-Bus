@@ -14,6 +14,18 @@ export class Speakers {
     for (const a of this.all) if (ids.includes(a.id) && !await this.sure('open', a, v)) return false; return true; }
 }
 
+// The questions to the mute switch. They are sent one at a time, so when the helper ends, at most one stands before the order to put the sound back. It counts as stuck when nothing at all has come back for `limitMs`, or when one question has waited `oldestMs` in all.
+// So a question is not blamed for the time it stood in line. An answer that comes later than that, or that belongs to another question, doesn't count: it is stuck too.
+export class Questions {
+  constructor(send, { broken, slow = () => {}, limitMs = 3200, oldestMs = 6200, slowMs = 1000, now = () => performance.now(), later = setTimeout, cancel = clearTimeout }) { Object.assign(this, { send, broken, slow, limitMs, oldestMs, slowMs, now, later, cancel }); this.line = []; this.stuck = false; }
+  ask(c) { return new Promise((ok, no) => { if (this.stuck) return no(new Error()); this.line.push({ c, ok, no, at: this.now() }); if (this.line.length === 1) this.next(); }); }
+  next() { const q = this.line[0]; this.watch(); if (q) this.send(q.c); }
+  stop() { this.stuck = true; this.cancel(this.timer); for (const x of this.line.splice(0)) x.no(new Error()); }
+  answer(l) { const q = this.line[0]; if (!q) return; if (this.now() > this.due || !l.startsWith(q.c + ' ')) return this.fail(); this.line.shift(); const ms = Math.round(this.now() - q.at); if (ms >= this.slowMs) this.slow(q.c, ms); this.next(); q.ok(l.slice(q.c.length + 1)); }
+  watch() { this.cancel(this.timer); const q = this.line[0]; if (!q) return; const t = this.now(); this.due = Math.min(t + this.limitMs, q.at + this.oldestMs); this.timer = this.later(() => this.fail(), Math.max(0, this.due - t)); }
+  fail() { const q = this.line[0]; const ms = Math.round(this.now() - q.at); this.stop(); this.broken(q.c, ms); }
+}
+
 // Several are to answer in turn: says when the next one's turn has come. tick() is called every `step` ms with who can be seen making sound.
 //  - The first has spoken and then been quiet for `end`, or has made no sound within `wait`.
 //  - The next one may have started its own early answer. If that was going on when the first stopped, it stays silenced until it has rested, so no half answer is heard.

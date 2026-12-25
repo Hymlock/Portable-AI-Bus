@@ -686,6 +686,8 @@ export function seatToolInvocation(command: string, argv: string[], seat: string
           body: messageBody(argv),
           // "I have it, I am working" - do not bounce the baton to whoever is waiting.
           ...(flag(argv, '--keep-baton') ? { keepBaton: true } : {}),
+          // Information only: whoever holds the baton keeps it, even a third seat.
+          ...(flag(argv, '--preserve-baton') ? { preserveBaton: true } : {}),
           // Item 18: retract-by-replacing in one operation, rather than send-then-supersede
           // with both instructions live in between.
           ...(option(argv, '--supersedes') === undefined
@@ -947,7 +949,7 @@ function validateCliArguments(command: string, args: string[]) {
   for (const name of commandValues[command] ?? []) valueOptions.add(name);
   if (command === 'inbox' || command === 'read') flags.add('--all');
   // --keep-baton takes no value: listing it as a value option made it consume the next token.
-  if (command === 'send') flags.add('--keep-baton');
+  if (command === 'send') { flags.add('--keep-baton'); flags.add('--preserve-baton'); }
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index];
