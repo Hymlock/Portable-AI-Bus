@@ -110,7 +110,7 @@ function turnRules(item, { assistants, noName = [], default: usual }) {
         : `the order is ${noName.map(nameOf).join(', ')}. Wait for your turn.`;
   return `- The owner names nobody: ${nobody}
 - The owner speaks to several of you by name: the order is ${order}. If you are the first of those named, answer. If not, wait for your turn. If you aren't among them, say nothing.
-- Waiting for your turn: check your mail, and answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count, and a missing one doesn't mean that it is your turn. If none has come after a minute, run the capability joint-voice.status once, without a word about it. If it says that joint voice is off, these rules are over. Otherwise go on waiting.`;
+- Waiting for your turn: check your mail, and answer only after a new note that this turn has passed to you, because whatever you say before it is lost. An old note doesn't count: the time in it must be later than the owner's question, and you use each note only once. A missing note doesn't mean that it is your turn. If none has come after a minute, run the capability joint-voice.status once, without a word about it. If it says that joint voice is off, these rules are over. Otherwise go on waiting.`;
 }
 
 // A voice assistant starts every call without knowing how joint voice works, so the bus tells it each time.

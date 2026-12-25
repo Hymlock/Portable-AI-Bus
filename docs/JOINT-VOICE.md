@@ -43,7 +43,7 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 
 - `python`: the full path of the Python program
 - `node`: the full path of `node.exe`
-- `models`: the full path of the speech model folder
+- `models`: the full path of the folder you downloaded the speech model into, or of the model's own folder
 - `microphone`: the beginning of its name in Windows. Empty means the Windows standard microphone
 - `assistants`: at least two, each with its own `id`, `name`, `aliases` (single words in small letters) and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody. It holds the `id` of each, and so does `default`
@@ -51,11 +51,12 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   (a sound this long before) and `minutes` (a fixed end even while you use it; 0 means none, and that is the
   standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
-  assistant, for example one that sends it a bus message. It never contains what was said. If it sends a bus message,
+  assistant, for example one that sends it a bus message. It never contains what was said. `{turn}` becomes a number that starts at 1 each time joint voice is
+  turned on, and `{time}` the time of day, so that an old message can be told from a new one. If it sends a bus message,
   use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. It runs whatever you write there, so use only your own commands. Every assistant with `rules` needs it, except the first in `noName`:
 
   ```json
-  "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex", "--preserve-baton", "--subject", "VOICE TURN", "--body", "It is your turn now."] }
+  "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex", "--preserve-baton", "--subject", "VOICE TURN {turn}, {time}", "--body", "It is your turn now."] }
   ```
 
 - `rules` on an assistant, optional: `{ "from": "claude", "to": "codex" }`, two seats of this bus. Each time joint voice is
@@ -136,6 +137,8 @@ because whatever it says while silenced is lost.
 - It doesn't record the assistants' sound. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.
+- After a restart of the PC in the middle of a call, an assistant can still be muted. Say "End joint voice" once, and its sound comes
+  back. The bus says so, in case you had muted it yourself.
 - If Windows can't confirm a mute twice in a row just as an assistant's program opens a second sound, that sound may stay
   muted. The helper leaves it alone because it could be your own mute.
 - If an assistant stays silent after `off`, run `joint-voice.status` and check the Windows volume

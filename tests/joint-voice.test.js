@@ -254,10 +254,11 @@ def launch(code, stdout=subprocess.PIPE):
         stderr=subprocess.DEVNULL, creationflags=0x08000000)
 class FakeNotes:
     def __init__(self, code): self.code = code; self.p = None
-    def start(self, cmd, folder): self.p = launch(self.code); return self.p
+    def start(self, cmd, folder): self.cmd = cmd; self.p = launch(self.code); return self.p
 def sent(code):
     notes = FakeNotes(code); events = []
-    send({'command': ['fixture'], 'success': 'SENT_OK'}, {'name':'fixture','id':'fixture'}, lambda *a: events.append(a), notes)
+    send({'command': ['fixture', '{name} {turn}, {time}'], 'success': 'SENT_OK'}, {'name':'fixture','id':'fixture'}, 7, lambda *a: events.append(a), notes)
+    assert re.fullmatch(r'fixture 7, \\d\\d:\\d\\d:\\d\\d', notes.cmd[1]), notes.cmd
     assert notes.p.poll() is not None and notes.p.stdout.closed
     return events[-1][-1]
 p = launch("import sys;sys.stdout.buffer.write(b'x'*4000000+b'SENT_OK');sys.stdout.flush()")
