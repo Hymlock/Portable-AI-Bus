@@ -19,6 +19,21 @@ It is optional and **off by default**. It never starts by itself.
 On a Mac or on Linux, stop here: joint voice needs Windows, so don't install anything for it. An assistant can run
 `joint-voice.status` to check, without any settings.
 
+## The first time
+
+It understands English only. You need Python 3.9 or newer and Node.js 22 or newer.
+
+1. Install the speech recognition: `python -m pip install faster-whisper`
+2. Get the speech model once. Run this in a folder of your choice. It is the only step that uses the internet:
+   `python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8', download_root='voice-models')"`
+   The setting `models` is then the full path of that `voice-models` folder.
+3. Fill in the settings, see below. Write paths with `/`. The Task Manager, under Details, shows the name of each assistant's program.
+4. Name the seat that may turn it on, see below. It must be an assistant that can run commands.
+5. Start the bus. Open every assistant's voice call, and let each one say something.
+6. Say "Activate joint voice" to that seat, or write it. A sound plays twice when it is on.
+7. Say each name once with a short question. Then ask the seat for `joint-voice.status`.
+8. Say "End joint voice" when you are done. Hanging up doesn't end it while the assistant's program stays open.
+
 ## Settings
 
 Copy `.ai-bus/bin/joint-voice/config.example.json` to `.ai-bus/joint-voice.json` and fill it
@@ -27,14 +42,20 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `python`: the full path of the Python program
 - `node`: the full path of `node.exe`
 - `models`: the full path of the speech model folder
-- `assistants`: at least two, each with `name`, `aliases` and `app` (the program's name without `.exe`)
-- `noName`: who answers, and in which order, when you name nobody
+- `microphone`: the beginning of its name in Windows. Empty means the Windows standard microphone
+- `assistants`: at least two, each with its own `id`, `name`, `aliases` and `app` (the program's name without `.exe`)
+- `noName`: who answers, and in which order, when you name nobody. It holds the `id` of each, and so does `default`
 - `limits`: `quietMinutes` (it ends when you have said nothing for this long; 60 unless you change it), `warnMinutes`
   (a sound this long before) and `minutes` (a fixed end even while you use it; 0 means none, and that is the
   standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said. If it sends a bus message,
-  use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn.
+  use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. Every assistant with `rules` needs it, except the first in `noName`:
+
+  ```json
+  "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex", "--preserve-baton", "--subject", "VOICE TURN", "--body", "It is your turn now."] }
+  ```
+
 - `rules` on an assistant, optional: `{ "from": "claude", "to": "codex" }`, two seats of this bus. Each time joint voice is
   turned on, the bus mails that assistant how to behave on the call, because a new call starts without knowing it.
 
@@ -89,6 +110,7 @@ Rules for seats:
   phrase to it by name does it pass the words on to that seat, and says no more than that.
 - If it already is on or off, do nothing more.
 - Report what the command printed. Don't say it is on or off before that.
+- If the owner says that joint voice went off by itself, run `status` and read out the reason.
 
 ## Who is heard
 
@@ -102,10 +124,14 @@ because whatever it says while silenced is lost.
 
 ## Privacy and limits
 
-- While it is on, the microphone is heard by a program on this PC that turns your
-  speech into text to find names and the stop phrase. Nothing
-  you say is saved or sent; its log holds times and turns only. When it is off, it doesn't listen.
-- It never records the assistants. It only reads how loud their programs are.
+- While it is on, a program on this PC listens to the microphone and turns all speech in the room into text, to find
+  names and the stop phrase. It saves and sends neither the sound nor the text. When it is off, it doesn't listen.
+- The assistants' own calls go on as usual: each company hears you, whoever's turn it is.
+- With `rules` set, the assistants write down their spoken answers as bus messages, and an answer can repeat what you
+  said. Other assistants read these messages, and they stay in `.ai-bus` until you delete them.
+- A small log with times, turns, the assistants' names and errors stays in the folder `portable-ai-bus-joint-voice` in
+  your temp folder. You can delete it when joint voice is off.
+- It doesn't record the assistants' sound. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.
 - If Windows can't confirm a mute twice in a row just as an assistant's program opens a second sound, that sound may stay

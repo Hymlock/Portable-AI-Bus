@@ -117,6 +117,8 @@ This deletes saved work and can't be undone. If you may need the messages or the
 | Instruction and `docs/ai-*.md` files that the bus made and nobody has changed since | Those that you changed, and all files that were there before |
 | The bus's own lines in `.git/info/exclude`, except the one for a kit that stays | Your project's files and Git history |
 
+If you used joint voice, its small log stays in the folder `portable-ai-bus-joint-voice` in your temp folder. You can delete that folder.
+
 The command stops only a server that this VS Code window started. It doesn't end background workers, so do that first.
 
 Use the command from the Command Palette. In the chat, `@ai-bus` removes the bus without asking, and it does so for almost any sentence with the word "remove", "delete" or "uninstall" in it. Don't use these words there.

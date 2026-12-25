@@ -39,7 +39,6 @@
   "tailWaitSeconds": 15,
   "longestTurnSeconds": 120,
   "phrases": {
-    "on": "activate joint voice",
     "off": [
       "end joint voice", "disable joint voice",
       "in joint voice",

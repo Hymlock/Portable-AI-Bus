@@ -50,7 +50,7 @@ async function setup(t, settings) {
       python: process.execPath,
       node: process.execPath,
       models: path.join(root, 'models'),
-      assistants: [{ name: 'One', app: 'FirstApp' }, { name: 'Two', app: 'Second App' }],
+      assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App' }],
       ...settings
     }));
   }
@@ -87,7 +87,7 @@ test('on returns while the helper keeps running, a second on is refused, and off
 });
 
 test('on mails the rules once, status shows the confirmation, and a failed mail never ends joint voice', async (t) => {
-  const { root, ask } = await setup(t, { assistants: [{ name: 'One', app: 'FirstApp' }, { name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' } }] });
+  const { root, ask } = await setup(t, { noName: ['a', 'b'], assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' }, onTurn: { command: ['x.exe'] } }] });
   const client = path.join(root, 'client.js'), sent = path.join(root, 'sent.json'), inbox = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'inbox');
   await fs.writeFile(client, `require('node:fs').writeFileSync(${JSON.stringify(sent)}, JSON.stringify(process.argv.slice(2)))`);
   await fs.mkdir(inbox, { recursive: true });
@@ -95,6 +95,7 @@ test('on mails the rules once, status shows the confirmation, and a failed mail 
   const args = JSON.parse(await fs.readFile(sent, 'utf8'));
   assert.deepEqual(args.slice(0, 8), ['send', '--root', root, '--seat', 'one', '--to', 'two', '--preserve-baton']);
   assert.match(args.at(-1), /after each spoken answer, send one one bus message with the subject "VOICE NOTE, Two, what I just said"/);
+  assert.match(args.at(-1), /the order is One, Two\. Check your mail[^\n]*new note[^\n]*joint-voice\.status/);
   const code = /JOINT VOICE READY ([0-9a-f]{6})/.exec(args.at(-1))[1];
   assert.equal((await ask('status')).text, 'On. Two has not yet confirmed the rules.');
   const mail = (from, subject, name) => fs.writeFile(path.join(inbox, name), JSON.stringify({ from, to: 'one', subject }));
@@ -107,6 +108,19 @@ test('on mails the rules once, status shows the confirmation, and a failed mail 
   assert.equal((await ask('status')).text, 'Off. All sound is back.');
   assert.deepEqual(await ask('on', { client: path.join(root, 'gone.js') }), { code: 0, text: 'On. Two could not be sent the rules.' });
   assert.equal((await ask('status')).text, 'On. Two could not be sent the rules.');
+});
+
+test('only an assistant after the first is told to wait for a note', async (t) => {
+  for (const [noName, wanted, unwanted] of [[['b', 'a'], /uses no name: answer as usual/, /new note/], [['a'], /uses no name: say nothing/, /new note/], [undefined, /uses no name: answer as usual/, /new note/]]) {
+    const { root, ask } = await setup(t, { noName, assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' } }] });
+    const client = path.join(root, 'client.js'), sent = path.join(root, 'sent.json');
+    await fs.writeFile(client, `require('node:fs').writeFileSync(${JSON.stringify(sent)}, JSON.stringify(process.argv.slice(2)))`);
+    assert.equal((await ask('on', { client })).code, 0);
+    const text = JSON.parse(await fs.readFile(sent, 'utf8')).at(-1);
+    assert.match(text, wanted);
+    assert.doesNotMatch(text, unwanted);
+    await ask('off');
+  }
 });
 
 test('an on that never answers is turned off again and reported as not started', async (t) => {
@@ -130,7 +144,12 @@ test('wrong settings are explained and start nothing', async (t) => {
     [{ ...good, assistants: good.assistants.slice(0, 1) }, /at least two/],
     [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: "x'; calc; '" }] }, /program's name/],
     [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: 'firstapp' }] }, /its own program/],
-    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'one' } }] }, /two different seats/]
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'one' } }] }, /two different seats/],
+    [{ ...good, assistants: [good.assistants[0], { name: 'Two', app: 'Second App' }] }, /its own "id"/],
+    [{ ...good, noName: ['a', 'dot'] }, /No assistant has "dot"/],
+    [{ ...good, default: 'dot' }, /No assistant has "dot"/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], onTurn: 'send a note' }] }, /"onTurn" must be/],
+    [{ ...good, noName: ['a', 'b'], assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one', to: 'two' } }] }, /needs "onTurn"/]
   ];
   for (const [settings, reason] of cases) {
     await fs.writeFile(file, JSON.stringify(settings));
