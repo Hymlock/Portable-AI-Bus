@@ -379,7 +379,17 @@ function signInHint(kind, command, cwd, launch = require('node:child_process').s
     let child, output = '', timer;
     const finish = value => { clearTimeout(timer); resolve(value); };
     try {
-      child = launch(command, codex ? ['login', 'status'] : ['auth', 'status'],
+      const args = codex ? ['login', 'status'] : ['auth', 'status'];
+      // The worker uses cmd.exe for batch files. A status check never runs a shell.
+      // Use only known npm entry points beside a standard shim.
+      if (/\.(cmd|bat)$/i.test(command)) {
+        const folder = path.join(path.dirname(command), 'node_modules');
+        const entry = path.join(folder, codex ? '@openai/codex/bin/codex.js' : '@anthropic-ai/claude-code/cli.js');
+        if (!path.isAbsolute(command) || !fs.existsSync(entry)) return finish('unknown');
+        command = process.execPath;
+        args.unshift(entry);
+      }
+      child = launch(command, args,
         { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       timer = setTimeout(() => {
         finish('unknown');
@@ -393,9 +403,9 @@ function signInHint(kind, command, cwd, launch = require('node:child_process').s
       child.once('close', code => {
         if (code === 0) return finish('signed in');
         if (code !== 1) return finish('unknown');
-        if (codex) return finish(/^\s*not logged in\s*$/im.test(output) ? 'not signed in — run codex login' : 'unknown');
+        if (codex) return finish(/^\s*not logged in\s*$/im.test(output) ? 'not signed in â€” run codex login' : 'unknown');
         try {
-          if (JSON.parse(output).loggedIn === false) return finish('not signed in — run claude auth login');
+          if (JSON.parse(output).loggedIn === false) return finish('not signed in â€” run claude auth login');
         } catch { /* older CLI or failed check */ }
         finish('unknown');
       });
@@ -405,12 +415,16 @@ function signInHint(kind, command, cwd, launch = require('node:child_process').s
 
 function workerSummary(seat, processes, ready, hint) {
   const matches = processes?.filter(p => p.type === 'brain' && p.seat === seat);
-  let state = 'waiting (could not verify worker)';
-  if (matches?.length === 0) state = 'not started (no worker process found)';
+  let state = 'Waiting. Could not verify the worker yet.';
+  if (matches?.length === 0) state = 'Not started. No worker process is running.';
   if (matches?.length === 1) {
-    try { state = ready(matches[0]) ? 'started' : 'waiting (loaded code not confirmed)'; } catch { /* unknown */ }
+    try {
+      state = ready(matches[0]) ? 'Started.' : 'Waiting for the worker to be ready. Check again in half a minute.';
+    } catch { /* keep waiting */ }
   }
-  return seat + '  ' + state + (hint ? ' | CLI ' + hint : '');
+  if (hint === 'signed in') state += ' Signed in.';
+  if (hint?.startsWith('not signed in')) state += ' Not signed in. Run ' + (seat === 'codex' ? 'codex login' : 'claude auth login') + '.';
+  return seat + ': ' + state;
 }
 
 module.exports = {

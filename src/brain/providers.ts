@@ -259,7 +259,7 @@ export function cliProvider(options: CliProviderOptions = {}): ModelProvider {
       if (!processAvailable(command, process.env, cwd)) {
         return {
           ok: false,
-          detail: `\`${command}\` was not found. Install with ` +
+          detail: `Claude Code was not found. Install with ` +
                   '`npm i -g @anthropic-ai/claude-code`, or configure a different provider.'
         };
       }
@@ -365,7 +365,7 @@ export function sdkProvider(kind: 'api' | 'oauth', options: SdkProviderOptions =
       } catch (error) {
         return {
           ok: false,
-          detail: `@anthropic-ai/sdk unavailable: ${(error as Error).message}. ` +
+          detail: `@anthropic-ai/sdk unavailable. ` +
                   'Install it in this workspace, or use provider "cli".'
         };
       }
@@ -597,7 +597,7 @@ export function codexProvider(options: CodexProviderOptions = {}): ModelProvider
     async probe() {
       return processAvailable(command, process.env, cwd)
         ? { ok: true, detail: 'codex reachable (authentication verified on first call)' }
-        : { ok: false, detail: `codex not usable: command not found (${command})` };
+        : { ok: false, detail: `codex not usable: command not found. Check that its program is on PATH.` };
     },
 
     async ask(prompt, { systemPrompt = '', timeoutMs = options.timeoutMs ?? 600_000 } = {}) {
@@ -877,7 +877,7 @@ export function grokProvider(options: GrokProviderOptions = {}): ModelProvider {
       // call on every startup to find out is the mistake the codex probe deliberately avoids.
       return processAvailable(command, process.env, cwd)
         ? { ok: true, detail: 'grok reachable (authentication verified on first call)' }
-        : { ok: false, detail: `grok not usable: command not found (${command})` };
+        : { ok: false, detail: `grok not usable: command not found. Check that its program is on PATH.` };
     },
 
     async ask(prompt, { systemPrompt = '', timeoutMs = options.timeoutMs ?? 600_000, responseSchema } = {}) {

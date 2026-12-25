@@ -136,15 +136,15 @@ test('startup hints use status only, in parallel, with no account details or rea
   };
   const checks = ['codex','cli','grok'].map(kind => signInHint(kind,kind,'.',fake));
   assert.deepEqual(calls,[['codex',['login','status']],['cli',['auth','status']]]);
-  assert.deepEqual(await Promise.all(checks),['not signed in — run codex login','not signed in — run claude auth login','']);
+  assert.deepEqual(await Promise.all(checks),['not signed in â€” run codex login','not signed in â€” run claude auth login','']);
   assert.equal(await signInHint('codex','hang','.',fake,15),'unknown');
   assert.equal(await signInHint('cli','ok','.',fake),'signed in');
   assert.equal(await signInHint('cli','bad','.',()=>{throw Error('private')}),'unknown');
   const workers = [{type:'brain',seat:'codex'}];
-  assert.match(workerSummary('codex',workers,()=>true,'unknown'),/ started .*unknown/);
-  assert.match(workerSummary('codex',workers,()=>false),/waiting/);
-  assert.match(workerSummary('codex',undefined,()=>true),/waiting/);
-  assert.match(workerSummary('codex',[],()=>true),/not started .*no worker/);
+  assert.equal(workerSummary('codex',workers,()=>true,'unknown'),'codex: Started.');
+  assert.match(workerSummary('codex',workers,()=>false),/Waiting/);
+  assert.match(workerSummary('codex',undefined,()=>true),/Waiting/);
+  assert.match(workerSummary('codex',[],()=>true),/Not started.*No worker/);
 });
 
 test('bus-down uses stop-only on an empty disposable project', t => {
@@ -154,4 +154,21 @@ test('bus-down uses stop-only on an empty disposable project', t => {
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/nothing was running/);
   assert.deepEqual(fs.readdirSync(root),[]);
+});
+
+test('standard npm shims use Node directly and a bare batch file stays unknown',async t=>{
+  const {signInHint,workerSummary}=require('../scripts/bus-processes');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'bus-sign-in-'));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  for(const [kind,name,entry,args] of [
+    ['codex','codex','@openai/codex/bin/codex.js',['login','status']],
+    ['cli','claude','@anthropic-ai/claude-code/cli.js',['auth','status']]]){
+    const shim=path.join(base,name+'.cmd'),js=path.join(base,'node_modules',entry);
+    fs.writeFileSync(shim,'exit /b 17');
+    assert.equal(await signInHint(kind,shim,base),'unknown');
+    fs.mkdirSync(path.dirname(js),{recursive:true});
+    fs.writeFileSync(js,'process.exitCode=JSON.stringify(process.argv.slice(2))==='+JSON.stringify(JSON.stringify(args))+'?0:17');
+    assert.equal(await signInHint(kind,shim,base),'signed in');
+    assert.match(workerSummary(name,[{type:'brain',seat:name}],()=>true,'not signed in'),/Started\. Not signed in\. Run /);
+  }
 });

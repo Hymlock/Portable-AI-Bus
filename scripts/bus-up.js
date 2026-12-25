@@ -432,10 +432,10 @@ async function missingPrograms() {
   for (const seat of brainSeats) {
     const health = await Promise.resolve()
       .then(() => resolveChain(providerConfigs(process.env, seat, workdir), {}).probe())
-      .catch((error) => ({ ok: false, detail: error.message }));
+      .catch(() => ({ ok: false, detail: 'Could not check this worker. Check PORTABLE_AI_BUS_PROVIDER_CHAIN for this seat.' }));
     if (health.ok) continue;
     log('');
-    log(`${seat} can't work yet: check its program and provider settings.`);
+    log(`${seat} can't work yet: ${health.detail}`);
     log('Install its program, sign in there, and then run this command again.');
     log(`If you don't want to use ${seat}, leave it out: --brains ${brainSeats.filter((other) => other !== seat).join(',') || 'none'}`);
   }
