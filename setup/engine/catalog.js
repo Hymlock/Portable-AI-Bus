@@ -11,11 +11,12 @@ const rows = [
   ['code','VS Code','Microsoft.VisualStudioCode','code.visualstudio.com','Microsoft terms','Code.exe'],
   ['ext','Bus window for VS Code','vsix','github.com/Hymlock/Portable-AI-Bus/releases','MIT'],
   ['voice','Joint voice','python','github.com/SYSTRAN/faster-whisper','MIT'],
+  ['hear','English hearing model','whisper','huggingface.co/Systran/faster-whisper-base.en','MIT'],
   ['cpp','C++ development kit','kit','visualstudio.microsoft.com/visual-cpp-build-tools/','Microsoft and individual package terms'],
   ['sky','Skyrim plugin add-on','git','github.com/CharmedBaryon/CommonLibSSE-NG','Project and dependency licences'],
   ['apk','Android app kit','kit','developer.android.com/studio#command-line-tools-only','Android SDK licence and OpenJDK terms'],
   ['exe','Windows program kit','kit','nsis.sourceforge.io','NSIS licences and MIT'],
-  ['comfy','ComfyUI','Comfy.ComfyUI-Desktop','www.comfy.org/download','GPL-3.0','ComfyUI.exe'],
+  ['comfy','ComfyUI','portable','github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0','GPL-3.0','ComfyUI.exe'],
   ['pic','Picture generation','workflow','docs.comfy.org/tutorials','Workflow terms'],
   ['vid','Video generation','workflow','docs.comfy.org/tutorials','Workflow terms'],
   ['snd','Sound generation','workflow','docs.comfy.org/tutorials','Workflow terms'],
@@ -38,5 +39,7 @@ const components = [
 const kits = {cpp:['msvc','cmake','ninja','vcpkg'],apk:['jdk','sdk'],exe:['nsis','electron']};
 const items = new Map([...rows,...components].map(([id,name,how,host,licence,exe]) =>
   [id,{id,name,how,source:host?'https://'+host:'',licence,exe,size:null}]));
+items.get('comfy').size=1.9703159;
+items.get('hear').size=0.14776951;
 const catalog = () => rows.map(([id]) => ({...items.get(id)}));
 module.exports = {items,kits,catalog};
