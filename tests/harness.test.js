@@ -716,9 +716,14 @@ test('cleaning up old requests never turns a completed call into a failed one', 
   const servers = [1, 2, 3].map(() => new HarnessServer(root, { token: 't', credentialsDir: path.join(root, '.credentials') }));
   await fs.mkdir(servers[0].requestsDir, { recursive: true });
   await Promise.all(Array.from({ length: 1_050 }, (_, i) => fs.writeFile(path.join(servers[0].requestsDir, `old-${i}.json`), '{}')));
-  await Promise.all(Array.from({ length: 45 }, (_, i) => servers[i % 3].storeRequest({ requestId: `r-${i}`, principal: 'codex', status: 'completed' })));
+  // Three streams side by side, so that one removes files while another looks at them.
+  await Promise.all(servers.map(async (server, n) => {
+    for (let i = n; i < 45; i += 3) await server.storeRequest({ requestId: `r-${i}`, principal: 'codex', status: 'completed' });
+  }));
   for (let i = 0; i < 45; i += 1) {
     assert.equal((await servers[0].loadStoredRequest(`r-${i}`, 'codex')).status, 'completed');
   }
+  servers[0].pruneStoredRequests = async () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }); };
+  await servers[0].storeRequest({ requestId: 'sent', principal: 'codex', status: 'completed' });
   assert.ok((await fs.readdir(servers[0].requestsDir)).filter((name) => name.endsWith('.json')).length <= 1_000 + 45);
 });
