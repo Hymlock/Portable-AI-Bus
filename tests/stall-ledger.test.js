@@ -336,7 +336,7 @@ test('process-host: a stall that times out is timed-out, not exhausted', async (
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
-  child.kill = () => true;
+  child.kill = () => { child.emit('exit', null); child.emit('close', null); return true; };   // a timeout is reported only when it has ended
   const result = await runProcess('model', ['ask'], {
     timeoutMs: 40,
     stallMs: 5,
