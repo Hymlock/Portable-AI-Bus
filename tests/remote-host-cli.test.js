@@ -102,18 +102,24 @@ test('attention adapter routes exact metadata and only one scoped informational 
 });
 
 test('the sender of a task outside the approval is told once, without the text of the task',async()=>{
- let halted=true,code='task_outside_approved_activation_policy',kind='task',broken=false;const sent=[];
+ let halted=true,code='task_outside_approved_activation_policy',kind='task',broken=false,race=false;const failed=new Set(),again=[];const sent=[];
  const row=seq=>({seq,kind,from:'alice',createdAt:new Date(now).toISOString(),subject:'private subject',body:'private body'});
  const dispatcher={readActivationRouting:()=>({activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']}),
   validateDispatchTask:()=>{throw Error(code);}};
- await runRemoteHost(args,{dispatcher,now:()=>now,call:async(_o,name,input,id)=>{
+ await runRemoteHost(args,{dispatcher,now:()=>now,later:run=>again.push(run),call:async(_o,name,input,id)=>{
    if(name==='mailbox_inbox')return {result:{messages:[row(input.afterSeq+1)]}};
    if(name==='mailbox_status')return {result:{brief:true,halted,agents:['duet','alice'],unread:{alice:0},queue:{unread:{alice:0},maxUnreadPerSeat:1}}};
    if(broken)throw Error('no connection');
+   if(failed.has(id))throw Object.assign(Error('failed before'),{code:'recorded_failure'});
+   if(race){failed.add(id);throw Error('the bus is halted');}
    sent.push({name,input,id});return {result:{seq:99}};
  },controller:(_m,a)=>({run:async()=>{
    assert.equal(await a.select(7),undefined);assert.equal(sent.length,0,'a paused bus gets no note');
+   assert.equal(again.length,1,'it is tried again later');
    halted=false;broken=true;assert.equal(await a.select(7),undefined);broken=false;
+   // Paused exactly between the look and the note: that id has failed for good, the next one goes through.
+   race=true;await a.select(7);race=false;assert.equal(sent.length,0);
+   again.at(-1)();await new Promise(resolve=>setTimeout(resolve,50));
    assert.equal(await a.select(7),undefined);assert.equal(await a.select(7),undefined);
    assert.equal(sent.length,1);assert.equal(sent[0].name,'mailbox_send');
    assert.equal(sent[0].input.to,'alice');assert.equal(sent[0].input.kind,'note');assert.equal(sent[0].input.preserveBaton,true);

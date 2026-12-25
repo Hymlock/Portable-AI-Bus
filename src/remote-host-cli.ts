@@ -11,7 +11,7 @@ type Dispatcher={
   validateDispatchTask:(path:string,sha:string,project:string,sender:string,message:unknown,now?:number)=>{assignmentSha256:string;seq:number;project:string;from:string};
   dispatchRelay:(request:DispatchRequest)=>Promise<Row>;
 };
-type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;share?:typeof shareImportedResult;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions,subscribe?:undefined,hintSubscribe?:(receive:(c:CommentSignal)=>Promise<boolean>,signal:AbortSignal)=>Promise<()=>void>)=>Promise<void>}};
+type CliRuntime={dispatcher?:Dispatcher;call?:typeof callSeatTool;now?:()=>number;later?:(run:()=>void)=>void;share?:typeof shareImportedResult;controller?:(membership:Membership,adapters:HostAdapters)=>{run:(options:WorkerClientOptions,subscribe?:undefined,hintSubscribe?:(receive:(c:CommentSignal)=>Promise<boolean>,signal:AbortSignal)=>Promise<()=>void>)=>Promise<void>}};
 type CliOptions={manifestPath:string;activationSha256:string;signal?:AbortSignal};
 const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -74,11 +74,18 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     const code=error instanceof Error?error.message:'';
     if(told.has(seq)||!Object.prototype.hasOwnProperty.call(REFUSED,code))return;
     try{
-      if(relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,sender))return;
-      await call(worker,'mailbox_send',{from:routing.remoteSeat,to:sender,kind:'note',preserveBaton:true,
-        subject:'REMOTE-REFUSED task '+seq,body:'Task '+seq+' was not sent to the remote helper: '+REFUSED[code]+'. (This note comes from the connection on this computer, not from the helper.)'},'remote-refused:'+options.activationSha256.slice(0,16)+':'+seq);
-      told.add(seq);
-    }catch{/* It is said at the next look. A notice must never stop the connection. */}
+      if(relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,sender))throw new Error('later');
+      route();if(!await readCurrent(seq))return; // the approval and the task may have changed meanwhile
+      for(let attempt=0;attempt<5;attempt++)try{
+        // The same id is never carried out twice. One that failed, for example because the bus was paused in that moment,
+        // stays failed, so the next try needs its own.
+        await call(worker,'mailbox_send',{from:routing.remoteSeat,to:sender,kind:'note',preserveBaton:true,
+          subject:'REMOTE-REFUSED task '+seq,body:'Task '+seq+' was not sent to the remote helper: '+REFUSED[code]+'. (This note comes from the connection on this computer, not from the helper.)'},'remote-refused:'+options.activationSha256.slice(0,16)+':'+seq+':'+attempt);
+        told.add(seq);return;
+      }catch(failure){if((failure as {code?:unknown})?.code!=='recorded_failure')throw failure;}
+    }catch{ // A notice must never stop the connection.
+      if(!options.signal?.aborted)(runtime.later??((run:()=>void)=>{setTimeout(run,60_000).unref();}))(()=>{if(!options.signal?.aborted)void select(seq).catch(()=>undefined);});
+    }
   };
   const select:HostAdapters['select']=async(seq)=>{
     const m=await readCurrent(seq);
