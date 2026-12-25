@@ -181,3 +181,23 @@ test('legacy catalog migration, actual standing demerit from zero-earning projec
  // Prior playbook provenance is still historical, not silently recertified after correction.
  assert.equal(playbook.search(baseTemplate.id,['continuity'])[0].reputationSnapshotMatchesCurrent,false);
 });
+
+test('cold Windows ACL setup and verification keep a finite deadline and fail closed', { skip:process.platform!=='win32' }, t=>{
+ const cp=require('node:child_process'),run=cp.execFileSync;
+ const calls=[];
+ let failure='create';
+ t.mock.method(cp,'execFileSync',(exe,args,options)=>{
+  if(!/powershell\.exe$/i.test(exe))return run(exe,args,options);
+  const stage=options.env.PAB_TALENT_NEW_DIRECTORY?'create':'verify';
+  calls.push([stage,options.timeout]);
+  if(stage===failure)throw Object.assign(new Error('private path'),{code:'ETIMEDOUT'});
+  return run(exe,args,options);
+ });
+ for(const stage of ['create','verify']){
+  failure=stage;
+  const f=fixture(t);
+  assert.throws(()=>f.enroll(baseTemplate),{message:(stage==='create'?'talent_registry_acl_creation_failed':'activation_output_acl_unverified')+': PowerShell timed out after 30000 ms'});
+  assert.deepEqual(fs.readdirSync(f.dir),[]);
+ }
+ assert.deepEqual(calls,[['create',30000],['create',30000],['verify',30000]]);
+});

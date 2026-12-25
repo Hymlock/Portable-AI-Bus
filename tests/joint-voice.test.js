@@ -304,7 +304,12 @@ test('the shipped template lets every seat stop joint voice and no seat start it
   } finally {
     for (const [name, value] of Object.entries(kept)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
-  await fs.access(path.join(root, '.portable-ai-bus', 'joint-voice', 'cancel'));
+  const cancel = path.join(root, '.portable-ai-bus', 'joint-voice', 'cancel');
+  if (process.platform === 'win32') await fs.access(cancel);
+  else {
+    assert.match(receipt.stdout.tail, /Joint voice needs Windows/);
+    await assert.rejects(fs.access(cancel), { code: 'ENOENT' });
+  }
   assert.equal(receipt.status, 'passed');
   assert.match(receipt.stdout.tail, /^Off\./);
 });

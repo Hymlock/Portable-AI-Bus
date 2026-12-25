@@ -26,11 +26,13 @@ test('process identity parser keeps root, workdir, seat, and brain distinct', ()
 });
 
 test('exact-root selection never captures a same-seat process from another Bus', () => {
-  const brain = fakeWin('C','kit','brains','agent-seat.js'), cli = fakeWin('C','kit','dist','brain','cli.js');
-  const first = identifyNodeProcess({pid:10,commandLine:`node ${cli} --root ${fakeWin('C','bus-a')} --workdir ${fakeWin('C','repo-a')} --seat codex --brain ${brain}`});
-  const second = identifyNodeProcess({pid:11,commandLine:`node ${cli} --root ${fakeWin('C','bus-b')} --workdir ${fakeWin('C','repo-b')} --seat codex --brain ${brain}`});
-  assert.deepEqual(processesForRoot([first, second], fakeWin('C','bus-a')).map((item) => item.pid), [10]);
-  assert.equal(samePath(first.workdir, fakeWin('C','repo-a')), true);
+  // Root selection requires absolute host paths. Parser cases still exercise Windows quoting.
+  const host = (...parts) => path.resolve(path.parse(process.cwd()).root, ...parts);
+  const brain = host('kit','brains','agent-seat.js'), cli = host('kit','dist','brain','cli.js');
+  const first = identifyNodeProcess({pid:10,commandLine:`node ${cli} --root ${host('bus-a')} --workdir ${host('repo-a')} --seat codex --brain ${brain}`});
+  const second = identifyNodeProcess({pid:11,commandLine:`node ${cli} --root ${host('bus-b')} --workdir ${host('repo-b')} --seat codex --brain ${brain}`});
+  assert.deepEqual(processesForRoot([first, second], host('bus-a')).map((item) => item.pid), [10]);
+  assert.equal(samePath(first.workdir, host('repo-a')), true);
   assert.equal(samePath(first.workdir, second.workdir), false);
 });
 
