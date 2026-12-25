@@ -467,7 +467,7 @@ export class EvidenceStore {
     const started = Date.now();
     const id = randomUUID();
     while (!await this.publishLock(lockPath, id)) {
-      if (await this.lockIsDebris(lockPath) && await this.clearDebris(lockPath)) continue;
+      if (await this.clearDebris(lockPath)) continue;
       if (Date.now() - started >= EVIDENCE_LOCK_TIMEOUT_MS) {
         throw new Error(`Timed out waiting for the evidence lock: ${lockPath}`);
       }
@@ -504,35 +504,48 @@ export class EvidenceStore {
    * A lock is debris unless it NAMES A LIVE POSITIVE INTEGER PID. Empty bytes, `{not-json`, an
    * object without a pid, a float, a string, a directory: none of them is an owner, and debris
    * that outlasts its process is an outage. A lock that is gone, or that can't be read for a
-   * moment, is not debris: there is nothing to clear.
+   * moment, is not debris: there is nothing to clear. The answer names exactly this piece of debris.
    */
-  private async lockIsDebris(lockPath: string): Promise<boolean> {
-    let raw: string;
+  private async debrisKey(lockPath: string): Promise<string | undefined> {
+    let raw = '';
     try {
       raw = await fs.readFile(lockPath, 'utf8');
     } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'EISDIR';
+      if ((error as NodeJS.ErrnoException).code !== 'EISDIR') return undefined;
     }
     try {
       const owner = JSON.parse(raw.replace(/^\uFEFF/, '').trim()) as LockOwner | null;
       const pid = owner?.pid;
-      return !(typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && lockOwnerAlive(owner as LockOwner));
-    } catch {
-      return true;
-    }
+      if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && lockOwnerAlive(owner as LockOwner)) return undefined;
+    } catch { /* not a record at all */ }
+    const file = await fs.stat(lockPath, { bigint: true }).catch(() => undefined);
+    return file && createHash('sha256').update(`${file.ino}:${file.mtimeNs}:${raw}`).digest('hex').slice(0, 24);
   }
 
-  /** One program clears at a time, and looks again first. Else the second would remove the first one's new lock. */
+  /**
+   * One program clears at a time, and looks again first. Else the second would remove the first
+   * one's new lock. The mark belongs to this one piece of debris, never to a later one. If the
+   * program that clears dies too, its mark is debris itself, and the next program marks that.
+   */
   private async clearDebris(lockPath: string): Promise<boolean> {
-    const clearing = `${lockPath}.clearing`;
+    const debris = await this.debrisKey(lockPath);
+    if (!debris) return false;
     const id = randomUUID();
-    if (!await this.publishLock(clearing, id)) return false;
+    const marks: string[] = [];
+    for (let key: string | undefined = debris; ;) {
+      const mark = `${lockPath}.clearing-${key}`;
+      if (await this.publishLock(mark, id)) { marks.push(mark); break; }
+      key = await this.debrisKey(mark);
+      if (!key || marks.length >= 8) return false;
+      marks.push(mark);
+    }
     try {
-      if (!await this.lockIsDebris(lockPath)) return false;
+      if (await this.debrisKey(lockPath) !== debris) return false;
       await fs.rm(lockPath, { force: true, recursive: true, maxRetries: 8, retryDelay: 25 });
       return true;
     } finally {
-      await this.releaseLock(clearing, id);
+      // The marks of the dead ones first, ours last.
+      for (const mark of marks) await fs.rm(mark, { force: true, maxRetries: 8, retryDelay: 25 });
     }
   }
 

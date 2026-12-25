@@ -23,10 +23,10 @@ You should see `v22` or a higher number.
 **2. Make the test folder and go there**
 
 ```bash
-mkdir -p ~/"bus-test/my project" && cd ~/bus-test
+mkdir ~/bus-test && mkdir ~/"bus-test/my project" && cd ~/bus-test
 ```
 
-Nothing appears. Stay in this folder for all steps.
+Nothing appears. Stay in this folder for all steps. If you see "File exists", you already have a folder with this name. Then stop, because the last step deletes `bus-test`. Give your own folder another name first.
 
 **3. Get the bus**
 
