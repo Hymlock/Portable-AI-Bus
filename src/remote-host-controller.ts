@@ -150,6 +150,15 @@ function hostStatus(h:NonNullable<ReturnType<typeof checkedHost>>):{state:'runni
   if(!positive(l.pid)||!hex(l.pin)||typeof l.born!=='string'||! /^(?:win:\d{15,20}|linux:[a-f0-9-]{36}:\d+)$/.test(l.born))return {state:'unknown'};
   const current=birth(l.pid);return {state:current==='unknown'?'unknown':current===l.born?'running':'absent',pin:l.pin};
 }
+export function connectionStatus(m:Membership){
+  const h=checkedHost(m.root);
+  if(!h)return {connection:'absent',sent:0,waiting:0,uncertain:0};
+  const pin=digestMembership(m),live=hostStatus(h);
+  const rows=hostReceipts(h).filter(x=>x.pin===pin).map(x=>x.receipt);
+  const uncertain=rows.filter(r=>r.state==='reserved'||r.state==='held').length;
+  return {connection:live.state==='running'&&live.pin!==pin?'other activation':live.state,
+    sent:rows.length-uncertain,waiting:rows.filter(r=>r.state==='outstanding').length,uncertain};
+}
 /** Read-only heartbeat, never exposes errors or process command lines. */
 export function remoteAttentionLines(root:string):string[]{
   try{

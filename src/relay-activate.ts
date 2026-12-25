@@ -4,6 +4,8 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {parseRelayConfig,relayConfigDigest,RelayConfig} from './remote-relay';
+import {connectionStatus} from './remote-host-controller';
+import {membershipFor} from './remote-host-cli';
 import {readActivationRouting} from './relay-dispatch';
 import {activateSharedResults} from './shared-relay-results';
 import {callSeatTool} from './worker-client';
@@ -12,7 +14,7 @@ import {credentialWorkspaceKey} from './workspace-key';
 type Row=Record<string,unknown>;
 type Policy={contentCategories:string[];workKinds:string[];capabilities:string[]};
 type ReadinessRow={capability:string;status:'standing-confirmed'|'limited';reason?:string};
-type Spec={schemaVersion:1;projectId:string;root:string;rosterSeat:string;templatePath:string;templateSha256:string;outputDirectory:string;appId:number;installationId:number;pemPath:string;maxTaskBytes:number;policy:Policy;expiresAt?:string;providerId?:string;branchCodeRequest?:{repo:string;repoId:number;branch:string};providerReadiness?:unknown};
+type Spec={schemaVersion:1;projectId:string;root:string;rosterSeat:string;templatePath:string;templateSha256?:string;outputDirectory:string;appId:number;installationId:number;pemPath:string;maxTaskBytes:number;policy:Policy;expiresAt?:string;providerId?:string;branchCodeRequest?:{repo:string;repoId:number;branch:string};providerReadiness?:unknown};
 type Runtime={call?:typeof callSeatTool;now?:()=>number;assertPrivate?:(directory:string)=>void};
 const MAX_SPEC=128*1024, MAX_SENDERS=64;
 const categories=new Set(['public-documentation','public-source-code','approved-nonsensitive-project']);
@@ -49,7 +51,7 @@ function instant(x:unknown){
 function setOf(x:unknown,allowed:Set<string>):x is string[]{return Array.isArray(x)&&x.length>0&&x.length<=allowed.size&&new Set(x).size===x.length&&x.every(v=>typeof v==='string'&&allowed.has(v));}
 function parseSpec(value:unknown,now:number):Spec{
   const x=object(value);
-  need(x&&exact(x,['schemaVersion','projectId','root','rosterSeat','templatePath','templateSha256','outputDirectory','appId','installationId','pemPath','maxTaskBytes','policy',...(x.expiresAt===undefined?[]:['expiresAt']),...(x.providerId===undefined?[]:['providerId']),...(x.branchCodeRequest===undefined?[]:['branchCodeRequest']),...(x.providerReadiness===undefined?[]:['providerReadiness'])])&&x.schemaVersion===1&&projectId(x.projectId)&&abs(x.root)&&seat(x.rosterSeat)&&abs(x.templatePath)&&digest(x.templateSha256)&&abs(x.outputDirectory)&&positive(x.appId)&&positive(x.installationId)&&abs(x.pemPath)&&positive(x.maxTaskBytes)&&x.maxTaskBytes<=16*1024,'activation_invalid_spec');
+  need(x&&exact(x,['schemaVersion','projectId','root','rosterSeat','templatePath',...(x.templateSha256===undefined?[]:['templateSha256']),'outputDirectory','appId','installationId','pemPath','maxTaskBytes','policy',...(x.expiresAt===undefined?[]:['expiresAt']),...(x.providerId===undefined?[]:['providerId']),...(x.branchCodeRequest===undefined?[]:['branchCodeRequest']),...(x.providerReadiness===undefined?[]:['providerReadiness'])])&&x.schemaVersion===1&&projectId(x.projectId)&&abs(x.root)&&seat(x.rosterSeat)&&abs(x.templatePath)&&(x.templateSha256===undefined||digest(x.templateSha256))&&abs(x.outputDirectory)&&positive(x.appId)&&positive(x.installationId)&&abs(x.pemPath)&&positive(x.maxTaskBytes)&&x.maxTaskBytes<=16*1024,'activation_invalid_spec');
   const p=object(x.policy);
   need(p&&exact(p,['contentCategories','workKinds','capabilities'])&&setOf(p.contentCategories,categories)&&setOf(p.workKinds,kinds)&&setOf(p.capabilities,capabilities),'activation_invalid_policy');
   need(x.expiresAt===undefined||instant(x.expiresAt)>now,'activation_expired');
@@ -122,6 +124,7 @@ async function inspect(specPath:string,runtime:Runtime){
   need(!within(root,templatePath)&&!within(root,pemPath)&&!within(root,read.actual),'activation_private_inputs_must_be_outside_project');
   need(!same(templatePath,pemPath),'activation_template_key_overlap');
   const template=parseRelayConfig(readJson(templatePath,8192).value);
+  s.templateSha256??=relayConfigDigest(template);
   need(relayConfigDigest(template)===s.templateSha256&&template.tokenKind==='installation','activation_template_digest_or_token_kind');
   need(template.mailboxKind!=='pull_request'||template.pullRequestWrite===true,'activation_pr_write_not_approved');
   if(s.branchCodeRequest)need(s.branchCodeRequest.repo.toLowerCase()!==template.repo.toLowerCase()&&s.branchCodeRequest.repoId!==template.repoId,'activation_code_repo_must_differ_from_relay');
@@ -145,7 +148,7 @@ async function inspect(specPath:string,runtime:Runtime){
 }
 export async function planRelayActivation(specPath:string,runtime:Runtime={}){
   const x=await inspect(specPath,runtime);
-  return{status:'plan',...x.preview,previewSha256:x.previewSha256};
+  return{status:'plan',templateSha256:x.s.templateSha256,...x.preview,previewSha256:x.previewSha256};
 }
 function writeNew(file:string,value:unknown){
   const data=JSON.stringify(value,null,2)+'\n',fd=fs.openSync(file,'wx',0o600);
@@ -234,17 +237,76 @@ function options(args:string[],allowed:string[],flags:string[]=[]){
   }
   return v;
 }
+// The board keeps the original pin even after the manifest is disabled.
+function boardActivation(directory:string){
+  const root=realDir(path.resolve(directory)),board=boardPolicyPath(root);
+  need(same(realFile(board),board),'activation_board_path_changed');
+  const b=readJson(board).value;
+  need(b.schemaVersion===1&&b.rootKey===credentialWorkspaceKey(root)&&abs(b.manifest)&&digest(b.activationSha256)&&seat(b.remoteSeat),'activation_board_invalid');
+  const file=readJson(b.manifest),m=file.value,p=object(m.project);
+  need(m.activationId===b.activationId&&typeof m.active==='boolean'&&p&&abs(p.root)&&same(root,realDir(p.root)),'activation_project_mismatch');
+  const original=m.active?file.hash:hash(JSON.stringify({...m,active:true},null,2)+'\n');
+  need(original===b.activationSha256,'activation_digest_mismatch');
+  return {root,file,m,p,pin:original,seat:b.remoteSeat as string};
+}
+// Identify a generated route even if the caller copied or renamed the file.
+// Only a missing board policy means a legacy project. Missing pinned files fail closed.
+export function routeApproval(root:string,config:RelayConfig){
+  if(!exists(boardPolicyPath(root)))return;
+  const {file,p,pin}=boardActivation(root);
+  need(Array.isArray(p.senders)&&p.senders.length,'activation_missing_senders');
+  const digest=relayConfigDigest(config);
+  for(const sender of p.senders){
+    if(sender.configSha256===digest)return {path:file.actual,sha256:pin};
+    const original=parseRelayConfig(readJson(sender.configPath,8192).value);
+    need(relayConfigDigest(original)===sender.configSha256,'activation_route_changed');
+    need(original.bridge!==config.bridge,'activation_route_changed');
+  }
+}
+export function revokeByRoot(root:string,confirmed:boolean){
+  need(confirmed,'activation_pause_confirmation_required');
+  const {file}=boardActivation(root);
+  return deactivateRelayActivation(file.actual,file.hash,'revoke',confirmed);
+}
+export function activationStatus(directory:string){
+  const {root,file,m,p,pin,seat}=boardActivation(directory);
+  need(Array.isArray(p.senders)&&p.senders.length,'activation_missing_senders');
+  const route=p.senders[0],config=parseRelayConfig(readJson(route.configPath,8192).value);
+  need(relayConfigDigest(config)===route.configSha256&&config.seat===seat,'activation_route_changed');
+  const membership=membershipFor({root,remoteSeat:seat,activationId:String(m.activationId),approvedAt:String(m.approvedAt),
+    project:String(p.id),repoId:Number(p.repoId),issueId:Number(p.issueId),senders:p.senders.map(r=>r.sender)},pin);
+  const expired=typeof m.expiresAt==='string'&&Date.parse(m.expiresAt)<=Date.now();
+  const active=m.active&&!expired;
+  if(active)readActivationRouting(file.actual,pin);
+  const stats=connectionStatus(membership);
+  const connection=stats.connection==='running'?'running':stats.connection==='unknown'?'unknown':'not running';
+  const message=active
+    ? `Remote helper is authorized. Connection: ${connection}. Sent ${stats.sent}, waiting ${stats.waiting}, uncertain ${stats.uncertain}. GitHub App access not checked.`
+    : `Local activation ended. Connection: ${connection}. Old tasks and copies may remain. Check GitHub and stop the helper there.`;
+  return {message,status:active?'on':'ended',remoteSeat:seat,approvedAt:m.approvedAt,expiresAt:m.expiresAt??null,
+    ...stats,mayReceive:active?route.policy:null,
+    privatePage:'https://github.com/'+config.repo+(config.mailboxKind==='pull_request'?'/pull/':'/issues/')+config.issue,
+    githubApp:'Not checked. Check GitHub Settings, Applications, Installed GitHub Apps.'};
+}
 async function cli(){
   const [operation,...args]=process.argv.slice(2);let result:unknown;
   if(operation==='plan'||operation==='activate'){
     const v=options(args,operation==='plan'?['--spec']:['--spec','--preview-sha256','--confirm'],['--confirm']);
     need(typeof v['--spec']==='string','activation_cli_spec_required');
     result=operation==='plan'?await planRelayActivation(v['--spec']):await activateRelayProject(v['--spec'],v['--confirm']===true,typeof v['--preview-sha256']==='string'?v['--preview-sha256']:undefined);
+  }else if(operation==='status'||(operation==='revoke'&&args.includes('--root'))){
+    const v=options(args,operation==='status'?['--root']:['--root','--confirm'],['--confirm']);
+    need(typeof v['--root']==='string','activation_root_required');
+    if(operation==='revoke')result=revokeByRoot(v['--root'],v['--confirm']===true);
+    else try{result=activationStatus(v['--root']);}catch{
+      process.exitCode=1;
+      result={status:'unknown',message:"I couldn't verify this activation. Nothing was sent or changed. Check the project's saved approval and connection before continuing."};
+    }
   }else if(operation==='pause'||operation==='revoke'){
     const v=options(args,['--manifest','--activation-sha256','--confirm'],['--confirm']);
     need(typeof v['--manifest']==='string'&&typeof v['--activation-sha256']==='string','activation_cli_manifest_and_pin_required');
     result=deactivateRelayActivation(v['--manifest'],v['--activation-sha256'],operation,v['--confirm']===true);
-  }else throw new Error('relay-activate.js plan|activate --spec <file>; pause|revoke --manifest <file> --activation-sha256 <sha> --confirm');
+  }else throw new Error('relay-activate.js plan|activate --spec <file>; status --root .; revoke --root . --confirm; pause|revoke --manifest <file> --activation-sha256 <sha> --confirm');
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
-if(require.main===module)cli().catch((e:unknown)=>{process.stderr.write((e instanceof Error?e.message:String(e))+'\n');process.exitCode=1;});
+if(require.main===module)cli().catch((e:unknown)=>{process.stderr.write((e instanceof Error&&/^[a-z][a-z0-9_]+$/.test(e.message)?e.message:'activation_could_not_be_verified')+'\n');process.exitCode=1;});

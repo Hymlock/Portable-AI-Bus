@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { assertActivationGuard, ActivationGuard, parseRelayConfig, relayConfigDigest, RelayConfig } from './remote-relay';
+import { requireRouteApproval, assertActivationGuard, ActivationGuard, parseRelayConfig, relayConfigDigest, RelayConfig } from './remote-relay';
 
 type Row=Record<string,unknown>;
 type Input={root:string;relayConfigPath:string;appId:number;installationId:number;pemPath:string;operation:'export'|'import'|'adopt-export'|'adopt-import'|'discover';seq:number;commentId?:number;page?:number;confirm:boolean;expectedConfigSha256?:string;expectedAssignmentSha256?:string;activationGuard?:ActivationGuard};
@@ -169,6 +169,7 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
   const root=fs.realpathSync(input.root),cfgPath=fs.realpathSync(input.relayConfigPath);
   assertActivationGuard(input.activationGuard);
   const c=cfgRead(cfgPath);
+  requireRouteApproval(root,c,input.activationGuard);
   invariant(input.expectedConfigSha256===undefined||input.expectedConfigSha256===relayConfigDigest(c),'approved_config_digest_mismatch');
   invariant(input.expectedAssignmentSha256===undefined||/^[a-f0-9]{64}$/.test(input.expectedAssignmentSha256),'invalid_expected_assignment_digest');
   invariant(c.tokenKind==='installation'&&c.operatorLogin.endsWith('[bot]'),'installation_bot_config_required');
