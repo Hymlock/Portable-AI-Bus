@@ -127,7 +127,7 @@ export function parseChatAction(request: { command?: string; prompt: string }): 
     return { kind: 'removeHint' };
   }
 
-  const phaseMatch = prompt.match(/\b(?:set|move|change)\s+(?:the\s+)?phase\s+(?:to\s+)?([A-Z_]+)/i);
+  const phaseMatch = prompt.match(/^(?:please\s+)?(?:set|move|change)\s+(?:the\s+)?phase\s+(?:to\s+)?([A-Z_]+)[ .!]*$/i);
   if (phaseMatch) {
     const phase = phaseMatch[1].toUpperCase();
     if (!isPhase(phase)) {
@@ -136,7 +136,7 @@ export function parseChatAction(request: { command?: string; prompt: string }): 
     return { kind: 'setPhase', phase };
   }
 
-  if (/\b(start|begin|init)\b/.test(lower) && /\btask\b/.test(lower)) {
+  if (/^(please )?(start|begin|init(ialize)?)\s+((a|the|new|a new)\s+)?task\b/.test(lower)) {
     return parseStartAction(prompt);
   }
 

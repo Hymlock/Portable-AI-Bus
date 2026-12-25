@@ -42,7 +42,7 @@ test('the other words still work', () => {
 });
 
 test('a question is not an order', () => {
-  for (const words of ['Can I continue tomorrow?', 'How do I pause the bus?', "Don't suspend the bus", 'why did you pause', 'How do I install Codex?', 'restore my old login page']) {
+  for (const words of ['Can I continue tomorrow?', 'How do I pause the bus?', "Don't suspend the bus", 'why did you pause', 'How do I install Codex?', 'restore my old login page', 'How do I start a task to fix it?', 'How do I change phase to PLANNING?']) {
     assert.equal(said(words), 'help', words);
   }
 });

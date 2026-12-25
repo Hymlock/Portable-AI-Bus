@@ -1,19 +1,18 @@
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { PHASES, type Phase, WorkspaceBus } from './bus';
+import { PHASES, type Phase, WorkspaceBus, isRunning } from './bus';
 import { parseChatAction, type ChatAction } from './chat-action';
 import { BusMessage, MailboxStatus, MailboxStore, plainMessage } from './mailbox';
 import { CapabilityRunner } from './capabilities';
 import { runVscodeLmWorker } from './vscode-lm-worker';
 import { HarnessManager } from './harness-manager';
 import { ReminderTracker } from './reminders';
-import { plainError, taskToReplace } from './person-texts';
+import { plainError } from './person-texts';
 
 const activeLmWorkers = new Set<string>();
 const LM_WORKER_SEAT = 'pab-lm-worker';
 const harnessManager = new HarnessManager();
-const PAUSED_HERE = 'Paused by the owner in VS Code';
 const PAUSED_TEXT = 'The bus is paused. Work that has begun isn\'t stopped. Run "Portable AI Bus: Continue the Bus" to go on.';
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -133,7 +132,6 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.startTask', async () => {
       await withWorkspaceAction(bus, async (root) => {
-        if (!(await mayReplaceTask(bus, root))) return;
         const task = await vscode.window.showInputBox({
           prompt: 'Task',
           placeHolder: 'Fix checkout race condition'
@@ -198,7 +196,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.pauseBus', async () => {
       await withBus(bus, async (root) => {
-        await mailboxFor(root).halt(PAUSED_HERE, { force: true, by: 'operator' });
+        await pause(root);
         void refreshStatusBar();
         void vscode.window.showInformationMessage(PAUSED_TEXT);
       });
@@ -213,12 +211,12 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('portableAiBus.remove', async () => {
       let removed = false;
       await withWorkspaceAction(bus, async (root) => {
+        if (await bus.serverRunsElsewhere(root)) throw new Error('The server of this bus still runs in another window or program. End it there first. Nothing was deleted.');
         const name = path.basename(root);
         const confirmed = await vscode.window.showWarningMessage(`Delete the bus from "${name}"?`, { modal: true, detail: [
           'Deleted for good: all messages, goals, proof of work, logs, settings and specialists in ".ai-bus", and everything in "tmp/ai-prompts".',
           'Kept: your project, instruction files that you changed, and ".ai-bus/toolchains".',
-          'This can\'t be undone. To keep a copy, cancel and copy the folder ".ai-bus" first.',
-          ...(await serverRunsElsewhere(root) ? ['The server of this bus still runs in another window or program. Cancel and end it there first.'] : [])
+          'This can\'t be undone. To keep a copy, cancel and copy the folder ".ai-bus" first.'
         ].join('\n\n') }, 'Delete the Bus');
         if (confirmed !== 'Delete the Bus') {
           return;
@@ -274,12 +272,12 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!to) {
           return;
         }
-        const kind =
-          (await vscode.window.showInputBox({
-            prompt: 'Kind',
-            value: 'note',
-            placeHolder: 'note | ack | finding | handoff | coordination'
-          })) || 'note';
+        const kind = await vscode.window.showInputBox({
+          prompt: 'Kind',
+          value: 'note',
+          placeHolder: 'note | ack | finding | handoff | coordination'
+        });
+        if (kind === undefined) return;
         const subject = await vscode.window.showInputBox({
           prompt: 'Subject',
           placeHolder: 'One-line subject'
@@ -294,7 +292,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!body?.trim()) {
           return;
         }
-        const message = await store.send({ from, to, kind, subject, body });
+        const message = await store.send({ from, to, kind: kind.trim() || 'note', subject, body });
         void vscode.window.showInformationMessage(`Sent mailbox #${message.seq} ${from} → ${to}`);
         void refreshStatusBar();
       });
@@ -312,11 +310,11 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!pathsRaw?.trim()) {
           return;
         }
-        const why =
-          (await vscode.window.showInputBox({
-            prompt: 'Why',
-            placeHolder: 'short reason'
-          })) || '';
+        const why = await vscode.window.showInputBox({
+          prompt: 'Why',
+          placeHolder: 'short reason'
+        });
+        if (why === undefined) return;
         const paths = pathsRaw
           .split(',')
           .map((item) => item.trim())
@@ -687,31 +685,10 @@ async function renderHarnessRuntimeStatus(root: string, ownedByWindow: boolean) 
   ].join('\n');
 }
 
-function isRunning(pid: unknown) {
-  if (!Number.isInteger(pid)) return false;
-  try {
-    process.kill(pid as number, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-async function serverRunsElsewhere(root: string) {
-  const file = path.join(root, '.ai-bus', 'runtime', 'harness', 'endpoint.json');
-  const endpoint = await fs.readFile(file, 'utf8').then((text) => JSON.parse(text) as { pid?: unknown }).catch(() => undefined);
-  return !harnessManager.owns(root) && isRunning(endpoint?.pid);
-}
-
-/** A new task overwrites the last one's plan, handoff, review and log, and Git doesn't have them. */
-async function mayReplaceTask(bus: WorkspaceBus, root: string) {
-  if (!(await bus.isInitialized(root)) || await bus.isSuspended(root)) return true;
-  const old = taskToReplace((await bus.getStatus(root)).currentTask);
-  return !old || (await vscode.window.showWarningMessage(
-    `Replace the task "${old}"?`,
-    { modal: true, detail: 'Its plan, handoff, review and log in the folder "docs" are overwritten. This can\'t be undone. Messages stay.' },
-    'Replace Task'
-  )) === 'Replace Task';
+/** A bus that is paused already keeps its reason. */
+async function pause(root: string) {
+  const store = mailboxFor(root);
+  if (!(await store.status()).halted) await store.halt('Paused by the owner in VS Code', { force: true, by: 'operator' });
 }
 
 /** An existing bus only gets the new task. Its other files stay as they are. */
@@ -783,7 +760,7 @@ async function handleChatAction(
       stream.markdown('The instruction files of the bus are back.');
       return;
     case 'pauseBus':
-      await mailboxFor(root).halt(PAUSED_HERE, { force: true, by: 'operator' });
+      await pause(root);
       stream.markdown(PAUSED_TEXT);
       return;
     case 'continueBus':
@@ -804,10 +781,6 @@ async function handleChatAction(
       stream.markdown(['```text', bus.renderStatus(await bus.getStatus(root)), '```'].join('\n'));
       return;
     case 'start':
-      if (!(await mayReplaceTask(bus, root))) {
-        stream.markdown('The task stays as it was.');
-        return;
-      }
       await startTask(bus, root, {
         task: action.task,
         goal: action.goal,

@@ -52,7 +52,7 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
   assistant, for example one that sends it a bus message. It never contains what was said. `{turn}` becomes a number that starts at 1 each time joint voice is
-  turned on, and `{time}` the time of day, so that an old message can be told from a new one. If it sends a bus message,
+  turned on, and `{time}` the time of day, which helps to tell an old message from a new one. If it sends a bus message,
   use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. It runs whatever you write there, so use only your own commands. Every assistant with `rules` needs it, except the first in `noName`:
 
   ```json
@@ -137,8 +137,9 @@ because whatever it says while silenced is lost.
 - It doesn't record the assistants' sound. It only reads how loud their programs are.
 - Every assistant still hears you and may still answer silently, which can use up allowance.
 - When it ends, all sound is put back. If the helper is closed by force, a small guard does it.
-- After a restart of the PC in the middle of a call, an assistant can still be muted. Say "End joint voice" once, and its sound comes
-  back. The bus says so, in case you had muted it yourself.
+- After a restart of the PC in the middle of a call, an assistant can still be muted. Say "End joint voice" once. If the bus is
+  sure that it muted the assistant, its sound comes back, and you are told. If it isn't sure, it names the assistant, and you
+  check it in the Windows volume mixer.
 - If Windows can't confirm a mute twice in a row just as an assistant's program opens a second sound, that sound may stay
   muted. The helper leaves it alone because it could be your own mute.
 - If an assistant stays silent after `off`, run `joint-voice.status` and check the Windows volume

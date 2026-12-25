@@ -57,6 +57,21 @@ async function run() {
   await vscode.commands.executeCommand('portableAiBus.continueBus');
   assert.equal((await new MailboxStore(first).status()).halted, false);
   await new MailboxStore(first).registerAgents(['helper']);
+  // A new task keeps a copy of the last one's files, and a bus is only removed when it is one and nothing else runs it.
+  const staged = new WorkspaceBus({});
+  await fs.writeFile(path.join(first, 'docs', 'ai-review.md'), 'a review by hand\n', 'utf8');
+  await staged.initTask(first, { task: 'Next' });
+  const copies = path.join(first, '.ai-bus', 'runtime', 'earlier-tasks');
+  assert.equal(await fs.readFile(path.join(copies, (await fs.readdir(copies))[0], 'ai-review.md'), 'utf8'), 'a review by hand\n');
+  await fs.writeFile(path.join(first, 'docs', 'ai-plan.md'), 'project-owned plan\n', 'utf8');
+  await fs.mkdir(path.join(first, '.ai-bus', 'runtime', 'harness'), { recursive: true });
+  await fs.writeFile(endpointPath(first), JSON.stringify({ pid: process.ppid }), 'utf8');
+  await assert.rejects(staged.remove(first), /still runs in another window/);
+  await assert.rejects(vscode.commands.executeCommand('portableAiBus.remove'), /still runs in another window/);
+  await fs.rm(endpointPath(first));
+  await fs.mkdir(path.join(second, 'tmp', 'ai-prompts'), { recursive: true });
+  await assert.rejects(staged.remove(second), /Nothing was deleted/);
+  await fs.access(path.join(second, 'tmp', 'ai-prompts'));
   for (const relative of [
     '.ai-bus/bin/mailbox.js', '.ai-bus/bin/harness.js', '.ai-bus/bin/worker-client.js',
     '.ai-bus/bin/evidence.js', '.ai-bus/bin/claim-walk.js',

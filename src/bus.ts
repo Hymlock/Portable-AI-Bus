@@ -118,6 +118,16 @@ const ALLOWED_OVERLAY_DESTINATIONS = new Set([
 const EXCLUDE_BLOCK_START = '# BEGIN AI_BUS_LOCAL';
 const EXCLUDE_BLOCK_END = '# END AI_BUS_LOCAL';
 
+export function isRunning(pid: unknown): boolean {
+  if (!Number.isInteger(pid)) return false;
+  try {
+    process.kill(pid as number, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 export class WorkspaceBus {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -293,6 +303,7 @@ export class WorkspaceBus {
     const goal = options.goal?.trim() || 'Define the desired outcome.';
     const validation = options.validation?.trim() || '- TBD';
 
+    await this.keepEarlierTask(root);
     await this.writeFile(
       paths.planPath,
       [
@@ -377,6 +388,18 @@ export class WorkspaceBus {
     statusMarkdown = this.replaceSection(statusMarkdown, 'Log', 'No workflow activity yet.');
     await this.writeFile(paths.statusPath, statusMarkdown);
     await this.writePromptArtifacts(root, 'PLANNING');
+  }
+
+  /** A new task overwrites these files, and Git doesn't have them. So a copy of the last ones stays. */
+  private async keepEarlierTask(root: string) {
+    const paths = this.getPaths(root);
+    const folder = path.join(paths.busDir, 'runtime', 'earlier-tasks', this.nowIso().replace(/[^0-9TZ]/g, '-'));
+    await this.assertContainedPath(root, folder, 'copy of the last task');
+    for (const file of [paths.planPath, paths.handoffPath, paths.reviewPath, paths.statusPath]) {
+      if (!(await this.exists(file))) continue;
+      await fs.mkdir(folder, { recursive: true });
+      await fs.copyFile(file, path.join(folder, path.basename(file)));
+    }
   }
 
   async getStatus(root: string): Promise<BusStatus> {
@@ -544,9 +567,22 @@ export class WorkspaceBus {
     return this.withOverlayLock(root, () => this.removeUnlocked(root));
   }
 
+  /** The server of this bus lives in another window or program, and would go on writing files. */
+  async serverRunsElsewhere(root: string): Promise<boolean> {
+    const file = path.join(this.getPaths(root).busDir, 'runtime', 'harness', 'endpoint.json');
+    const pid = await fs.readFile(file, 'utf8').then((text) => (JSON.parse(text) as { pid?: unknown }).pid).catch(() => undefined);
+    return pid !== process.pid && isRunning(pid);
+  }
+
   private async removeUnlocked(root: string) {
     const paths = this.getPaths(root);
     const ownership = await this.readOwnershipLedger(root);
+    if (!ownership && !(await this.exists(paths.manifestPath))) {
+      throw new Error('VS Code didn\'t set up a bus in this project, so there is nothing that it can remove safely. Nothing was deleted.');
+    }
+    if (await this.serverRunsElsewhere(root)) {
+      throw new Error('The server of this bus still runs in another window or program. End it there first. Nothing was deleted.');
+    }
     if (ownership?.suspendedFiles) {
       const restoreFiles = this.trustedOwnedFiles(ownership.managedFiles, ownership.suspendedFiles);
       await this.restoreSuspendedOverlay(root, restoreFiles);
