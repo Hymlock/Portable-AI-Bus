@@ -27,7 +27,7 @@ test('codex is found in the VS Code extension directory, not just on PATH', () =
   try {
     assert.equal(resolveCodexCommand(), path.join(binDir, exe));
   } finally {
-    process.env.USERPROFILE = savedHome;
+    if (savedHome === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedHome;
     process.env.PATH = savedPath;
     if (savedExplicit) process.env.CODEX_CLI_PATH = savedExplicit;
     fs.rmSync(home, { recursive: true, force: true });

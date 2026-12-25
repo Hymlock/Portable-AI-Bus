@@ -1,3 +1,4 @@
+import { lockOwner, lockOwnerAlive, type LockOwner } from './lock-owner';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -200,17 +201,6 @@ type EvidenceFile = {
 const SCHEMA = 1 as const;
 const EVIDENCE_LIMIT_BYTES = 2048;
 const EVIDENCE_LOCK_TIMEOUT_MS = 10_000;
-
-/** Signal 0 tests for existence without delivering anything. EPERM means alive but foreign. */
-function evidenceProcessAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 export class EvidencePromotionError extends Error {
   constructor(message: string) {
@@ -475,56 +465,80 @@ export class EvidenceStore {
     const lockPath = `${this.filePath}.lock`;
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
     const started = Date.now();
-    let owns = false;
-    while (!owns) {
-      try {
-        const handle = await fs.open(lockPath, 'wx');
-        await handle.writeFile(JSON.stringify({ pid: process.pid, at: nowIso() }));
-        await handle.close();
-        owns = true;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        // Windows reports EEXIST when the lock path is a DIRECTORY; Unix reports EISDIR on the
-        // open itself. Either way there is no owner there. Found by grok (r13c): a directory
-        // at the lock path made the non-recursive rm below throw instead of clearing debris.
-        if (code !== 'EEXIST' && code !== 'EISDIR') throw error;
-        const raw = await fs.readFile(lockPath, 'utf8').catch(() => '');
-        let owner: { pid?: unknown } | undefined;
-        try {
-          const text = raw.replace(/^﻿/, '').trim();
-          owner = text ? JSON.parse(text) as { pid?: unknown } : undefined;
-        } catch {
-          owner = undefined;
-        }
-        /**
-         * A lock is debris unless it NAMES A LIVE POSITIVE INTEGER PID.
-         *
-         * My version only recovered when the pid was present AND dead, so every other shape
-         * of rubbish - empty bytes, `{not-json`, a JSON object with no pid, a float, a
-         * string, a directory - was treated as a live owner and blocked every writer for the
-         * full ten-second timeout. Debris that outlasts its process is an outage, and this is
-         * the positive form of the rule: only a live owner holds the lock.
-         */
-        const pid = owner?.pid;
-        const liveOwner = typeof pid === 'number'
-          && Number.isSafeInteger(pid)
-          && pid > 0
-          && evidenceProcessAlive(pid);
-        if (!liveOwner) {
-          await fs.rm(lockPath, { force: true, recursive: true });
-          continue;
-        }
-        if (Date.now() - started >= EVIDENCE_LOCK_TIMEOUT_MS) {
-          throw new Error(`Timed out waiting for the evidence lock: ${lockPath}`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 25));
+    const id = randomUUID();
+    while (!await this.publishLock(lockPath, id)) {
+      if (await this.lockIsDebris(lockPath) && await this.clearDebris(lockPath)) continue;
+      if (Date.now() - started >= EVIDENCE_LOCK_TIMEOUT_MS) {
+        throw new Error(`Timed out waiting for the evidence lock: ${lockPath}`);
       }
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
     try {
       return await action();
     } finally {
-      await fs.rm(lockPath, { force: true, recursive: true });
+      await this.releaseLock(lockPath, id);
     }
+  }
+
+  /**
+   * The lock appears with its owner already inside. It used to be created empty and filled a moment
+   * later. Whoever looked in between took it for debris, removed it, and two programs wrote at once.
+   */
+  private async publishLock(lockPath: string, id: string): Promise<boolean> {
+    const candidate = `${lockPath}.${process.pid}.${randomUUID()}.candidate`;
+    try {
+      await fs.writeFile(candidate, JSON.stringify(lockOwner({ id })), { encoding: 'utf8', flag: 'wx' });
+      await fs.link(candidate, lockPath);
+      return true;
+    } catch (error) {
+      // Windows answers EPERM or EBUSY for a moment while the old lock is being removed.
+      const waiting = process.platform === 'win32' ? ['EEXIST', 'EPERM', 'EACCES', 'EBUSY'] : ['EEXIST'];
+      if (waiting.includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+      throw error;
+    } finally {
+      await fs.rm(candidate, { force: true, maxRetries: 8, retryDelay: 25 });
+    }
+  }
+
+  /**
+   * A lock is debris unless it NAMES A LIVE POSITIVE INTEGER PID. Empty bytes, `{not-json`, an
+   * object without a pid, a float, a string, a directory: none of them is an owner, and debris
+   * that outlasts its process is an outage. A lock that is gone, or that can't be read for a
+   * moment, is not debris: there is nothing to clear.
+   */
+  private async lockIsDebris(lockPath: string): Promise<boolean> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(lockPath, 'utf8');
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EISDIR';
+    }
+    try {
+      const owner = JSON.parse(raw.replace(/^\uFEFF/, '').trim()) as LockOwner | null;
+      const pid = owner?.pid;
+      return !(typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && lockOwnerAlive(owner as LockOwner));
+    } catch {
+      return true;
+    }
+  }
+
+  /** One program clears at a time, and looks again first. Else the second would remove the first one's new lock. */
+  private async clearDebris(lockPath: string): Promise<boolean> {
+    const clearing = `${lockPath}.clearing`;
+    const id = randomUUID();
+    if (!await this.publishLock(clearing, id)) return false;
+    try {
+      if (!await this.lockIsDebris(lockPath)) return false;
+      await fs.rm(lockPath, { force: true, recursive: true, maxRetries: 8, retryDelay: 25 });
+      return true;
+    } finally {
+      await this.releaseLock(clearing, id);
+    }
+  }
+
+  private async releaseLock(lockPath: string, id: string): Promise<void> {
+    const owner = await fs.readFile(lockPath, 'utf8').then((text) => JSON.parse(text) as { id?: string }).catch(() => undefined);
+    if (owner?.id === id) await fs.rm(lockPath, { force: true, maxRetries: 8, retryDelay: 25 });
   }
 
   private async load(): Promise<EvidenceFile> {

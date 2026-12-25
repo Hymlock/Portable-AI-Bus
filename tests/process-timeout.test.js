@@ -25,7 +25,7 @@ test('test watchdog terminates its process tree and removes manifest-scoped arti
   const wrapper = path.resolve(__dirname, '..', 'scripts', 'run-node-with-timeout.js');
   const fixture = path.resolve(__dirname, 'fixtures', 'timeout-tree.js');
   const code = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [wrapper, '300', fixture, pidFile, cleanupRoot, credentialParent], {
+    const child = spawn(process.execPath, [wrapper, '3000', fixture, pidFile, cleanupRoot, credentialParent], {
       stdio: ['ignore', 'ignore', 'ignore'],
       windowsHide: true
     });

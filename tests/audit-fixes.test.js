@@ -69,7 +69,7 @@ test('ITEM 7 RED: the brain path refuses a why-less claim instead of inventing o
 
 function junctionsAvailable(link, target) {
   try {
-    execFileSync('cmd.exe', ['/c', 'mklink', '/J', link, target], { stdio: 'pipe' });
+    require('node:fs').symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
     return true;
   } catch {
     return false;
@@ -81,7 +81,7 @@ test('ITEM 13 RED: a junction pointing at the root is refused, whatever it is ca
   await fs.mkdir(path.join(root, 'src'), { recursive: true });
   await fs.writeFile(path.join(root, 'src', 'bus.ts'), 'x');
 
-  if (process.platform !== 'win32' || !junctionsAvailable(path.join(root, 'everything'), root)) {
+  if (!junctionsAvailable(path.join(root, 'everything'), root)) {
     // Not a silent pass: the platform genuinely cannot stage this attack.
     t.skip('directory junctions unavailable on this platform');
     return;

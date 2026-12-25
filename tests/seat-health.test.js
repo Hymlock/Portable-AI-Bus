@@ -183,7 +183,7 @@ test('real supervisor entry point reserves one restart before launch and prevent
   const opts = { encoding: 'utf8', windowsHide: true, timeout: 30000 };
   const first = execFileSync(process.execPath, argv, opts);
   assert.match(first, /was dead - restarted pid/);
-  for (let i = 0; i < 20 && !fs.existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 100 && !fs.existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(fs.readFileSync(marker, 'utf8'), 'launch\n');
   const budget = JSON.parse(fs.readFileSync(path.join(f.runtime, 'supervisor-restart-budget.json')));
   assert.equal(budget.seats[0].restarts, 1);

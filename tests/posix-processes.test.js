@@ -38,6 +38,11 @@ test('a program that only mentions the bus is not a bus program', () => {
   assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '--require', ...tail] }), undefined, 'here the script is "serve"');
   assert.equal(fromPs(123, `node /work/other ${tail.join(' ')}`), undefined);
   assert.equal(fromPs(123, `node ${tail.join(' ')} --foo bar`), undefined);
+  // Two readings of one line: refused when the longer name really exists.
+  const two = 'node /kit/dist/harness.js serve --root /work/Game --workdir /work/Other';
+  assert.ok(argvFromPs(two, (file) => file === '/kit/dist/harness.js'));
+  assert.equal(argvFromPs(two, (file) => ['/kit/dist/harness.js', '/work/Game --workdir /work/Other'].includes(file)), undefined);
+  assert.equal(identifyNodeProcess({ pid: 1, argv: ['node', '--eval=run();// /kit/dist/harness.js', 'serve', '--root', '/work/Game'] }), undefined);
   assert.equal(argvFromPs(`sh -c node ${tail.join(' ')}`), undefined);
   assert.equal(argvFromPs('node /kit/dist/harness.js serve --root /work/a --root /work/b', () => true), undefined);
 });

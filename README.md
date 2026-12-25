@@ -2,14 +2,14 @@
 
 Portable AI Bus lets Claude, Codex and Grok work together on one project on your computer.
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
-You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives.
+You talk to one of them in its own chat window. By default, the other two work in the background and wake up when a message arrives. You can also use it with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
 It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.8.2.
 
 ## What you need
 
 - **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
-- **At least one signed-in assistant.** Two or three are better, because then they can share the work and check each other. Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
+- **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
 
 | Assistant | Install | Sign in | Check |
@@ -47,8 +47,10 @@ First add `.ai-bus/` to your project's `.gitignore`, because that folder holds p
 ```bash
 npm ci
 npm run compile
-node scripts/bus-up.js --root "path/to/your/project" --console claude
+node scripts/bus-up.js --root "path/to/your/project" --console claude --brains codex
 ```
+
+`--console` is the assistant that you chat with. `--brains` names the others that you have signed in to: one or two, separated by a comma. If you have no other, write `none`.
 
 This prepares the project and starts the bus in one step. It doesn't create the instruction files, so tell the assistant in your chat window to use the bus in this project.
 
@@ -62,9 +64,9 @@ Run these in your project folder. `--console` names the assistant whose chat win
 node .ai-bus/scripts/bus-up.js --root . --console claude
 ```
 
-This starts the local server, a background worker for each of the other two assistants, and a supervisor that starts a worker again if it stops unexpectedly. You must be signed in to both of them. Running it again keeps the programs that already run, but it sets the list of assistants on the bus to the ones you name here. Don't use it in a project with a remote helper; the [operator guide](OPERATOR.md) shows what to do there.
+This starts the local server, a background worker for each of the other two assistants, and a supervisor that starts a worker again if it stops unexpectedly. You must be signed in to both of them. Running it again keeps the programs that already run, and it adds the assistants that you name to the list on the bus. All others stay on it, a remote helper too.
 
-If you are signed in to only one other assistant, name it:
+If you leave out `--brains`, the bus starts both of the others. So name only those that you have signed in to:
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
@@ -91,6 +93,8 @@ While the bus is paused, it refuses the assistants' messages, reservations and c
 
 ## Give it a first task
 
+This example needs a second assistant. If you have only one, go to the next section.
+
 You can simply ask the assistant in your chat window to use the bus. These are the commands behind it, for a bus with Claude in the chat window and a Codex worker running:
 
 ```bash
@@ -101,6 +105,20 @@ node .ai-bus/bin/mailbox.js inbox --for claude
 ```
 
 A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
+
+## Only one assistant
+
+Start the bus without workers:
+
+```bash
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
+```
+
+Then tell your assistant: "Set this goal on the bus. Write down there what you finish, with proof, and leave a note about what is still open." In a new chat, say: "Read the bus and go on."
+
+Nobody works in the background, and nobody else checks the result. So look at it yourself before you call a goal done. A job for a specialist waits until you have a second assistant, because nobody can review their own work.
+
+When you add a second assistant, sign in to it and start the bus with its name after `--brains`. Everything that was saved stays.
 
 ## What it can do
 
@@ -194,7 +212,7 @@ All names start with `portableAiBus.`
 - **Assistants.** Any assistant can have a seat, which is its own place on the bus with its own mailbox. You can add seats. An assistant takes part in one of two ways:
   - **In its own window.** You open the assistant's app yourself, and it reads its mail when you ask it to. This is the way for every other assistant, as long as it can run the bus's commands on your computer. The bus sets no fixed number of them.
   - **In the background, without a window.** The bus can run the command line versions of Claude, Codex and Grok by itself, with no app open, if they are installed and signed in. They then answer their mail on their own. At most two of them run at the same time.
-- **Systems.** Windows is the main system. Automatic tests are set up for Windows and Ubuntu. Many worker tests run only on Windows. macOS has no automatic tests.
+- **Systems.** Windows is the main system. Automatic tests are set up for Windows, Ubuntu and macOS. Many worker tests run only on Windows, and nobody has told us yet how the bus works on a real Mac. If you have a Mac or Linux, [a test of 15 minutes](docs/TEST-MAC-LINUX.md) would help. It needs no paid assistant.
 - **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
 - **No single stop command.** `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
 - **Your chat window.** The bus can't wake another company's chat window by itself.

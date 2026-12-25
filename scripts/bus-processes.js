@@ -73,6 +73,7 @@ function identifyNodeProcess(processInfo) {
   let at = 1;
   // The script must come first. The bus never gives Node flags of its own, and after one, such as
   // --eval, nobody can tell from outside which word is the script.
+  if (String(argv[at] ?? '').startsWith('-')) return undefined;
   const script = String(argv[at] ?? '').replace(/\\/g, '/');
   const args = argv.slice(at + 1);
   const option = (name) => {
@@ -128,6 +129,8 @@ function isNodeProgram(program) {
  * macOS: `ps` joins the arguments with spaces and shows no quotes, so "/work/Game Two" has to be put
  * together again. The bus writes its options as `--name value`, and a value goes on until the next
  * option. A line that doesn't have exactly this form is not ours, and nothing is guessed about it.
+ * A folder could also have such words in its own name, so a value that together with what follows
+ * names something that exists is refused too.
  */
 const BUS_OPTIONS = new Set(['--root', '--workdir', '--claim-repo', '--port', '--seat', '--brain', '--seats', '--interval-s', '--max-restarts', '--listen-s', '--budget']);
 function argvFromPs(line, exists = fs.existsSync) {
@@ -138,6 +141,17 @@ function argvFromPs(line, exists = fs.existsSync) {
   const options = [...match[3].matchAll(/ (--[a-z][\w-]*)(?: |=)((?:(?! --[a-z]).)+)/g)].flatMap((item) => [item[1], item[2].trimEnd()]);
   const names = options.filter((_, index) => index % 2 === 0);
   if (new Set(names).size !== names.length || names.some((name) => !BUS_OPTIONS.has(name))) return undefined;
+  const values = match[3].trimEnd();
+  for (const item of values.matchAll(/ --(?:root|workdir|claim-repo|brain)(?: |=)/g)) {
+    const from = item.index + item[0].length;
+    for (const next of values.slice(from).matchAll(/ --[a-z]/g)) {
+      const rest = values.slice(from + next.index);
+      // The next option as a part of the name: up to each later option, and to the end.
+      for (const stop of [...[...rest.slice(1).matchAll(/ --[a-z]/g)].map((found) => found.index + 1), rest.length]) {
+        if (exists(values.slice(from, from + next.index + stop))) return undefined;
+      }
+    }
+  }
   return [program, match[1], ...(match[2] ? ['serve'] : []), ...options];
 }
 

@@ -20,10 +20,12 @@ Seven words are used all the time:
 |---|---|---|
 | `--root` | Folder that holds `.ai-bus` | give it always |
 | `--console` | Seat of your chat window | `claude` |
-| `--brains` | At most two other seats | the other two of claude, codex, grok |
+| `--brains` | At most two other seats, or `none` | the other two of claude, codex, grok |
 | `--workdir` | Repository that the brains work in | `--root` |
 | `--claim-repo` | Repository that claimed paths belong to | `--root` |
 | `--brain` | Another worker module | `agent-seat.js` |
+
+Claims count for one folder. If you commit in another worktree than `--root`, start the bus with `--claim-repo` for that worktree.
 
 `bus-up.js` keeps programs that already run and starts what is missing. It doesn't replace installed files. It adds the console seat and the brains to the list of seats and keeps all others, a remote helper's too. `--check` only checks the options and the list, and changes nothing. `bus-restart.js` runs that check first. Only if it passes, it ends the server, supervisor and brains of exactly this root and starts them again. It also takes `--lease-timeout-s` (120).
 

@@ -27,7 +27,7 @@ function git(cwd, ...args) {
 
 function junction(link, target) {
   try {
-    execFileSync('cmd.exe', ['/c', 'mklink', '/J', link, target], { stdio: 'pipe' });
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
     return true;
   } catch {
     return false;
@@ -581,7 +581,7 @@ async function claimFixture(t) {
 
 test('ITEM 13 RED: a junction to the root PARENT is refused - one directory up is still everything', async (t) => {
   const { dir, workspace, store } = await claimFixture(t);
-  if (process.platform !== 'win32' || !junction(path.join(workspace, 'above'), dir)) {
+  if (!junction(path.join(workspace, 'above'), dir)) {
     return t.skip('directory junctions unavailable');
   }
   await assert.rejects(
@@ -598,7 +598,7 @@ test('ITEM 13 RED: a junction to a FOREIGN tree is refused - it is under no root
   const foreign = path.join(dir, 'someone-elses-repo');
   await fsp.mkdir(path.join(foreign, 'deep'), { recursive: true });
   await fsp.writeFile(path.join(foreign, 'deep', 'file.ts'), 'x');
-  if (process.platform !== 'win32' || !junction(path.join(workspace, 'otherrepo'), foreign)) {
+  if (!junction(path.join(workspace, 'otherrepo'), foreign)) {
     return t.skip('directory junctions unavailable');
   }
   await assert.rejects(
@@ -855,7 +855,7 @@ test('ITEM 2 RED: four PROCESSES consolidating at once do not crash or lose an u
   // its own node startup - tens of milliseconds, and varying - while the load-modify-save
   // window is a few. The processes overlap in wall-clock time and never in the critical
   // section, so the gate reported green against code with no lock whatsoever.
-  const startAt = Date.now() + 1500;
+  let startAt;
   const script = (seat) => `
     const { EvidenceStore } = require(${JSON.stringify(path.join(REPO, 'dist', 'evidence.js'))});
     while (Date.now() < ${startAt}) { /* spin to the barrier - sleeping would re-introduce jitter */ }
@@ -894,6 +894,7 @@ test('ITEM 2 RED: four PROCESSES consolidating at once do not crash or lose an u
       await fsp.writeFile(path.join(dir, 'evidence.json'),
         JSON.stringify({ schema: 1, nextEventId: 301, records }, null, 2));
     }
+    startAt = Date.now() + 1500;   // a new signal for every attempt
     results = await Promise.all(['grok', 'codex', 'claude', 'worker'].map(run));
     const absorbed = results
       .map((item) => { try { return JSON.parse(item.stdout).absorbed; } catch { return undefined; } })
@@ -1094,7 +1095,7 @@ test('ITEM 13 RED: a claim taken through a link can be RELEASED', async (t) => {
    */
   const { dir, workspace, store } = await claimFixture(t);
   const viaLink = path.join(dir, 'via-link');
-  if (process.platform !== 'win32' || !junction(viaLink, workspace)) {
+  if (!junction(viaLink, workspace)) {
     return t.skip('directory junctions unavailable');
   }
 

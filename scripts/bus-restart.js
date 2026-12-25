@@ -66,7 +66,7 @@ async function main() {
   const FUNDED_SEATS = ['claude', 'codex', 'grok'];
   const consoleSeat = option('--console', 'claude');
   const rawBrains=option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
-  const brains=rawBrains===''?[]:rawBrains.split(',').map(item=>item.trim());
+  const brains=rawBrains===''||rawBrains==='none'?[]:rawBrains.split(',').map(item=>item.trim());
   const brainFile = path.resolve(option('--brain', path.join(repo, 'brains', 'agent-seat.js')));
   const timeoutSeconds=Number(option('--lease-timeout-s','120'));
   if(!Number.isFinite(timeoutSeconds)||timeoutSeconds<=0)throw new Error('Invalid --lease-timeout-s.');
@@ -87,7 +87,7 @@ async function main() {
   // Validate before enumerating or stopping any running process.
   const startupArgs=[
     path.join(repo, 'scripts', 'bus-up.js'),'--root',root,'--workdir',workdir,'--claim-repo',claimRepo,
-    '--console',consoleSeat,'--brains',rawBrains,'--brain',brainFile
+    '--console',consoleSeat,'--brains',brains.join(',')||'none','--brain',brainFile
   ];
   const checked=spawnSync(process.execPath,[...startupArgs,'--check'],{cwd:repo,encoding:'utf8',windowsHide:true});
   process.stdout.write(checked.stdout||'');process.stderr.write(checked.stderr||'');
@@ -114,7 +114,8 @@ async function main() {
   const missing = brains.filter((seat) => !after.some(
     (item) => item.type === 'brain' && item.seat === seat && samePath(item.workdir, workdir) && samePath(item.brain, brainFile)
   ));
-  if (harnesses.length !== 1 || supervisors.length !== 1 || missing.length) {
+  // Without workers there is nothing to supervise.
+  if (harnesses.length !== 1 || supervisors.length !== (brains.length ? 1 : 0) || missing.length) {
     throw new Error(
       `Restart verification failed: harnesses=${harnesses.length}; supervisors=${supervisors.length}; `
       + `missing brains=${missing.join(',') || 'none'}`
@@ -122,9 +123,10 @@ async function main() {
   }
   process.stdout.write(
     `restart      verified exact root/workdir; harness ${harnesses[0].pid}; `
-    + `supervisor ${supervisors[0].pid}; brains ${brains.join(',')}\n`
+    + `supervisor ${supervisors[0]?.pid ?? 'none'}; brains ${brains.join(',') || 'none'}\n`
   );
 
+  if (!brains.length) return;
   const deadline = Date.now() + leaseTimeoutMs;
   let unreadyBrains = [...brains];
   while (Date.now() < deadline) {

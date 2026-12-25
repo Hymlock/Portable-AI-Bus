@@ -81,15 +81,21 @@ test('ITEM 28: a timeout of THIS SHAPE actually bounds a hanging child', () => {
   assert.equal(result.status, null, 'a timed-out spawnSync has a null status, not a non-zero one');
 });
 
-test('ITEM 28 RED CONTROL: removing the timeout makes the gate fail', () => {
+test('ITEM 28 RED CONTROL: removing the timeout makes the gate fail', (t) => {
   // First real use of the red-control helper, and the reason it exists: this assertion is
   // source-level, so without a demonstrated break it would be indistinguishable from a test
   // that always passes.
+  // A copy: other test files load the real one at the same time.
+  const nodeFs = require('node:fs');
+  const folder = nodeFs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pab-item28-'));
+  const copy = path.join(folder, 'bus-processes.js');
+  nodeFs.copyFileSync(PROCESSES, copy);
+  t.after(() => nodeFs.rmSync(folder, { recursive: true, force: true }));
   const result = withBrokenFile(
-    PROCESSES,
+    copy,
     (source) => source.replace(/, timeout: PROCESS_QUERY_TIMEOUT_MS/g, ''),
     () => {
-      const source = require('node:fs').readFileSync(PROCESSES, 'utf8');
+      const source = require('node:fs').readFileSync(copy, 'utf8');
       const calls = source.match(/spawnSync\([^)]*\{[^}]*\}/gs) || [];
       return calls.filter((call) => /powershell|'ps'/.test(call)).every((call) => /timeout:/.test(call));
     }

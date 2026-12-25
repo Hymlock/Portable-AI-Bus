@@ -79,7 +79,7 @@ if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) {
 const FUNDED_SEATS = ['claude', 'codex', 'grok'];
 const consoleSeat = option('--console', 'claude');
 const rawBrains = option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
-const brainSeats = rawBrains === '' ? [] : rawBrains.split(',').map((s) => s.trim());
+const brainSeats = rawBrains === '' || rawBrains === 'none' ? [] : rawBrains.split(',').map((s) => s.trim());
 const brainFile = path.resolve(option('--brain', path.join(REPO, 'brains', 'agent-seat.js')));
 const allSeats = [...new Set([consoleSeat, ...brainSeats])];
 
@@ -335,7 +335,9 @@ const matchingSupervisors = supervisors.filter((item) =>
   samePath(item.workdir, workdir)
   && samePath(item.brain, brainFile)
   && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','));
-if (supervisors.length === 1 && matchingSupervisors.length === 1) {
+if (!brainSeats.length && !supervisors.length) {
+  log('supervisor   not needed: no assistant works in the background');
+} else if (supervisors.length === 1 && matchingSupervisors.length === 1) {
   log('supervisor   already running');
 } else if (supervisors.length > 0) {
   throw new Error(

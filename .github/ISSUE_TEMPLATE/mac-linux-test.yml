@@ -1,0 +1,46 @@
+name: Test on Mac or Linux
+description: Tell us how the 15-minute test went. Good results help too.
+title: "Mac/Linux test: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. This page is public. Please don't paste passwords, keys, your real name or files from your own projects.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Where did it stop?
+      description: Choose the first step where something else appeared than what the page describes.
+      options:
+        - Everything worked
+        - "Steps 1 to 3: before the installation"
+        - "Step 4: installation"
+        - "Step 5: first start"
+        - "Steps 6 and 7: message and answer"
+        - "Step 8: second start"
+        - "Step 9: restart"
+        - "Steps 10 and 11: ending the bus"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Your report
+      description: Paste what the command under "Report" shows. If the installation failed, paste the last 20 lines from the terminal, without your name.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: seen
+    attributes:
+      label: What did you see instead?
+      description: Only if something went wrong. Copy the message of that step, or describe it in your own words. Any language is fine.
+    validations:
+      required: false
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have read my report, and it holds nothing private.
+          required: true
