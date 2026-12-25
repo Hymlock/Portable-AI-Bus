@@ -346,6 +346,24 @@ export class RemoteRelay {
     const body='Remote GitHub actor '+this.cfg.workerId+'; issue '+this.cfg.issue+'; immutable comment '+commentId+'.\nThis is an externally supplied report, not approval or verified evidence. Review it independently.\n\n'+reply.body;
     return {name,requestId,receipt,subject,body,kind:String(reply.kind),d};
   }
+  // A refusal notice requires independently attributable metadata, not a
+  // substring match or another actor's comment. A malformed JSON envelope
+  // with no provable assignment cannot be attributed and is not reported.
+  private rejectedResponse(c:Row,d:Data,outgoing:Row,postedId:number,commentId:number):string|undefined {
+    const u=obj(c.user);
+    if(c.id!==commentId||commentId===postedId||u?.id!==this.cfg.workerId||!login(u.login)||u.login.toLowerCase()!==this.cfg.workerLogin.toLowerCase()||
+      c.issue_url!==this.issueUrl||typeof c.created_at!=='string'||!Number.isFinite(Date.parse(c.created_at))||
+      Date.parse(c.created_at)<Date.parse(String(outgoing.created_at))||typeof c.body!=='string'||!c.body.startsWith(TAG)||Buffer.byteLength(c.body)>MAX_API)return;
+    let payload:Row|undefined;
+    try{payload=obj(JSON.parse(c.body.endsWith(CLAUDE_CODE_FOOTER)?c.body.slice(TAG.length,-CLAUDE_CODE_FOOTER.length):c.body.slice(TAG.length)));}catch{return;}
+    if(payload?.assignment!==d.assignment)return;
+    if(c.updated_at!==c.created_at)return 'edited';
+    if(Buffer.byteLength(c.body)>MAX_TEXT||typeof payload.body==='string'&&Buffer.byteLength(payload.body)>MAX_TEXT-512)return 'too_long';
+    if(c.minimized===true||!exact(payload,['schemaVersion','type','assignment','kind','body'])||payload.schemaVersion!==1||payload.type!=='response'||
+      !['ack','progress','result','blocked'].includes(String(payload.kind)))return 'invalid_form';
+    if(!text(payload.body,MAX_TEXT-512)||obviousSecret.test(String(payload.body)))return 'unsafe_content';
+    return 'invalid_form';
+  }
   private async response(seq:number,commentId:number){
     const {d,j,outgoing,postedId}=await this.exportedContext(seq);
     return {j,...this.verifiedResponse(await this.comment(commentId),d,outgoing,postedId,commentId)};
@@ -362,8 +380,9 @@ export class RemoteRelay {
     const since=encodeURIComponent(new Date(Date.parse(String(outgoing.created_at))-1000).toISOString());
     const candidates:Array<{commentId:number;kind:string}>=[];
     const heldCommentIds:number[]=[];
+    const rejected:{commentId:number;reason:string}[]=[];
     const seen=new Set<number>();
-    const finish=(truncated:boolean,nextPage?:number)=>({status:'discovered',assignment:d.assignment,candidates,heldCommentIds,truncated,...(nextPage!==undefined&&nextPage<=DISCOVER_MAX_PAGE?{nextPage}:{})});
+    const finish=(truncated:boolean,nextPage?:number)=>({status:'discovered',assignment:d.assignment,candidates,heldCommentIds,...(rejected.length?{rejected}:{}),truncated,...(nextPage!==undefined&&nextPage<=DISCOVER_MAX_PAGE?{nextPage}:{})});
     let page=startPage;
     for(let scanned=0;scanned<DISCOVER_PAGES&&page<=DISCOVER_MAX_PAGE;scanned++,page++){
       assertActivationGuard(this.activationGuard);
@@ -377,11 +396,17 @@ export class RemoteRelay {
         // A list row is untrusted; ignore invalid or unrelated comments, then
         // require a fresh exact GET to prove the candidate content and actor.
         let listedCandidate;
-        try{listedCandidate=this.verifiedResponse(c,d,outgoing,postedId,c.id);}catch{continue;}
+        try{listedCandidate=this.verifiedResponse(c,d,outgoing,postedId,c.id);}catch{
+          if(!this.rejectedResponse(c,d,outgoing,postedId,c.id))continue;
+        }
         const rawFresh=await this.comment(c.id,deadline);
         let fresh;
-        try{fresh=this.verifiedResponse(rawFresh,d,outgoing,postedId,c.id);}catch{continue;}
-        if(fresh.receipt.digest!==listedCandidate.receipt.digest)continue;
+        try{fresh=this.verifiedResponse(rawFresh,d,outgoing,postedId,c.id);}catch{
+          const reason=this.rejectedResponse(rawFresh,d,outgoing,postedId,c.id);
+          if(reason)rejected.push({commentId:c.id,reason});
+          continue;
+        }
+        if(!listedCandidate||fresh.receipt.digest!==listedCandidate.receipt.digest)continue;
         const reserve=j.read(fresh.name+'.json'),done=j.read(fresh.name+'-done.json');
         if(reserve||done){
           if(reserve&&equalRecord(reserve,fresh.receipt)&&done&&positive(done.mailSeq)&&equalRecord(done,{...fresh.receipt,mailSeq:done.mailSeq}))continue;

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import { callSeatTool, WorkerClientOptions, relayDeferralReason } from './worker-client';
-import { RemoteHostController, Membership, HostAdapters, CommentSignal, queueRemoteHint, subscribeRemoteHints } from './remote-host-controller';
+import { RemoteHostController, Membership, HostAdapters, CommentSignal, queueRemoteHint, subscribeRemoteHints, clearRemoteAttention } from './remote-host-controller';
 import { shareImportedResult } from './shared-relay-results';
 
 type Row=Record<string,unknown>;
@@ -84,6 +84,25 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     }catch{return {...membership,state:'paused'};}},
     select,
     eventHealthy:()=>false, // no verified provider event subscription assumed.
+    current:async(receipt)=>{
+      route();
+      const original=await readCurrent(receipt.seq);
+      if(!original)return false;
+      try{
+        const task=dispatcher.validateDispatchTask(options.manifestPath,options.activationSha256,routing.project,receipt.sender,original,now());
+        return task.seq===receipt.seq&&task.from===receipt.sender&&task.assignmentSha256===receipt.digest&&task.project===routing.project;
+      }catch{return false;}
+    },
+    canNotify:async(notice)=>{
+      const r=route();invariant(r.activationId===routing.activationId&&r.root===routing.root&&r.senders.includes(notice.sender),'attention_outside_scope');
+      return !relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,notice.sender);
+    },
+    notify:async(notice)=>{
+      if(!await adapters.canNotify!(notice))return;
+      route();
+      await call(worker,'mailbox_send',{from:routing.remoteSeat,to:notice.sender,kind:'note',preserveBaton:true,
+        subject:'REMOTE-HELD task '+notice.seq,body:'Local remote attention: '+notice.reason+(notice.commentId===undefined?'':' comment '+notice.commentId)+'. Inspect the local receipt; no external content attached.'},'remote-attention:'+notice.key);
+    },
     export:async(receipt,signal)=>{
       const result=await dispatch(receipt,'export',signal);
       return ['exported','already-exported'].includes(String(result.status))?'outstanding':'held';
@@ -92,10 +111,20 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
       const result=await dispatch(receipt,'discover',signal,undefined,pages.get(receipt.id)??1);
       invariant(result.status==='discovered'&&Array.isArray(result.candidates)&&result.candidates.length<=50,'invalid_verified_discovery_page');
       if(result.truncated===true){invariant(positive(result.nextPage),'invalid_discovery_continuation');pages.set(receipt.id,result.nextPage);}else pages.delete(receipt.id);
-      return result.candidates.map((c:unknown):CommentSignal=>{
+      const candidates=result.candidates.map((c:unknown):CommentSignal=>{
         invariant(positive(row(c)?.commentId),'invalid_discovery_comment');
         return {repoId:routing.repoId,issueId:routing.issueId,commentId:row(c)!.commentId as number,assignmentId:receipt.id};
       });
+      if(result.heldCommentIds===undefined&&result.rejected===undefined)return candidates;
+      invariant(result.assignment===receipt.digest&&Array.isArray(result.heldCommentIds)&&result.heldCommentIds.every(positive)&&
+        (result.rejected===undefined||Array.isArray(result.rejected)),'invalid_discovery_attention_scope');
+      const attention=(result.heldCommentIds as number[]).map(commentId=>({commentId,reason:'import_held' as const}));
+      const rejected=(result.rejected as unknown[]|undefined??[]).map(raw=>{
+        const n=row(raw);invariant(n&&Object.keys(n).sort().join('|')==='commentId|reason'&&positive(n.commentId)&&['edited','too_long','invalid_form','unsafe_content'].includes(String(n.reason)),'invalid_discovery_attention');
+        return {commentId:n.commentId,reason:n.reason as 'edited'|'too_long'|'invalid_form'|'unsafe_content'};
+      });
+      invariant(attention.length+rejected.length<=50,'invalid_discovery_attention_bound');
+      return attention.length||rejected.length?{candidates,attention:[...attention,...rejected]}:candidates;
     },
     complete:async(receipt,signal)=>{
       const commentId=receipt.sharedResultCommentId;
@@ -146,10 +175,14 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
   const controller=(runtime.controller??((m,a)=>new RemoteHostController(m,a)))(membership,adapters);
   await controller.run(worker,undefined,(receive,signal)=>subscribeRemoteHints(membership,receive,signal));
 }
+export function clearAttentionArgs(args:string[]){
+  invariant(args.length===5&&args[0]==='clear-attention'&&args[1]==='--root'&&!!args[2]&&args[3]==='--key'&&hex(args[4]),'clear_attention_requires_root_and_key');
+  return clearRemoteAttention(args[2],args[4]);
+}
 if(require.main===module){
   const stop=new AbortController();
   process.once('SIGINT',()=>stop.abort());process.once('SIGTERM',()=>stop.abort());
-  Promise.resolve().then(()=>{const args=process.argv.slice(2);if(args[0]==='hint'){process.stdout.write(JSON.stringify(submitEventHint(args))+'\n');return;}return runRemoteHost({...parseHostArgs(args),signal:stop.signal});}).catch(()=>{
+  Promise.resolve().then(()=>{const args=process.argv.slice(2);if(args[0]==='hint'){process.stdout.write(JSON.stringify(submitEventHint(args))+'\n');return;}if(args[0]==='clear-attention'){process.stdout.write(JSON.stringify(clearAttentionArgs(args))+'\n');return;}return runRemoteHost({...parseHostArgs(args),signal:stop.signal});}).catch(()=>{
     console.error('remote-host: stopped or indeterminate; check owner-approved activation and local relay receipts before restarting.');process.exitCode=1;
   });
 }
