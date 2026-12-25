@@ -61,17 +61,23 @@ PIPE = 'voice-bridge-' + hashlib.sha256(str(DIR).lower().encode()).hexdigest()[:
 def helper(): # is one running for this folder? It holds this name for as long as it lives (see bridge.mjs)
     try: return PIPE in os.listdir('//./pipe/')
     except OSError: return True # can't tell: not "off"
-def left_over(): # after a restart of the PC no guard is there any more, and Windows still remembers the mute. Only programs on the notes of a mute switch that is gone are opened
-    if not any((DIR / 'gate').glob('*.txt')): return
-    try: look(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'helper' / 'gate.ps1'), '-Dir', str(DIR / 'gate'), '-Restore'], 15)
-    except (subprocess.TimeoutExpired, OSError): pass
+def left_over(): # after a restart of the PC no guard is there any more, and Windows still remembers the mute. Only programs on the notes of a mute switch that is gone are opened.
+    # Windows can't tell that mute from one the user made since then, so whatever was opened is said
+    if not any((DIR / 'gate').glob('*.txt')): return ''
+    try: apps = [l[7:] for l in look(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'helper' / 'gate.ps1'), '-Dir', str(DIR / 'gate'), '-Restore'], 15).splitlines() if l.startswith('opened ')]
+    except (subprocess.TimeoutExpired, OSError): return ''
+    try: names = {a['app'].lower(): a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants']}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError): names = {} # the program's own name will do
+    return apps and f" The sound of {' and '.join(names.get(a.lower(), a) for a in apps)} was still off from an earlier run and is on again. If you had muted it yourself, mute it once more." or ''
 def closed(): # what the mute switch still has on its notes: programs that are not yet seen open again
     for _ in range(40):
-        try: left = {l.split('\t')[1] for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines() if l.startswith('mine\t')}
-        except (OSError, ValueError, IndexError): left = {'?'}
-        if not left: return ''
+        try: rows = [l.split('\t') for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines()]; left = {r[1] for r in rows if r[0] == 'mine'}; unsure = {r[1] for r in rows if r[0] == 'tried'} - left # tried: a mute that was never confirmed, so after a restart it is left alone
+        except (OSError, ValueError, IndexError): left = {'?'}; unsure = set()
+        if not left and not unsure: return ''
         time.sleep(.1)
-    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.'
+    check = f"Please check {', '.join(sorted(unsure))} in the Windows volume mixer: it may still be muted."
+    if not left: return check
+    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.' + (' ' + check if unsure else '')
 def touch(p):
     try: p.write_text('')
     except OSError: pass
@@ -104,9 +110,9 @@ def off(): # needs neither the settings nor any other program, and asks before i
         time.sleep(.5)
     if held() or helper(): return 1, 'Joint voice could not be ended for sure. It has been asked to stop. Please check the volume mixer.'
     for f in (STOP, STATUS): f.unlink(missing_ok=True)
-    left = closed()
-    if left: left_over(); left = closed()
-    return (1, 'Joint voice is off, but not all sound is back yet. ' + left) if left else (0, ('Joint voice is off' if was else 'Joint voice was already off') + ', and all sound is back.')
+    left = closed(); opened = ''
+    if left: opened = left_over(); left = closed()
+    return (1, 'Joint voice is off, but not all sound is back yet. ' + left + opened) if left else (0, ('Joint voice is off' if was else 'Joint voice was already off') + ', and all sound is back.' + opened)
 
 def status():
     x = read(STATUS) or {}
@@ -156,13 +162,13 @@ def run(c):
     if not mine: return write(answer(args.id), 'failed', 'Joint voice is already on or starting.')
     for f in DIR.glob('answer-*'): f.unlink(missing_ok=True) # left over from a command that was stopped
     mine.truncate(0); mine.write(f'{os.getpid()} {process(os.getpid())}'); mine.flush()
-    left_over()
+    opened = left_over()
     with Log() as log:
         def note(*x): print(time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time() * 1000), *x, file=log)
         lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 0), ('quietMinutes', 60), ('warnMinutes', 2)))
         why = 'the time limits in the settings are out of range' if not (0 <= full <= 28800 and 0 < idle <= 28800 and 0 <= warn <= 28800) else ready(c)
         full = full or 10 * 365 * 86400 # minutes 0: no limit while it is used; the quiet time still ends it, and the watchdog ends it if the helper hangs
-        if why: note('not started:', why); mine.close(); return write(answer(args.id), 'failed', f'Joint voice did not start: {why}.')
+        if why: note('not started:', why); mine.close(); return write(answer(args.id), 'failed', f'Joint voice did not start: {why}.{opened}')
         cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
         s = c.get('sounds', {}); said = collections.deque(maxlen=50); play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()
         h = start(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
@@ -172,20 +178,20 @@ def run(c):
         while h.poll() is None:
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:
-                if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.'); play('on', chime.START, 2)
-                if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed']['to'], note, notes)
+                if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.' + opened); play('on', chime.START, 2)
+                if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed']['to'], turn, note, notes)
                 if x.get('warned') and x['warned'] != warned: warned = x['warned']; note('warning'); play('warn', chime.WARN)
             if CANCEL.exists(): touch(STOP)
             time.sleep(.05)
         notes.end()
         r.join(2); why = next((m[1] for l in reversed(said) if (m := re.match(r'Stopped: (.+?)\. ', l + ' '))), 'it was turned off' if h.returncode == 0 else 'the helper stopped unexpectedly'); left = closed(); full = not left; note('off:', why, '|', left or 'all sound is back')
         if started: chime.play(s.get('off') or chime.END, 1, s.get('speaker'))
-        write(LAST if started else answer(args.id), 'off', (f'it ended because {why}' if started else f'Joint voice did not start: {why}') + ('.' if full else ', and not all sound is back yet. Please check the volume mixer.')); mine.close()
-def pass_on(c, name, note, notes): # one note for the next in line each time the one before has finished: a fixed program with its arguments, never through a shell
+        write(LAST if started else answer(args.id), 'off', (f'it ended because {why}' if started else f'Joint voice did not start: {why}') + ('.' if full else ', and not all sound is back yet. Please check the volume mixer.') + ('' if started else opened)); mine.close()
+def pass_on(c, name, turn, note, notes): # one note for the next in line each time the one before has finished: a fixed program with its arguments, never through a shell
     a = next((a for a in c['assistants'] if a['name'] == name), None); note('turn passed to', name); t = a and a.get('onTurn', c.get('onTurn'))
-    if t: threading.Thread(target=send, args=(t, a, note, notes), daemon=True).start()
-def send(t, a, note, notes): # never tried twice: two notes could make it answer twice
-    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']) for p in t['command']]
+    if t: threading.Thread(target=send, args=(t, a, turn, note, notes), daemon=True).start()
+def send(t, a, turn, note, notes): # {turn} counts from 1 each time joint voice is turned on, and {time} is the time of day, so an old note can be told from a new one. Never tried twice: two notes could make it answer twice
+    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']).replace('{turn}', str(turn)).replace('{time}', time.strftime('%H:%M:%S')) for p in t['command']]
     if args.practice and os.environ.get('JOINT_VOICE_TEST_NOTES') != '1': return note('practice, not sent:', json.dumps(cmd))
     try: p = notes.start(cmd, t.get('folder'))
     except OSError as x: return note(f"note for {a['name']} failed ({type(x).__name__})")

@@ -1,5 +1,5 @@
 // The real helper with stand-ins for everything outside it: no sound, no microphone, no PowerShell, no other program.
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import test from 'node:test'; import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { pathToFileURL } from 'node:url';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import test from 'node:test'; import assert from 'node:assert/strict'; import { spawn, spawnSync } from 'node:child_process'; import { pathToFileURL } from 'node:url';
 import { because, whenEnded } from '../../bin/joint-voice/helper/limits.mjs'; import { Unheard } from '../../bin/joint-voice/helper/turns.mjs';
 const here = import.meta.dirname, bridge = path.join(here, '../../bin/joint-voice/helper/bridge.mjs'), nap = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 10000) => { for (const t = Date.now(); Date.now() - t < ms; await nap(50)) { const v = f(); if (v) return v; } return null; };
@@ -33,3 +33,16 @@ test('an assistant that stays silent is named in the status until it is heard', 
   const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'One, are you there' }]), 4000);
   assert.match((await until(() => h.hints()?.[0])) ?? '', /^One made no sound when its turn came\..*voice call is still open/, h.out()); assert.ok(await until(() => h.hints()?.length === 0), 'the hint stayed'); });
 test('a microphone that gives only zeros is named in the status until there is sound', windows, async t => { const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 0, ev: 'silent' }], [2500, { n: 0, ev: 'sound' }])); assert.match((await until(() => h.hints()?.[0])) ?? '', /microphone has given no sound/, h.out()); assert.ok(await until(() => h.hints()?.length === 0), 'the hint stayed'); });
+// The mute switch's own rules, with made-up sound entries in place of Windows' (T.M: which ones are muted). T.Once: the next mute works, but nothing can be read after it, until T.Blind is cleared.
+test('notes of an earlier run: a confirmed mute is opened and said, an unconfirmed one is left alone', windows, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-gate-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); const one = (s, a, b) => { assert.equal(s.split(a).length, 2, a); return s.replace(a, () => b); };
+  let s = fs.readFileSync(path.join(here, '../../bin/joint-voice/helper/Gate.cs'), 'utf8');
+  s = one(s, '((IVo)S).GetMute(out m);', 'if(T.Blind) throw new Exception(); m=T.M[Id];'); s = one(s, '((IVo)S).SetMute(m,ref z);', 'T.M[Id]=m; if(m&&T.Once) T.Blind=true;'); s = one(s, 'static List<Ses> Look(){', 'static List<Ses> Look(){ return T.M.Keys.Select(k=>new Ses{Id=k,Sid="sid",Pid=4000}).ToList(); } static List<Ses> Unused(){');
+  fs.writeFileSync(path.join(dir, 'Gate.cs'), s + '\npublic static class T { public static Dictionary<string,bool> M=new Dictionary<string,bool>(); public static bool Once, Blind; }');
+  fs.writeFileSync(path.join(dir, 't.ps1'), `$ErrorActionPreference = 'Stop'; Add-Type -Path "$PSScriptRoot\\Gate.cs" -ReferencedAssemblies System.Core; $f = "$PSScriptRoot\\n.txt"
+function Case($name, $tag, $id, $sure) { [Gate]::Opened.Clear(); [T]::M.Clear(); [T]::M[$id] = $true; [IO.File]::WriteAllText($f, "$tag\`t4000\`tsid\`told\`r\`n"); $r = [Gate]::Recover($f, $sure); "$name $r muted=$([T]::M[$id]) opened=$([Gate]::Opened -join ',') note=$(if (Test-Path $f) { (Get-Content $f -TotalCount 1).Split([char]9)[0] })" }
+Case 'same' 'mine' 'old' $false; Case 'restarted' 'mine' 'new' $false; Case 'unconfirmed' 'tried' 'new' $false; [T]::M['new'] = $false; "then $([Gate]::Recover($f, $false)) $(Test-Path $f)"; Case 'guard' 'tried' 'old' $true
+[T]::M.Clear(); [T]::M['x'] = $false; [Gate]::Start($f, @()); [T]::Once = $true; "live $([Gate]::Want('4000', $true)) $(([IO.File]::ReadAllLines($f))[0].Split([char]9)[0])"; [T]::Once = $false; [T]::Blind = $false; "live $([Gate]::Want('4000', $true)) $(([IO.File]::ReadAllLines($f))[0].Split([char]9)[0])"; "end $([Gate]::End()) $([T]::M['x']) $(Test-Path $f)"`);
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 't.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['same True muted=False opened=4000 note=', 'restarted True muted=False opened=4000 note=', 'unconfirmed False muted=True opened= note=tried', 'then True False', 'guard True muted=False opened=4000 note=', 'live failed tried', 'live ok mine', 'end  False False'], r.stderr);
+});
