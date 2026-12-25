@@ -139,8 +139,8 @@ const created = stagedRepo ? [] : bootstrapCoordinationRoot(REPO, root);
 if (created.length) log(`bootstrap    installed ${created.length} missing coordination asset(s)`);
 // A busy three-seat engagement crossed 535 rounds in one evening. 550 looked generous when it
 // was chosen, but in practice it was a silent shutdown scheduled fifteen messages later.
-mailbox(['init', '--agents', allSeats.join(','), '--max-rounds', '6000']);
-log(`seats        ${allSeats.join(', ')}`);
+mailbox(['init', '--add-agents', '--agents', allSeats.join(','), '--max-rounds', '6000']);
+log(`seats ensured ${allSeats.join(', ')}`);
 log(`workdir      ${workdir}`);
 
 // --- 2. harness -----------------------------------------------------------------
