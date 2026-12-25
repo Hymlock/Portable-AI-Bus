@@ -6,17 +6,19 @@ export class Limits {
   tick(now, { until, spoke, apps = {}, owner = true }) {
     if (!owner) return { end: 'the program that started it is gone' };
     const quiet = this.idle ? spoke + this.idle - now : Infinity, rest = until - now;
-    if (rest <= 0) return { end: 'the time was up' }; if (quiet <= 0) return { end: 'nobody had spoken for a while' };
+    if (rest <= 0) return { end: 'the time was up' }; if (quiet <= 0) return { end: 'it had not been used for a while' };
     for (const [name, is] of Object.entries(apps)) { const was = this.since[name]; if (is === 'yes') { delete this.since[name]; continue; } const s = this.since[name] = was?.is === is ? was : { is, at: was?.at ?? now };
       if (now - s.at >= (is === 'gone' ? this.closed : this.unsure)) return { end: is === 'gone' ? name + ' was closed' : `it was unclear whether ${name} is open` }; }
     if (Math.min(quiet, rest) > this.warn) this.warned = false; else if (!this.warned) { this.warned = true; return { warn: true }; }
     return null;
   }
 }
-// The stop phrase from the settings, as a whole line, alone or with an assistant's name or "please" around it. Anything more, and it is not an order.
+// The stop phrase from the settings, as a whole line, alone or with an assistant's name, "please" or a thank-you around it. Anything more, and it is not an order.
+// After other sentences it counts too, but only the first phrase in the settings: the others are what is often heard in its place, and "And joint voice." can also be meant as said.
 export function offPhrase(text, phrases, assistants) {
-  const words = t => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').split(/\s+/).filter(Boolean), extra = new Set([...assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(n => n.toLowerCase()), 'please', 'hey', 'okay', 'ok', 'now']), w = words(text), all = phrases.map(p => words(p).join(' ')).filter(Boolean);
-  while (w.length && !all.includes(w.join(' ')) && extra.has(w[0])) w.shift(); while (w.length && !all.includes(w.join(' ')) && extra.has(w.at(-1))) w.pop();
+  const last = text.trim().split(/(?<=[.?!])\s+/); if (last.length > 1 && last.slice(1).some((_, i) => offPhrase(last.slice(i + 1).join(' ').replace(/[.?!]/g, ','), phrases.slice(0, 1), assistants))) return true;
+  const words = t => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').split(/\s+/).filter(Boolean), extra = new Set([...assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(n => n.toLowerCase()), 'please', 'hey', 'okay', 'ok', 'now']), after = new Set([...extra, 'thanks', 'thank', 'you', 'guys', 'both', 'everyone', 'bye', 'goodbye']), w = words(text), all = phrases.map(p => words(p).join(' ')).filter(Boolean);
+  while (w.length && !all.includes(w.join(' ')) && extra.has(w[0])) w.shift(); while (w.length && !all.includes(w.join(' ')) && after.has(w.at(-1))) w.pop();
   return all.includes(w.join(' '));
 }
 // Why the recognizer ended, from what it wrote last. No ". " inside a reason: voice.py takes it up to there.

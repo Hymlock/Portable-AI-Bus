@@ -71,6 +71,10 @@ def left_over(): # after a restart of the PC no guard is there any more, and Win
     try: apps = [l[7:] for l in look(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'helper' / 'gate.ps1'), '-Dir', str(DIR / 'gate'), '-Restore'], 15).splitlines() if l.startswith('opened ')]
     except (subprocess.TimeoutExpired, OSError): return ''
     return apps and f" The sound of {called(apps)} was still off from an earlier run and is on again. If you had muted it yourself, mute it once more." or ''
+def others(): # helpers that were started with another folder, so that this one can neither see their state nor end them
+    try: return [n for n in os.listdir('//./pipe/') if n.startswith('voice-bridge-') and n != PIPE]
+    except OSError: return []
+ANOTHER = 'Another joint voice is still on, started from another place. Say "End joint voice", or turn it off where it was started.'
 def noted(): # the programs on the notes, and those with a mute that was never confirmed: after a restart these are left alone
     try: rows = [l.split('\t') for f in (DIR / 'gate').glob('*.txt') for l in f.read_text('utf-8').splitlines()]; left = {r[1] for r in rows if r[0] == 'mine'}; return left, {r[1] for r in rows if r[0] in ('tried', 'unsure')} - left
     except (OSError, ValueError, IndexError): return {'?'}, set()
@@ -84,21 +88,26 @@ def closed(): # what the mute switch still has on its notes: programs that are n
         if not left and not unsure: return ''
         time.sleep(.1)
     if not left: return check(unsure)
-    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. After a restart of the PC, turn joint voice off once more for that.' + (' ' + check(unsure) if unsure else '')
+    return 'Not yet opened: ' + ', '.join(sorted(left)) + '. That happens by itself as soon as the program and its speaker are back. If it stays silent then, for example because the PC was restarted or you signed out, turn joint voice off once more.' + (' ' + check(unsure) if unsure else '')
 def touch(p):
-    try: p.write_text('')
+    try: p.write_text(''); os.utime(p)
     except OSError: pass
 def upper(t): return t[:1].upper() + t[1:]
 
+def cancelled(): # an "off" that came while this program was still loading counts. An older one is over. Both times are in Windows' own count
+    try: at = CANCEL.stat().st_mtime_ns // 100 + 116444736000000000; CANCEL.unlink(missing_ok=True); return at >= int(process(os.getpid()) or 0)
+    except OSError: return False
 def on(c):
     if held(): return 0, 'Joint voice is already on.' if (chime.state(STATUS) or {}) != 'busy' and (read(STATUS) or {}).get('until') else 'Joint voice is still starting or stopping.'
-    CANCEL.unlink(missing_ok=True); me = uuid.uuid4().hex; cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), 'run', '--config', os.path.abspath(args.config), '--dir', str(DIR), '--id', me] + (['--practice', args.practice] if args.practice else []); k = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-    try: p = start(cmd, NEW_GROUP | BREAKAWAY, **k) # so that it outlives the program that ran this command
-    except OSError: p = start(cmd, NEW_GROUP, **k)
+    if others(): return 1, 'Joint voice did not start. ' + ANOTHER
+    if cancelled(): return 1, 'Joint voice did not start: it was turned off while starting.'
+    me = uuid.uuid4().hex; cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), 'run', '--config', os.path.abspath(args.config), '--dir', str(DIR), '--id', me] + (['--practice', args.practice] if args.practice else []); k = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    try: p = start(cmd, NEW_GROUP | BREAKAWAY, **k); inside = '' # so that it outlives the program that ran this command
+    except OSError: p = start(cmd, NEW_GROUP, **k); inside = ' It could not be started on its own, so it may end together with the program that turned it on.'
     t = time.monotonic()
     while time.monotonic() - t < 80:
         gone = p.poll() is not None; r = read(answer(me))
-        if r: answer(me).unlink(missing_ok=True); return (0 if r['state'] == 'on' else 1), r['text']
+        if r: answer(me).unlink(missing_ok=True); return (0, r['text'] + inside) if r['state'] == 'on' else (1, r['text'])
         if gone: return 1, 'Joint voice could not start.'
         time.sleep(.1)
     return 1, 'Joint voice did not start in time. ' + off()[1]
@@ -119,12 +128,14 @@ def off(): # needs neither the settings nor any other program, and asks before i
     for f in (STOP, STATUS): f.unlink(missing_ok=True)
     left = closed(); opened = ''
     if left: opened = left_over(); left = closed()
+    if others(): return 1, ' '.join(x for x in (ANOTHER, left, opened.strip()) if x)
     return (1, 'Joint voice is off, but not all sound is back yet. ' + left + opened) if left else (0, ('Joint voice is off' if was else 'Joint voice was already off') + ', and all sound is back.' + opened)
 
 def status():
     x = read(STATUS) or {}
-    if held() and helper() and x.get('until'): return 0, f"Joint voice is on. {x['open'] + ' can be heard' if x.get('open') else 'Nobody can be heard right now' if x.get('began') else 'Nobody has spoken yet, so everyone can be heard'}. It ends by itself " + ('when you have said nothing for a while.' if x['until'] / 1000 - time.time() > 86400 else f"at {time.strftime('%I:%M %p', time.localtime(x['until'] / 1000)).lstrip('0')} at the latest.") + ''.join(' ' + t for t in x.get('told', []) + list(x.get('hints', {}).values()))
+    if held() and helper() and x.get('until'): return 0, f"Joint voice is on. {x['open'] + ' can be heard' if x.get('open') else 'Nobody can be heard right now' if x.get('began') else 'Nobody has spoken yet, so everyone can be heard'}. It ends by itself " + ('when it has not been used for a while.' if x['until'] / 1000 - time.time() > 86400 else f"at {time.strftime('%I:%M %p', time.localtime(x['until'] / 1000)).lstrip('0')} at the latest.") + ''.join(' ' + t for t in x.get('told', []) + list(x.get('hints', {}).values()))
     if held() or helper(): return 1, 'Joint voice is starting or stopping.'
+    if others(): return 1, ANOTHER
     r = read(LAST) or {}; return 0, 'Joint voice is off. ' + (closed() or 'All sound is back.') + (' Last time, ' + r['text'] if r else '')
 
 def ready(c): # why it can't start, or None
