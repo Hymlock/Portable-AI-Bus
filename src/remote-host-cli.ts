@@ -68,23 +68,28 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     invariant(matches.length<=1,'duplicate_mailbox_sequence');
     return matches[0];
   };
-  const told=new Set<number>();
+  const told=new Set<number>(),waiting=new Set<number>();
   // A refused task used to be skipped in silence, and its sender waited for an answer that could not come.
   const tellRefused=async(sender:string,seq:number,error:unknown)=>{
     const code=error instanceof Error?error.message:'';
     if(told.has(seq)||!Object.prototype.hasOwnProperty.call(REFUSED,code))return;
     try{
       if(relayDeferralReason((await call(worker,'mailbox_status',{})).result,routing.remoteSeat,sender))throw new Error('later');
-      route();if(!await readCurrent(seq))return; // the approval and the task may have changed meanwhile
+      try{route();}catch{return;} // the approval has ended meanwhile
+      if(!await readCurrent(seq))return;
       for(let attempt=0;attempt<5;attempt++)try{
-        // The same id is never carried out twice. One that failed, for example because the bus was paused in that moment,
-        // stays failed, so the next try needs its own.
+        // The same id is never carried out twice. One that failed because the bus was paused in that moment stays failed,
+        // so the next try needs its own. After any other failure the note may have arrived, so it isn't sent again.
         await call(worker,'mailbox_send',{from:routing.remoteSeat,to:sender,kind:'note',preserveBaton:true,
           subject:'REMOTE-REFUSED task '+seq,body:'Task '+seq+' was not sent to the remote helper: '+REFUSED[code]+'. (This note comes from the connection on this computer, not from the helper.)'},'remote-refused:'+options.activationSha256.slice(0,16)+':'+seq+':'+attempt);
         told.add(seq);return;
-      }catch(failure){if((failure as {code?:unknown})?.code!=='recorded_failure')throw failure;}
+      }catch(failure){
+        if((failure as {code?:unknown})?.code!=='recorded_failure')throw failure;
+        if(!/\bhalted\b/i.test((failure as Error).message)){told.add(seq);return;}
+      }
     }catch{ // A notice must never stop the connection.
-      if(!options.signal?.aborted)(runtime.later??((run:()=>void)=>{setTimeout(run,60_000).unref();}))(()=>{if(!options.signal?.aborted)void select(seq).catch(()=>undefined);});
+      if(options.signal?.aborted||waiting.has(seq))return;
+      waiting.add(seq);(runtime.later??((run:()=>void)=>{setTimeout(run,60_000).unref();}))(()=>{waiting.delete(seq);if(!options.signal?.aborted)void select(seq).catch(()=>undefined);});
     }
   };
   const select:HostAdapters['select']=async(seq)=>{

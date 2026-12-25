@@ -110,7 +110,7 @@ test('the sender of a task outside the approval is told once, without the text o
    if(name==='mailbox_inbox')return {result:{messages:[row(input.afterSeq+1)]}};
    if(name==='mailbox_status')return {result:{brief:true,halted,agents:['duet','alice'],unread:{alice:0},queue:{unread:{alice:0},maxUnreadPerSeat:1}}};
    if(broken)throw Error('no connection');
-   if(failed.has(id))throw Object.assign(Error('failed before'),{code:'recorded_failure'});
+   if(failed.has(id))throw Object.assign(Error('Harness request failed (409 recorded_failure): the bus is halted'),{code:'recorded_failure'});
    if(race){failed.add(id);throw Error('the bus is halted');}
    sent.push({name,input,id});return {result:{seq:99}};
  },controller:(_m,a)=>({run:async()=>{
@@ -118,7 +118,7 @@ test('the sender of a task outside the approval is told once, without the text o
    assert.equal(again.length,1,'it is tried again later');
    halted=false;broken=true;assert.equal(await a.select(7),undefined);broken=false;
    // Paused exactly between the look and the note: that id has failed for good, the next one goes through.
-   race=true;await a.select(7);race=false;assert.equal(sent.length,0);
+   race=true;await a.select(7);race=false;assert.equal(sent.length,0);assert.equal(again.length,1,'one later look for each task');
    again.at(-1)();await new Promise(resolve=>setTimeout(resolve,50));
    assert.equal(await a.select(7),undefined);assert.equal(await a.select(7),undefined);
    assert.equal(sent.length,1);assert.equal(sent[0].name,'mailbox_send');
