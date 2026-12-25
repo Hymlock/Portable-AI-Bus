@@ -150,7 +150,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 40);
+  assert.equal(Object.keys(manifest.files).length, 41);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.ok(manifest.files['foreign-text.js']);
   assert.equal(Object.keys(manifest.scripts).length, 7);
