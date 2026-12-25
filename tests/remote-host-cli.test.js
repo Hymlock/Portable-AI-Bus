@@ -15,7 +15,7 @@ test('host adapter re-reads authenticated exact task, exports only approved send
  const dispatcher={
   readActivationRouting:()=>{if(!active)throw Error('paused');return {activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']};},
   validateDispatchTask:(_p,_sha,_id,sender,m)=>({assignmentSha256:assignment,seq:m.seq,project:'p',from:sender}),
-  dispatchRelay:async req=>{calls.push(req);if(req.operation==='export')return {status:'exported'};if(req.operation==='discover')return {status:'discovered',candidates:[{commentId:99,kind:'progress'},{commentId:100,kind:'result'}],truncated:false};return {status:'imported',kind:req.commentId===99?'progress':'result',commentId:req.commentId,mailSeq:101};}
+  dispatchRelay:async req=>{calls.push(req);if(req.operation==='export')return {status:'exported'};if(req.operation==='discover')return {status:'discovered',candidates:[{commentId:99,kind:'progress'},{commentId:100,kind:'result'},{commentId:101,kind:'result'}],truncated:false};return {status:'imported',kind:req.commentId===99?'progress':'result',commentId:req.commentId,mailSeq:101};}
  };
  await runRemoteHost(args,{dispatcher,now:()=>now,share:async(root,repoId,commentId)=>{shared.push([root,repoId,commentId]);return {status:'shared',commentId,mailSeq:101,requester:'alice'};},call:async(o,name,input,requestId)=>{assert.equal(o.seat,'duet');if(name==='mailbox_read'){acknowledged.push([input,requestId]);return {result:{messages:[rows[0]]}};}assert.equal(name,'mailbox_inbox');assert.equal(input.all,false);return {result:{messages:rows}};},
  controller:(membership,a)=>({run:async opts=>{
@@ -23,11 +23,12 @@ test('host adapter re-reads authenticated exact task, exports only approved send
   assert.equal(await a.select(2),undefined);const r=await a.select(1);assert.equal(r.sender,'alice');
   const signal=new AbortController().signal;
   assert.equal(await a.export(r,signal),'outstanding');const comments=await a.discover(r,signal);assert.equal(comments[0].assignmentId,assignment);
-  assert.equal(await a.import(r,99,signal),'outstanding');assert.equal(await a.import(r,100,signal),'result-received');
+  assert.equal(await a.import(r,99,signal),'outstanding');assert.equal(await a.import(r,100,signal),'result-shared');assert.equal(await a.import(r,101,signal),'result-shared');
+  assert.equal(acknowledged.length,0);assert.equal(await a.complete({...r,matchedCommentIds:[99,100,101],sharedResultCommentId:100},signal),'acknowledged');
   active=false;assert.equal((await a.membership()).state,'paused');await assert.rejects(a.export(r,signal));
  }})});
- assert.equal(calls.length,4);for(const c of calls){assert.equal(c.expectedAssignmentSha256,assignment);assert.equal(c.sender,'alice');assert.equal(c.seq,1);assert.equal(c.activationSha256,hash);}
- assert.deepEqual(shared,[['fixture',10,100]]);assert.equal(acknowledged.length,1);assert.deepEqual(acknowledged[0][0],{agent:'duet',seqs:[1]});assert.match(acknowledged[0][1],/^terminal-ack-[a-f0-9]{64}$/);
+ assert.equal(calls.length,5);for(const c of calls){assert.equal(c.expectedAssignmentSha256,assignment);assert.equal(c.sender,'alice');assert.equal(c.seq,1);assert.equal(c.activationSha256,hash);}
+ assert.deepEqual(shared,[['fixture',10,100],['fixture',10,101]]);assert.equal(acknowledged.length,1);assert.deepEqual(acknowledged[0][0],{agent:'duet',seqs:[1]});assert.match(acknowledged[0][1],/^terminal-ack-[a-f0-9]{64}$/);
 });
 
 test('event callback requires exact pinned metadata and writes no raw payload',async t=>{
@@ -49,7 +50,11 @@ test('only published terminal result acknowledges exact unread task; failures an
   await runRemoteHost(args,{dispatcher,now:()=>now,share:async()=>{shares++;if(mode==='share-error')throw Error('failed');if(mode==='paused')active=false;if(mode==='changed-task')digest='c'.repeat(64);return {status:mode==='inactive'?'inactive':mode==='already-shared'?'already-shared':'shared',commentId:mode==='share-mismatch'?72:71,mailSeq:81,requester:'alice'};},call:async(_o,name,input,requestId)=>{if(name==='mailbox_inbox'){reads++;return {result:{messages:mode==='already-read'&&reads>1?[]:[original]}};}assert.equal(name,'mailbox_read');acks.push({input,requestId});if(mode==='ack-error')throw Error('uncertain receipt');return {result:{messages:[original]}};},controller:(_m,a)=>({run:async()=>{
     const r=await a.select(7);const signal=new AbortController().signal;
     if(mode==='import-error'){await assert.rejects(a.import(r,71,signal));return;}
-    const state=await a.import(r,71,signal);assert.equal(state,mode==='blocked'?'held':['ack','progress'].includes(mode)?'outstanding':'result-received');
+    const state=await a.import(r,71,signal);
+    const sharedResult=!['blocked','ack','progress','share-error','inactive','share-mismatch'].includes(mode);
+    assert.equal(state,mode==='blocked'?'blocked':['ack','progress'].includes(mode)?'outstanding':sharedResult?'result-shared':'result-received');
+    assert.equal(acks.length,0,'no early read');
+    if(state==='result-shared')await a.complete({...r,matchedCommentIds:[71],sharedResultCommentId:71},signal);
   }})});
   assert.equal(imports,1);assert.equal(shares,['ack','progress','import-error'].includes(mode)?0:1);
   assert.equal(acks.length,['already-shared','ack-error'].includes(mode)?1:0,mode);

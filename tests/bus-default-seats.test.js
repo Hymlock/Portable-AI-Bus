@@ -98,3 +98,30 @@ test('startup additive init preserves existing custom/remote seats, mail, baton 
   assert.match(defaultsOf('bus-up.js').source,/mailbox\(\['init', '--add-agents'/);
   assert.match(defaultsOf('bus-restart.js').source,/path.join\(repo, 'scripts', 'bus-up.js'\)/);
  });
+
+
+test('read-only startup preflight retains existing custom/remote roster and reverse refuses before stop',async t=>{
+  require('./helpers/require-fresh-dist')();
+  const os=require('node:os'),root=fs.mkdtempSync(path.join(os.tmpdir(),'pab-start-preflight-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
+  const {MailboxStore}=require('../dist/mailbox'),bus=new MailboxStore(root);
+  const invoke=(script,args)=>spawnSync(process.execPath,[path.join(SCRIPTS,script),'--root',root,...args],{encoding:'utf8',windowsHide:true});
+  const fresh=invoke('bus-up.js',['--check','--console','claude','--brains','codex,grok']);
+  assert.equal(fresh.status,0,fresh.stderr);assert.equal(fs.existsSync(path.join(root,'.ai-bus')),false);
+  await bus.ensureInitialized(['claude','Duet','custom-role']);
+  const mail=await bus.send({from:'claude',to:'Duet',kind:'task',subject:'Fixture unread remote work',body:'Preserve these exact bytes.'});
+  const runtime=path.join(root,'.ai-bus','runtime','mailbox'),state=path.join(runtime,'state.json'),before=fs.readFileSync(state),message=await bus.show(mail.seq);
+  const valid=invoke('bus-up.js',['--check','--console','claude','--brains','codex,grok']);
+  assert.equal(valid.status,0,valid.stderr);assert.match(valid.stdout,/kept\s+Duet, custom-role/i);
+  assert.deepEqual(fs.readFileSync(state),before);assert.deepEqual(await bus.show(mail.seq),message);
+  for(const args of [
+    ['--console','claude','--brains','claude,codex'],['--console','claude','--brains','codex,grok,worker'],
+    ['--console','claude','--brains','codex,codex'],['--console','claude','--brains','codex,,grok'],
+    ['--console','duet','--brains','codex'],['--console'],['--console','claude','--console','grok'],
+    ['--brains'],['--brain',path.join(root,'missing.js')],['--lease-timeout-s','NaN'],['--unknown','x']
+  ]){
+    const bad=invoke('bus-restart.js',args);
+    assert.notEqual(bad.status,0,JSON.stringify(args));assert.doesNotMatch(bad.stdout,/stopping\s+\d/);
+    assert.deepEqual(fs.readFileSync(state),before);assert.deepEqual(await bus.show(mail.seq),message);
+  }
+});
