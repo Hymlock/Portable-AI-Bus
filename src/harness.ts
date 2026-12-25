@@ -72,6 +72,7 @@ type HarnessOptions = {
   claimRepo?: string;
 };
 
+const ALWAYS_ALLOWED = new Set(['joint-voice.off', 'joint-voice.status']);
 const DEFAULT_PORT = 47_831;
 const MAX_AUDIT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -768,12 +769,14 @@ export class HarnessServer {
 
   private async executeTool(principal: Principal, request: ToolRequest) {
     const input = request.input ?? {};
+    // The microphone can be switched off at any time, also during a pause and beside long checks.
+    const alwaysAllowed = request.name === 'capability_run' && ALWAYS_ALLOWED.has(String(input.id));
     if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'reward_demerit', 'specialist_propose', 'specialist_create', 'specialist_job_hire','specialist_job_handoff','specialist_job_reassign','specialist_job_review','capability_run'].includes(request.name)) {
       // Guard: one state.json read. No inbox scan, no git. Rounds are not a limit; only a halt
       // refuses here. Queue depth is enforced inside send under the lock.
       const state = await this.mailbox.snapshot();
       await this.auditQueuePressure(state, principal.kind === 'seat' ? principal.id : 'operator', request.name);
-      if (state.halted) {
+      if (state.halted && !alwaysAllowed) {
         throw new BusHaltedError(state.stopReason ?? 'bus halted');
       }
     }
@@ -980,7 +983,7 @@ export class HarnessServer {
           ? this.capabilities.list()
           : (await this.capabilities.list()).filter((item) => (item.allowedSeats ?? []).some((seat) => seat === '*' || seat === principal.id));
       case 'capability_run': {
-        if (this.activeCapabilityRuns >= this.maxConcurrentRuns) {
+        if (this.activeCapabilityRuns >= this.maxConcurrentRuns && !alwaysAllowed) {
           throw new HarnessHttpError(429, 'concurrency_limit', `Capability concurrency limit reached (${this.maxConcurrentRuns}).`, true);
         }
         this.activeCapabilityRuns += 1;

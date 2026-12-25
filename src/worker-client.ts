@@ -869,7 +869,7 @@ function cliUsage() {
     '  status',
     '  inbox [--all] [--after-seq N]',
     '  read [--all] [--seqs N[,N...]]',
-    '  send --to AGENT --subject TEXT (--body-file PATH | --body TEXT) [--kind KIND]',
+    '  send --to AGENT --subject TEXT (--body-file PATH | --body-file - | --body TEXT) [--kind KIND]',
     '  supersede --seq N --by N --reason TEXT',
     '  claim --paths PATH[,PATH...] --why TEXT',
     '  release [--paths PATH[,PATH...]]',
@@ -953,7 +953,7 @@ function messageBody(argv: string[]) {
   }
   if (file) {
     try {
-      return readFileSync(file, 'utf8');
+      return readFileSync(file === '-' ? 0 : file, 'utf8');
     } catch (error) {
       throw new Error(`Could not read --body-file ${file}: ${(error as Error).message}`);
     }

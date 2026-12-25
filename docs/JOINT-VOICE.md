@@ -34,7 +34,7 @@ It understands English only. You need Python 3.9 or newer and Node.js 22 or newe
 6. Say "Activate joint voice" to that seat, or write it. A sound plays twice when it is on.
 7. With `rules` set, ask the seat for `joint-voice.status` until every assistant has confirmed them.
 8. Try it: a question to each one by name, one without a name, one to two of them, and one where you interrupt.
-9. Say "End joint voice" when you are done, and check that you hear every assistant again. Hanging up doesn't end it while the assistant's program stays open.
+9. Say "End joint voice" when you are done. It is off only when you have heard the end sound. If you don't hear it, say it again after a short pause, or ask any assistant on the bus to turn it off. Then check that you hear every assistant again. Hanging up doesn't end it while the assistant's program stays open.
 
 ## Settings
 
@@ -47,7 +47,7 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `microphone`: the beginning of its name in Windows. Empty means the Windows standard microphone
 - `assistants`: at least two, each with its own `id`, `name`, `aliases` (single words in small letters) and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody. It holds the `id` of each, and so does `default`
-- `limits`: `quietMinutes` (it ends when you have said nothing for this long; 60 unless you change it), `warnMinutes`
+- `limits`: `quietMinutes` (it ends when you haven't named an assistant and none has answered for this long; 60 unless you change it), `warnMinutes`
   (a sound this long before) and `minutes` (a fixed end even while you use it; 0 means none, and that is the
   standard since version 0.8.2). Settings from an older version keep their old values until you change them
 - `onTurn` on an assistant, optional: a fixed command, run once when the turn passes to that
@@ -56,13 +56,15 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   use `--preserve-baton`; `--keep-baton` would hand the baton to the sending seat at every turn. It runs whatever you write there, so use only your own commands. Every assistant with `rules` needs it, except the first in `noName`:
 
   ```json
-  "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex", "--preserve-baton", "--subject", "VOICE TURN {turn}, {time}", "--body", "It is your turn now."] }
+  "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex-voice", "--preserve-baton", "--subject", "VOICE TURN {turn}, {time}", "--body", "It is your turn now."] }
   ```
 
-- `rules` on an assistant, optional: `{ "from": "claude", "to": "codex" }`, two seats of this bus. Each time joint voice is
+- `rules` on an assistant, optional: `{ "from": "claude", "to": "codex-voice" }`, two seats of this bus. Give the voice call its own seat: a background
+  worker with the same seat would take its mail, and the rules aren't sent then. Each time joint voice is
   turned on, the bus mails that assistant how to behave on the call, because a new call starts without knowing it.
 
 Until a seat is named, nobody can turn it on from this bus; `off` and `status` work for every seat.
+That is a rule for the assistants, not a lock: whoever may run programs on this PC could go round it.
 To name one, put it in `allowedSeats` of `joint-voice.on` in `.ai-bus/capabilities.json`. Name
 exactly one, and on one bus only if several buses share a PC:
 
@@ -80,6 +82,8 @@ A bus that was installed before this feature keeps its own `capabilities.json`. 
 | --- | --- |
 | "Activate joint voice" | The named seat runs `joint-voice.on`. A sound plays twice when it is on. |
 | "End joint voice" | The helper hears this itself and ends. If it doesn't, the named seat runs `joint-voice.off`. |
+
+`off` and `status` also work while the bus is paused. If its server isn't running, `node .ai-bus/bin/joint-voice.js off` works without it.
 
 ```bash
 node .ai-bus/bin/worker-client.js run --root . --seat <seat> --capability joint-voice.on
@@ -100,8 +104,10 @@ notes: the rules ask each assistant to mail its own words after every spoken ans
 for its side:
 
 ```bash
-node .ai-bus/bin/worker-client.js send --root . --seat <seat> --to <other seat> --preserve-baton --subject "VOICE NOTE, <name>, what I just said" --body-file <file with the words>
+node .ai-bus/bin/worker-client.js send --root . --seat <seat> --to <other seat> --preserve-baton --subject "VOICE NOTE, <name>, what I just said" --body-file -
 ```
+
+It gives the words to that command as its input, so that they aren't left in a file.
 
 Rules for seats:
 
@@ -121,6 +127,8 @@ Rules for seats:
 - You name one: only that one is heard.
 - You name nobody: they are heard one after the other, in the `noName` order.
 - You say "stop": nobody is heard until you speak again.
+
+A television that an assistant answers can keep it on, also after you have left.
 
 An assistant that can check its mail should wait for the note that the one before has finished,
 because whatever it says while silenced is lost.

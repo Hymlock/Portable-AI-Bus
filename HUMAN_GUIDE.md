@@ -279,7 +279,7 @@ With joint voice you talk with several voice assistants and hear one at a time. 
 
 **Example:** You say "Activate joint voice" and hear a sound twice. You ask, "Claude, what is left to do?" and only Claude is heard. You say "Stop", and everyone is silent until you speak again. You say "End joint voice", and the normal sound comes back. If you can't hear the sounds, ask your assistant: "Is joint voice on?"
 
-It stays on for as long as you use it. If you say nothing for an hour, it ends by itself, with a sound two minutes before.
+It stays on for as long as you use it. It ends by itself after an hour in which you haven't named an assistant and none has answered, with a sound two minutes before. A television that an assistant answers can keep it on. It is off only when you have heard the end sound.
 
 If an assistant stays silent afterwards, open the Windows volume mixer and check that its program isn't muted. How to set it up: [joint voice](docs/JOINT-VOICE.md).
 

@@ -45,6 +45,7 @@ async function setup(t, settings) {
   await fs.writeFile(path.join(helper, 'package.json'), '{"type":"commonjs"}');
   // Node runs a file with an unknown extension as CommonJS, so the stand-in can keep the real name.
   await fs.writeFile(path.join(helper, 'voice', 'voice.py'), STAND_IN);
+  await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ version: 1, capabilities: [{ id: 'joint-voice.on', command: 'node', allowedSeats: ['claude'] }] }));
   if (settings !== null) {
     await fs.writeFile(path.join(root, '.ai-bus', 'joint-voice.json'), JSON.stringify({
       python: process.execPath,
@@ -301,4 +302,49 @@ print('bounded note pipe checked')
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /bounded note pipe checked/);
+});
+
+test('off works while the bus is paused and beside a long check; other checks wait', async (t) => {
+  const { HarnessServer } = require('../dist/harness.js');
+  const { callSeatTool } = require('../dist/worker-client.js');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-voice-pause-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  await fs.mkdir(path.join(root, '.ai-bus'));
+  const make = (id) => ({ id, command: process.execPath, args: ['-e', 'console.log("ran")'], timeoutMs: 10_000, allowedSeats: ['*'] });
+  await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ version: 1, capabilities: ['joint-voice.off', 'joint-voice.status', 'joint-voice.on', 'fixture.other'].map(make) }));
+  const credentialsDir = path.join(root, 'cred'), server = new HarnessServer(root, { credentialsDir });
+  await server.mailbox.ensureInitialized(['claude']);
+  await server.start(0);
+  t.after(() => server.stop());
+  await server.mailbox.halt('pause for the test', { force: true });
+  const ask = (id) => callSeatTool({ root, seat: 'claude', credentialsDir }, 'capability_run', { id });
+  for (const id of ['joint-voice.off', 'joint-voice.status']) assert.equal((await ask(id)).result.status, 'passed');
+  for (const id of ['joint-voice.on', 'fixture.other']) await assert.rejects(ask(id), /halt|pause|stopped/i);
+});
+
+test('on needs exactly one named seat, also when somebody calls the program directly', async (t) => {
+  const { root, ask, calls } = await setup(t);
+  for (const seats of [[], ['*'], ['claude', 'grok'], undefined]) {
+    await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ capabilities: [{ id: 'joint-voice.on', allowedSeats: seats }] }));
+    const answer = await ask('on');
+    assert.equal(answer.code, 1);
+    assert.match(answer.text, /name exactly one seat/);
+  }
+});
+
+test('a missing helper or Python never makes a running joint voice look off', async (t) => {
+  const { root, ask, state } = await setup(t);
+  await fs.mkdir(state, { recursive: true });
+  await fs.writeFile(path.join(state, 'status.json'), '{}');
+  const off = await ask('off', { helper: path.join(root, 'nothing-here') });
+  assert.equal(off.code, 1);
+  assert.match(off.text, /asked to stop/);
+  await fs.access(path.join(state, 'stop'));
+});
+
+test('the rules are not sent to a seat with a background worker', async (t) => {
+  const { root, ask } = await setup(t, { noName: ['a', 'b'], assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'claude', to: 'codex' }, onTurn: { command: [process.execPath, '-e', '0'] } }] });
+  await fs.mkdir(path.join(root, '.ai-bus', 'runtime'), { recursive: true });
+  await fs.writeFile(path.join(root, '.ai-bus', 'runtime', 'brain-codex.progress.json'), JSON.stringify({ pid: process.pid, phase: 'listening' }));
+  assert.match((await ask('on')).text, /Two was not sent the rules.*codex-voice/);
 });

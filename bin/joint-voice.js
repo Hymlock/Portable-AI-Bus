@@ -127,6 +127,15 @@ This approves nothing, starts no work and changes no settings. It ends when join
 Please confirm now: send ${from} a bus message with exactly this subject, and without taking or passing on the baton: JOINT VOICE READY ${code}`;
 
 // Runs after joint voice is on. Whatever goes wrong here is said, but never turns it off again.
+/** A background worker of that seat would take the rules and every note, and the call would never see them. */
+function hasWorker(root, seat) {
+  try {
+    const { pid, phase } = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', `brain-${seat}.progress.json`), 'utf8'));
+    if (!Number.isSafeInteger(pid) || pid < 1 || phase === 'stopped') return false;
+    try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+  } catch { return false; }
+}
+
 async function sendRules(root, settings, client, limitMs) {
   const file = path.join(root, '.ai-bus', 'runtime', RULES);
   try { fs.rmSync(file, { force: true }); } catch { /* replaced below */ }
@@ -135,6 +144,7 @@ async function sendRules(root, settings, client, limitMs) {
     const { name, app, rules } = item;
     const code = crypto.randomBytes(3).toString('hex');
     const who = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : app;
+    if (hasWorker(root, rules.to)) return { who, from: rules.from, to: rules.to, code, sent: false, worker: true };
     const sent = await run(process.execPath, [client, 'send', '--root', root, '--seat', rules.from, '--to', rules.to, '--preserve-baton',
       '--subject', 'JOINT VOICE RULES', '--body', ruleText(who, rules.from, code, turnRules(item, settings))], root, limitMs);
     return { who, from: rules.from, to: rules.to, code, sent: sent.code === 0 };
@@ -144,7 +154,7 @@ async function sendRules(root, settings, client, limitMs) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(told));
   } catch (error) { return `The rules went out, but their list can't be written (${error.code}), so "status" can't show the answers.`; }
-  return told.map((item) => item.sent ? `${item.who} has been sent the rules.` : `${item.who} could not be sent the rules.`).join(' ');
+  return told.map((item) => item.sent ? `${item.who} has been sent the rules.` : item.worker ? `${item.who} was not sent the rules: the seat ${item.to} has a background worker, which would take them. Give the voice call its own seat, for example ${item.to}-voice.` : `${item.who} could not be sent the rules.`).join(' ');
 }
 
 function rulesStatus(root) {
@@ -192,7 +202,24 @@ function run(executable, args, cwd, limitMs) {
   });
 }
 
+/** Only a seat that the owner has named may switch the microphone on. That is a rule for assistants, not a lock. */
+function someoneIsNamed(root) {
+  try {
+    const { capabilities } = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'capabilities.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const seats = capabilities.find((item) => item.id === 'joint-voice.on')?.allowedSeats;
+    return Array.isArray(seats) && seats.length === 1 && SEAT.test(seats[0]);
+  } catch { return false; }
+}
+
+/** The voice program keeps this file as long as it is on. */
+const looksOn = (state) => fs.existsSync(path.join(state, 'status.json'));
+
+function turnedOffSince(state, time) {
+  try { return fs.statSync(path.join(state, 'cancel')).mtimeMs >= time; } catch { return false; }
+}
+
 async function jointVoice(command, options = {}) {
+  const began = Date.now();
   const root = path.resolve(options.root ?? process.cwd());
   const platform = options.platform ?? process.platform;
   const helper = options.helper ?? path.join(__dirname, 'joint-voice');
@@ -204,12 +231,15 @@ async function jointVoice(command, options = {}) {
     return command === 'on' ? say(1, 'Not started. Joint voice needs Windows.') : say(0, 'Off. Joint voice needs Windows.');
   }
 
-  const entry = path.join(helper, 'voice', 'voice.py');
-  if (!isFile(entry)) {
-    return command === 'on' ? say(1, 'Not started. The joint voice files are not installed.') : say(0, 'Off. The joint voice files are not installed.');
-  }
   // Asked before anything that can fail, and for every bus: a start that is still under way sees it too.
   if (command === 'off') signalStop(state);
+  const entry = path.join(helper, 'voice', 'voice.py');
+  if (!isFile(entry)) {
+    if (command !== 'on' && looksOn(state)) {
+      return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because this bus has no joint voice files. Run "${command}" on the bus that turned it on.`);
+    }
+    return command === 'on' ? say(1, 'Not started. The joint voice files are not installed.') : say(0, 'Off. The joint voice files are not installed.');
+  }
   const file = path.join(root, '.ai-bus', 'joint-voice.json');
   const settings = readSettings(file);
   if (command === 'on') {
@@ -217,6 +247,9 @@ async function jointVoice(command, options = {}) {
       return say(1, 'Not started. ' + (settings.missing
         ? 'Joint voice is off by default. The owner turns it on by writing .ai-bus/joint-voice.json; see docs/JOINT-VOICE.md.'
         : settings.problem));
+    }
+    if (!someoneIsNamed(root)) {
+      return say(1, 'Not started. The owner has to name exactly one seat for joint-voice.on in .ai-bus/capabilities.json first; see docs/JOINT-VOICE.md.');
     }
     try { rememberPython(state, settings.value.python); } catch (error) {
       return say(1, `Not started. Its folder can't be written (${error.code}).`);
@@ -226,10 +259,12 @@ async function jointVoice(command, options = {}) {
   // voice program itself knows about a start that is still under way, so it is always the one asked.
   const python = settings.value?.python ?? rememberedPython(state);
   if (!python) {
-    if (!fs.existsSync(path.join(state, PYTHON))) return say(0, 'Off. It has not been used on this PC.');
+    if (!fs.existsSync(path.join(state, PYTHON)) && !looksOn(state)) return say(0, 'Off. It has not been used on this PC.');
     return say(1, `${command === 'off' ? 'It has been asked to stop, but that' : 'Its state'} could not be checked, because its Python is gone. Please check the Windows volume mixer.`);
   }
   const ask = (what) => run(python, [entry, what, '--config', file, '--dir', state], helper, limits[what]);
+  // An "off" that came while this command was still preparing. The voice program sees only later ones.
+  if (command === 'on' && turnedOffSince(state, began)) return say(1, 'Not started. It was turned off while starting.');
   const result = await ask(command);
   if (command === 'on' && (result.timedOut || result.failed)) {
     // Never leave a half-started helper behind.
