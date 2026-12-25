@@ -35,7 +35,7 @@ test('a server inside another program is named at once', (t) => {
   const result = up();
   assert.equal(result.status, 1, 'bus-up must end by itself');
   assert.match(result.stderr, new RegExp(`process ${process.pid}\\) already runs the server`));
-  assert.match(result.stderr, /Stop Harness/);
+  assert.match(result.stderr, /Stop This Window's Server/);
 });
 
 test('other settings are refused before anything starts, with the command to use', async (t) => {

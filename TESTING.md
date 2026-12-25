@@ -127,7 +127,7 @@ node scripts/overlay-verify.js --root path/to/project --commit FULL_SHA --source
 
 Good: `"ok": true`. Otherwise `failures` names each file that differs. It doesn't check `brains`, `providers`, `templates` and `docs`. See [distribution](docs/DISTRIBUTION.md).
 
-**5. In VS Code:** **Portable AI Bus: Show Harness and Worker Status** shows the server and the workers.
+**5. In VS Code:** **Portable AI Bus: Show Server and Workers** shows the server and the workers.
 
 ## Before you hand out a build
 

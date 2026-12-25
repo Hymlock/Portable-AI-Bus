@@ -94,7 +94,7 @@ The parts that matter most:
 
 A number after `round:` only counts messages. It is not a limit.
 
-In VS Code you can also type `@ai-bus mailbox status` in the chat. Don't open another assistant's inbox there: that marks its messages as read, and it may never act on them. The command `node .ai-bus/bin/mailbox.js inbox --for codex` only looks and marks nothing.
+In VS Code you can also type `@ai-bus mailbox status` in the chat. **Portable AI Bus: Mailbox Inbox** shows what is waiting for an assistant. It only looks: the messages stay unread for the assistant.
 
 **Example:** You see `baton:codex(2400s)` and `unread:codex:3`. Codex has had the turn for 40 minutes and has messages waiting, so it is worth a look at "When something seems stuck" below.
 
@@ -106,6 +106,8 @@ In VS Code you can also type `@ai-bus mailbox status` in the chat. Don't open an
 node .ai-bus/bin/mailbox.js halt --reason "I want to check the export first"
 ```
 
+In VS Code, run **Portable AI Bus: Pause the Bus** instead.
+
 While it is paused, the bus refuses the assistants' messages, reservations and checks. A pause is not an emergency stop: it doesn't stop a running task. A worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause.
 
 **Continue** when you are ready. The supervisor then starts a missing worker again when messages are waiting for it:
@@ -113,6 +115,8 @@ While it is paused, the bus refuses the assistants' messages, reservations and c
 ```bash
 node .ai-bus/bin/mailbox.js resume
 ```
+
+In VS Code, run **Portable AI Bus: Continue the Bus** instead.
 
 **End for today:** pause first, wait until nobody is in the middle of something, then shut down your computer as usual. Programs that an assistant started itself may still be running, so ask about them too. Goals, messages and reservations are saved.
 
@@ -124,7 +128,7 @@ If you have a little more time, run this in your project's folder, or ask the as
 node .ai-bus/scripts/bus-restart.js --root . --stop-only
 ```
 
-It ends the bus's own programs and the workers of this project, with everything the workers started, and leaves all other programs alone. A pause is not enough for this, and **Stop Harness** in VS Code ends only a server that this window started, not the workers.
+It ends the bus's own programs and the workers of this project, with everything the workers started, and leaves all other programs alone. A pause is not enough for this, and **Stop This Window's Server** in VS Code ends only a server that this window started, not the workers.
 
 A remote helper works on another computer, so neither of these stops it. Its connection on your computer is a program of its own. Ask your assistant to end that one too.
 
@@ -136,7 +140,7 @@ A remote helper works on another computer, so neither of these stops it. Its con
 
 Without VS Code there is no command for this. You would delete the project's own `.ai-bus` folder by hand, never a folder above it, and that also deletes your toolchains and leaves the instruction files behind.
 
-Two commands in VS Code are easy to mix up with this. **Suspend** and **Resume Workspace Bus** put the bus's instruction files away and bring them back. Suspend also ends a server that this window started, and Resume doesn't start it again. Neither one pauses or continues the work.
+Two commands in VS Code are easy to mix up with this. **Put the Bus's Files Away** and **Bring the Bus's Files Back** are about the bus's instruction files. The first one also ends a server that this window started, and the second one doesn't start it again. Neither one pauses or continues the work.
 
 ## When it needs you
 

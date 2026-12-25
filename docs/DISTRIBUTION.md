@@ -121,7 +121,7 @@ If you used joint voice, its small log stays in the folder `portable-ai-bus-join
 
 The command stops only a server that this VS Code window started. It doesn't end background workers, so do that first.
 
-Use the command from the Command Palette. In the chat, `@ai-bus` removes the bus without asking, and it does so for almost any sentence with the word "remove", "delete" or "uninstall" in it. Don't use these words there.
+The command and `/remove` in the chat ask before they delete anything.
 
 **Without VS Code:** end the bus. Move `.ai-bus/toolchains` elsewhere if you have a kit in it, delete `.ai-bus`, and take out the line for `.ai-bus` that you added to `.gitignore` or `.git/info/exclude`. Leave the other lines.
 

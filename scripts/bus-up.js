@@ -269,7 +269,7 @@ if (harnessAlive()) {
   log('harness      already serving');
 } else if (serverLock && !serverLock.own) {
   throw new Error(`Another program (process ${serverLock.pid}) already runs the server of this project. This is nearly always VS Code.\n`
-    + 'Stop it there: open the Command Palette and choose "Portable AI Bus: Stop Harness". Then run this command again.\n'
+    + 'Stop it there: open the Command Palette and choose "Portable AI Bus: Stop This Window\'s Server". Then run this command again.\n'
     + "If VS Code isn't open, restart the computer and try again.");
 } else {
   // Another start may have begun a moment ago: then its server only needs time, not a second one.

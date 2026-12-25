@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { createHash, createHmac } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
@@ -20,6 +21,7 @@ const { promisify } = require('node:util');
 require('./helpers/require-fresh-dist')();
 const { credentialWorkspaceKey } = require('../dist/workspace-key.js');
 const { WorkspaceBus } = require('../dist/bus.js');
+const { MailboxStore } = require('../dist/mailbox.js');
 
 const execFileAsync = promisify(execFile);
 
@@ -46,7 +48,15 @@ async function run() {
     config.update('reminders.notifyStaleWorkers', false, vscode.ConfigurationTarget.Workspace)
   ]);
 
+  // Without a bus, a command says so and leaves nothing behind.
+  await assert.rejects(vscode.commands.executeCommand('portableAiBus.pauseBus'), /This project has no bus yet/);
+  assert.equal(existsSync(path.join(first, '.ai-bus', 'runtime')), false);
   await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
+  await vscode.commands.executeCommand('portableAiBus.pauseBus');
+  assert.equal((await new MailboxStore(first).status()).halted, true);
+  await vscode.commands.executeCommand('portableAiBus.continueBus');
+  assert.equal((await new MailboxStore(first).status()).halted, false);
+  await new MailboxStore(first).registerAgents(['helper']);
   for (const relative of [
     '.ai-bus/bin/mailbox.js', '.ai-bus/bin/harness.js', '.ai-bus/bin/worker-client.js',
     '.ai-bus/bin/evidence.js', '.ai-bus/bin/claim-walk.js',
@@ -125,6 +135,7 @@ async function run() {
   }, 'workflow role synchronization');
   const mailboxState = JSON.parse(await fs.readFile(path.join(first, '.ai-bus', 'runtime', 'mailbox', 'state.json'), 'utf8'));
   assert.ok(mailboxState.agents.includes('builder.bot'));
+  assert.ok(mailboxState.agents.includes('helper'), 'a seat that was added stays');
 
   await vscode.commands.executeCommand('portableAiBus.startHarness');
   let endpoint = await readEndpoint(first);
@@ -154,7 +165,7 @@ async function run() {
   await fs.writeFile(path.join(first, 'AGENTS.md'), 'created while suspended\n', 'utf8');
   await assert.rejects(
     vscode.commands.executeCommand('portableAiBus.resume'),
-    /Refusing to overwrite a file created while suspended/
+    /"AGENTS\.md" was created while the files of the bus were put away/
   );
   assert.equal(await fs.readFile(path.join(first, 'AGENTS.md'), 'utf8'), 'created while suspended\n');
   await fs.rm(path.join(first, 'AGENTS.md'));

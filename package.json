@@ -120,11 +120,19 @@
       },
       {
         "command": "portableAiBus.suspend",
-        "title": "Portable AI Bus: Suspend Workspace Bus"
+        "title": "Portable AI Bus: Put the Bus's Files Away"
       },
       {
         "command": "portableAiBus.resume",
-        "title": "Portable AI Bus: Resume Workspace Bus"
+        "title": "Portable AI Bus: Bring the Bus's Files Back"
+      },
+      {
+        "command": "portableAiBus.pauseBus",
+        "title": "Portable AI Bus: Pause the Bus"
+      },
+      {
+        "command": "portableAiBus.continueBus",
+        "title": "Portable AI Bus: Continue the Bus"
       },
       {
         "command": "portableAiBus.remove",
@@ -152,11 +160,11 @@
       },
       {
         "command": "portableAiBus.mailboxClaim",
-        "title": "Portable AI Bus: Mailbox Claim Paths"
+        "title": "Portable AI Bus: Reserve Files"
       },
       {
         "command": "portableAiBus.mailboxRelease",
-        "title": "Portable AI Bus: Mailbox Release Claims"
+        "title": "Portable AI Bus: Give Up Reserved Files"
       },
       {
         "command": "portableAiBus.runLanguageModelWorker",
@@ -164,19 +172,19 @@
       },
       {
         "command": "portableAiBus.startHarness",
-        "title": "Portable AI Bus: Start Harness"
+        "title": "Portable AI Bus: Start Server"
       },
       {
         "command": "portableAiBus.stopHarness",
-        "title": "Portable AI Bus: Stop Harness"
+        "title": "Portable AI Bus: Stop This Window's Server"
       },
       {
         "command": "portableAiBus.showHarnessStatus",
-        "title": "Portable AI Bus: Show Harness and Worker Status"
+        "title": "Portable AI Bus: Show Server and Workers"
       },
       {
         "command": "portableAiBus.configureHalting",
-        "title": "Portable AI Bus: Configure Round, Step, and Goal Halting"
+        "title": "Portable AI Bus: When to Pause"
       },
       {
         "command": "portableAiBus.completeStep",
@@ -225,15 +233,23 @@
           },
           {
             "name": "suspend",
-            "description": "Suspend the staged overlay while preserving runtime state."
+            "description": "Put the instruction files of the bus away. The work goes on."
           },
           {
             "name": "resume",
-            "description": "Resume a suspended workspace bus."
+            "description": "Bring the instruction files of the bus back."
+          },
+          {
+            "name": "pause",
+            "description": "Pause the bus. Work that has begun isn't stopped."
+          },
+          {
+            "name": "continue",
+            "description": "Continue a paused bus."
           },
           {
             "name": "remove",
-            "description": "Remove the workspace bus and staged files."
+            "description": "Delete the bus and its messages from this project. It asks first."
           },
           {
             "name": "settings",
@@ -268,12 +284,7 @@
         "portableAiBus.instructionsFile": {
           "type": "string",
           "default": ".ai-bus/HUMAN_GUIDE.md",
-          "markdownDescription": "Human instructions live in `[.ai-bus/HUMAN_GUIDE.md](command:portableAiBus.openHumanGuide)`. This path is staged into each initialized workspace."
-        },
-        "portableAiBus.commandReference": {
-          "type": "string",
-          "default": "instructions | initialize the bus for this repo | start task: <task> goal: <goal> validation: <command> | show status | show next prompt | set phase to READY_FOR_REVIEW | mailbox status | inbox for grok | send message | claim | release claims | suspend the bus | resume the bus | open settings",
-          "markdownDescription": "Basic chat instruction commands for `@ai-bus`. Use this as the quick in-settings reference for the LLM-facing workflow surface."
+          "markdownDescription": "Which file Open Human Instructions opens, counted from the project folder."
         },
         "portableAiBus.providers": {
           "type": "array",
@@ -281,35 +292,35 @@
           "items": {
             "type": "string"
           },
-          "markdownDescription": "Optional explicit provider IDs to install in the workspace (`codex`, `claude`, `grok`). Leave empty to auto-detect from repo markers and fall back to the recommended set."
+          "markdownDescription": "Optional explicit provider IDs to install in the workspace (`codex`, `claude`, `grok`). Leave empty to auto-detect from repo markers and fall back to the recommended set. Takes effect the next time you run Initialize Workspace."
         },
         "portableAiBus.workflow.plannerSeat": {
           "type": "string",
           "default": "claude",
           "pattern": "^[a-zA-Z0-9_.-]{1,100}$",
-          "markdownDescription": "Seat assigned planning work. This is an agent id, not a required model vendor. Initialized active workspaces synchronize automatically; restart an externally owned harness afterward."
+          "markdownDescription": "Seat assigned planning work. This is an agent id, not a required model vendor. A change also renews the bus's files and restarts this window's server. Restart a server in another window yourself."
         },
         "portableAiBus.workflow.implementerSeat": {
           "type": "string",
           "default": "codex",
           "pattern": "^[a-zA-Z0-9_.-]{1,100}$",
-          "markdownDescription": "Seat assigned implementation and fix work. This is an agent id, not a required model vendor. Initialized active workspaces synchronize automatically; restart an externally owned harness afterward."
+          "markdownDescription": "Seat assigned implementation and fix work. This is an agent id, not a required model vendor. A change also renews the bus's files and restarts this window's server. Restart a server in another window yourself."
         },
         "portableAiBus.workflow.reviewerSeat": {
           "type": "string",
           "default": "claude",
           "pattern": "^[a-zA-Z0-9_.-]{1,100}$",
-          "markdownDescription": "Seat assigned review work. It may be the same seat as planning or a separate agent. Initialized active workspaces synchronize automatically; restart an externally owned harness afterward."
+          "markdownDescription": "Seat assigned review work. It may be the same seat as planning or a separate agent. A change also renews the bus's files and restarts this window's server. Restart a server in another window yourself."
         },
         "portableAiBus.stageTasksJson": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Stage `.vscode/tasks.json` from the bundled template when the workspace does not already have one."
+          "markdownDescription": "Stage `.vscode/tasks.json` from the bundled template when the workspace does not already have one. Takes effect the next time you run Initialize Workspace."
         },
         "portableAiBus.stageCompatibilityWrappers": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Also stage the legacy `.cmd` and `.ps1` wrappers into the workspace root. Keep this off for a chat-only user experience."
+          "markdownDescription": "Also stage the legacy `.cmd` and `.ps1` wrappers into the workspace root. Keep this off for a chat-only user experience. Takes effect the next time you run Initialize Workspace."
         },
         "portableAiBus.showStatusBar": {
           "type": "boolean",
@@ -319,7 +330,7 @@
         "portableAiBus.autoInitializeOnOpen": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "When a workspace opens and no `.ai-bus` folder exists, prompt to initialize it."
+          "markdownDescription": "Ask whether to set up the bus when a project without one is opened. It never does so without asking."
         },
         "portableAiBus.languageModelWorker.enabled": {
           "type": "boolean",

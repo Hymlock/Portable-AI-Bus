@@ -20,6 +20,7 @@ const MAX_OUTPUT = 16 * 1024;
 const PYTHON = 'python.json'; // in the state folder: which Python the last "on" used
 const RULES = 'joint-voice-rules.json'; // in this bus's runtime folder: which rules went out, so that "status" can look for the answers
 const SEAT = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const WORD = /^[a-z']+$/;   // all that the helper can recognize as a name
 
 const say = (code, text) => ({ code, text });
 
@@ -69,8 +70,11 @@ function readSettings(file) {
   const heard = new Set();
   for (const item of value.assistants) {
     if (typeof item.name !== 'string' || !item.name.trim()) return { problem: 'Each assistant needs a "name".' };
-    if (item.aliases !== undefined && !(Array.isArray(item.aliases) && item.aliases.every((alias) => typeof alias === 'string'))) {
-      return { problem: `The "aliases" of ${item.name} must be a list of words.` };
+    if (item.aliases !== undefined && !(Array.isArray(item.aliases) && item.aliases.every((alias) => WORD.test(alias)))) {
+      return { problem: `Each of the "aliases" of ${item.name} must be one word in small letters.` };
+    }
+    if (!WORD.test(item.name.toLowerCase()) && !item.aliases?.length) {
+      return { problem: `"${item.name}" isn't one plain word, so it needs one in "aliases". Otherwise nobody can call it.` };
     }
     for (const word of new Set([item.name, ...(item.aliases ?? [])].map((text) => text.trim().toLowerCase()))) {
       if (heard.has(word)) return { problem: `"${word}" stands for two assistants. Each name and alias may be used only once.` };
@@ -100,7 +104,7 @@ function turnRules(item, { assistants, noName = [], default: usual }) {
   const place = noName.indexOf(item.id);
   const order = noName.length ? `${noName.map(nameOf).join(', ')}, then anybody else in the order they were named` : 'the order in which they were named';
   const nobody = !noName.length
-    ? `the one that the owner spoke with a moment ago is heard, otherwise ${nameOf(usual) ?? assistants[0].name}. If that isn't you, say nothing.`
+    ? `the one that the owner spoke with a moment ago is heard, then one whose topic it is, otherwise ${nameOf(usual) ?? assistants[0].name}. If that isn't you, say nothing.`
     : place < 0 ? 'say nothing.'
       : place === 0 ? 'you are first. Look at your mail for what the others said last, then answer.'
         : `the order is ${noName.map(nameOf).join(', ')}. Wait for your turn.`;

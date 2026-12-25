@@ -1,4 +1,5 @@
 import { PHASES, type Phase } from './bus';
+import { busOrder } from './person-texts';
 
 export type ChatAction =
   | { kind: 'help' }
@@ -8,6 +9,8 @@ export type ChatAction =
   | { kind: 'prompt' }
   | { kind: 'suspend' }
   | { kind: 'resume' }
+  | { kind: 'pauseBus' }
+  | { kind: 'continueBus' }
   | { kind: 'remove' }
   | { kind: 'removeHint' }
   | { kind: 'settings' }
@@ -45,6 +48,12 @@ export function parseChatAction(request: { command?: string; prompt: string }): 
   if (request.command === 'resume') {
     return { kind: 'resume' };
   }
+  if (request.command === 'pause') {
+    return { kind: 'pauseBus' };
+  }
+  if (request.command === 'continue') {
+    return { kind: 'continueBus' };
+  }
   if (request.command === 'remove') {
     return { kind: 'remove' };
   }
@@ -81,14 +90,15 @@ export function parseChatAction(request: { command?: string; prompt: string }): 
   if (!prompt || lower === 'help') {
     return { kind: 'help' };
   }
+  const order = busOrder(prompt);
+  if (order) {
+    return { kind: order };
+  }
   if (/\b(instructions|guide|human guide)\b/.test(lower)) {
     return { kind: 'instructions' };
   }
   if (/\bsettings\b/.test(lower)) {
     return { kind: 'settings' };
-  }
-  if (/\b(init|initialize|install|setup)\b/.test(lower)) {
-    return { kind: 'init' };
   }
   if (/\bmailbox\s+status\b/.test(lower) || /\bunread\b/.test(lower) || lower === 'mailbox') {
     return { kind: 'mailboxStatus' };
@@ -111,12 +121,6 @@ export function parseChatAction(request: { command?: string; prompt: string }): 
   }
   if (/\b(prompt|next step|next prompt)\b/.test(lower)) {
     return { kind: 'prompt' };
-  }
-  if (/\b(suspend|pause)\b/.test(lower)) {
-    return { kind: 'suspend' };
-  }
-  if (/\b(resume|restore|continue)\b/.test(lower)) {
-    return { kind: 'resume' };
   }
   // Removing the bus deletes its messages for good, so words alone never start it: only the /remove command does, and that asks first.
   if (/\b(remove|uninstall|delete)\b/.test(lower) && /\bbus\b/.test(lower)) {

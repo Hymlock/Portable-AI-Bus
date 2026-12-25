@@ -27,12 +27,22 @@ test('the /remove command still asks for it, and the question comes before anyth
   const source = fs.readFileSync(path.join(__dirname, '../src/extension.ts'), 'utf8');
   assert.equal(source.split('bus.remove(').length - 1, 1, 'one place deletes');
   const place = source.slice(source.indexOf("registerCommand('portableAiBus.remove'"));
-  assert.ok(place.indexOf("confirmed !== 'Remove'") > 0 && place.indexOf("confirmed !== 'Remove'") < place.indexOf('bus.remove('));
+  const question = place.indexOf("confirmed !== 'Delete the Bus'");
+  assert.ok(question > 0 && question < place.indexOf('bus.remove('));
 });
 
 test('the other words still work', () => {
   assert.equal(said('show status'), 'status');
   assert.equal(said('suspend the bus'), 'suspend');
+  assert.equal(said('Pause the bus.'), 'pauseBus');
+  assert.equal(said('please continue the bus'), 'continueBus');
+  assert.equal(said('initialize the bus for this repo'), 'init');
   assert.deepEqual(parseChatAction({ prompt: 'set phase to planning' }), { kind: 'setPhase', phase: 'PLANNING' });
   assert.deepEqual(parseChatAction({ prompt: 'start task: fix it goal: works' }), { kind: 'start', task: 'fix it', goal: 'works', validation: undefined });
+});
+
+test('a question is not an order', () => {
+  for (const words of ['Can I continue tomorrow?', 'How do I pause the bus?', "Don't suspend the bus", 'why did you pause', 'How do I install Codex?', 'restore my old login page']) {
+    assert.equal(said(words), 'help', words);
+  }
 });

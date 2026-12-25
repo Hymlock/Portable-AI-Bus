@@ -45,7 +45,7 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `node`: the full path of `node.exe`
 - `models`: the full path of the speech model folder
 - `microphone`: the beginning of its name in Windows. Empty means the Windows standard microphone
-- `assistants`: at least two, each with its own `id`, `name`, `aliases` and `app` (the program's name without `.exe`)
+- `assistants`: at least two, each with its own `id`, `name`, `aliases` (single words in small letters) and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody. It holds the `id` of each, and so does `default`
 - `limits`: `quietMinutes` (it ends when you have said nothing for this long; 60 unless you change it), `warnMinutes`
   (a sound this long before) and `minutes` (a fixed end even while you use it; 0 means none, and that is the

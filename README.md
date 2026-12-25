@@ -208,10 +208,9 @@ All names start with `portableAiBus.`
 | `workflow.plannerSeat` | `claude` | Who plans |
 | `workflow.implementerSeat` | `codex` | Who does the work |
 | `workflow.reviewerSeat` | `claude` | Who reviews |
-| `instructionsFile` | `.ai-bus/HUMAN_GUIDE.md` | Where the guide is |
-| `commandReference` | a list | Chat commands for `@ai-bus`, for reference |
+| `instructionsFile` | `.ai-bus/HUMAN_GUIDE.md` | Which file Open Human Instructions opens |
 | `showStatusBar` | on | Show the phase and unread mail in the status bar |
-| `autoInitializeOnOpen` | off | Offer to set up a project when you open it |
+| `autoInitializeOnOpen` | off | Ask whether to set up a project when you open it |
 | `stageTasksJson` | off | Add VS Code tasks if the project has none |
 | `stageCompatibilityWrappers` | off | Add old Windows helper files. Leave this off. |
 | `harness.port` | `0` | Port of the local server. 0 picks a free one. |

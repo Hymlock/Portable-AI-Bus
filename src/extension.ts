@@ -8,10 +8,13 @@ import { CapabilityRunner } from './capabilities';
 import { runVscodeLmWorker } from './vscode-lm-worker';
 import { HarnessManager } from './harness-manager';
 import { ReminderTracker } from './reminders';
+import { plainError, taskToReplace } from './person-texts';
 
 const activeLmWorkers = new Set<string>();
 const LM_WORKER_SEAT = 'pab-lm-worker';
 const harnessManager = new HarnessManager();
+const PAUSED_HERE = 'Paused by the owner in VS Code';
+const PAUSED_TEXT = 'The bus is paused. Work that has begun isn\'t stopped. Run "Portable AI Bus: Continue the Bus" to go on.';
 
 export async function activate(context: vscode.ExtensionContext) {
   const bus = new WorkspaceBus(context);
@@ -48,6 +51,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
       try {
         const mailbox = await new MailboxStore(root).status();
+        if (mailbox.halted) label = 'AI Bus: Paused';
         const unreadTotal = Object.values(mailbox.unread).reduce((sum, count) => sum + count, 0);
         if (unreadTotal > 0) {
           label = `${label} · ✉${unreadTotal}`;
@@ -92,14 +96,14 @@ export async function activate(context: vscode.ExtensionContext) {
       const config = vscode.workspace.getConfiguration('portableAiBus');
       if (config.get<boolean>('reminders.notifyUnread', true) && transitions.unreadAgents.length > 0) {
         const detail = transitions.unreadAgents.map(({ agent, count }) => `${agent} (${count})`).join(', ');
-        void vscode.window.showInformationMessage(`Portable AI Bus: unread work is waiting for ${detail}.`, 'Show Mailbox')
+        void vscode.window.showInformationMessage(`New messages are waiting for ${detail}. They are for the assistants, so you don't have to read them.`, 'Show Mailbox')
           .then((action) => { if (action === 'Show Mailbox') void vscode.commands.executeCommand('portableAiBus.mailboxStatus'); });
       }
       if (config.get<boolean>('reminders.notifyStaleWorkers', true) && transitions.staleSeats.length > 0) {
         void vscode.window.showWarningMessage(
-          `Portable AI Bus: worker heartbeat became stale for ${transitions.staleSeats.join(', ')}. This is advisory and does not prove work progress.`,
-          'Show Harness Status'
-        ).then((action) => { if (action === 'Show Harness Status') void vscode.commands.executeCommand('portableAiBus.showHarnessStatus'); });
+          `No sign of life from ${transitions.staleSeats.join(', ')} for a while. It may have finished or stopped. Its messages are saved.`,
+          'Show Server and Workers'
+        ).then((action) => { if (action === 'Show Server and Workers') void vscode.commands.executeCommand('portableAiBus.showHarnessStatus'); });
       }
     } catch {
       // Missing workspace/runtime state is normal while folders and bus state change.
@@ -129,6 +133,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.startTask', async () => {
       await withWorkspaceAction(bus, async (root) => {
+        if (!(await mayReplaceTask(bus, root))) return;
         const task = await vscode.window.showInputBox({
           prompt: 'Task',
           placeHolder: 'Fix checkout race condition'
@@ -141,29 +146,31 @@ export async function activate(context: vscode.ExtensionContext) {
           prompt: 'Goal',
           placeHolder: 'Resolve the bug and keep validations green'
         });
+        if (goal === undefined) return;
         const validation = await vscode.window.showInputBox({
           prompt: 'Validation',
           placeHolder: 'npm test'
         });
+        if (validation === undefined) return;
 
-        await bus.initializeWorkspace(root, { task, goal, validation });
+        await startTask(bus, root, { task, goal, validation });
         await showMarkdownDocument('Portable AI Bus Status', bus.renderStatus(await bus.getStatus(root)));
         void refreshStatusBar();
       });
     }),
     vscode.commands.registerCommand('portableAiBus.showStatus', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         await showMarkdownDocument('Portable AI Bus Status', bus.renderStatus(await bus.getStatus(root)));
       });
     }),
     vscode.commands.registerCommand('portableAiBus.showPrompt', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const prompt = await bus.getPrompt(root);
         await showMarkdownDocument('Portable AI Bus Prompt', ['# Next Prompt', '', '```text', prompt, '```'].join('\n'));
       });
     }),
     vscode.commands.registerCommand('portableAiBus.setPhase', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const selected = await vscode.window.showQuickPick(PHASES, { placeHolder: 'Select the new workflow phase' });
         if (!selected) {
           return;
@@ -174,30 +181,46 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
     vscode.commands.registerCommand('portableAiBus.suspend', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         await harnessManager.stop(root);
         await bus.suspend(root);
         reminderTracker.reset(root);
         void refreshStatusBar();
-        void vscode.window.showInformationMessage('Portable AI Bus suspended for this workspace.');
+        void vscode.window.showInformationMessage('The instruction files of the bus are put away. This doesn\'t pause the work. Run "Portable AI Bus: Bring the Bus\'s Files Back" when you need them.');
       });
     }),
     vscode.commands.registerCommand('portableAiBus.resume', async () => {
       await withWorkspaceAction(bus, async (root) => {
         await bus.resume(root);
         void refreshStatusBar();
-        void vscode.window.showInformationMessage('Portable AI Bus resumed for this workspace.');
+        void vscode.window.showInformationMessage('The instruction files of the bus are back.');
+      });
+    }),
+    vscode.commands.registerCommand('portableAiBus.pauseBus', async () => {
+      await withBus(bus, async (root) => {
+        await mailboxFor(root).halt(PAUSED_HERE, { force: true, by: 'operator' });
+        void refreshStatusBar();
+        void vscode.window.showInformationMessage(PAUSED_TEXT);
+      });
+    }),
+    vscode.commands.registerCommand('portableAiBus.continueBus', async () => {
+      await withBus(bus, async (root) => {
+        await mailboxFor(root).resume();
+        void refreshStatusBar();
+        void vscode.window.showInformationMessage('The bus continues.');
       });
     }),
     vscode.commands.registerCommand('portableAiBus.remove', async () => {
       let removed = false;
       await withWorkspaceAction(bus, async (root) => {
-        const confirmed = await vscode.window.showWarningMessage(
-          'Remove Portable AI Bus from this workspace?',
-          { modal: true, detail: 'This deletes all messages, reports, reservations and settings that this project keeps in .ai-bus. It can\'t be undone. Your own files stay.' },
-          'Remove'
-        );
-        if (confirmed !== 'Remove') {
+        const name = path.basename(root);
+        const confirmed = await vscode.window.showWarningMessage(`Delete the bus from "${name}"?`, { modal: true, detail: [
+          'Deleted for good: all messages, goals, proof of work, logs, settings and specialists in ".ai-bus", and everything in "tmp/ai-prompts".',
+          'Kept: your project, instruction files that you changed, and ".ai-bus/toolchains".',
+          'This can\'t be undone. To keep a copy, cancel and copy the folder ".ai-bus" first.',
+          ...(await serverRunsElsewhere(root) ? ['The server of this bus still runs in another window or program. Cancel and end it there first.'] : [])
+        ].join('\n\n') }, 'Delete the Bus');
+        if (confirmed !== 'Delete the Bus') {
           return;
         }
         await harnessManager.stop(root);
@@ -205,6 +228,7 @@ export async function activate(context: vscode.ExtensionContext) {
         removed = true;
         reminderTracker.reset(root);
         void refreshStatusBar();
+        void vscode.window.showInformationMessage(`The bus was removed from "${name}".`);
       });
       return removed;
     }),
@@ -213,40 +237,40 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('portableAiBus.openHumanGuide', async () => {
       await withWorkspaceAction(bus, async (root) => {
-        const document = await vscode.workspace.openTextDocument(bus.humanInstructionsPath(root));
+        const own = bus.humanInstructionsPath(root);   // without a bus there is still the guide that came with the extension
+        const document = await vscode.workspace.openTextDocument(await fileExists(own) ? own : context.asAbsolutePath('HUMAN_GUIDE.md'));
         await vscode.window.showTextDocument(document);
       });
     }),
     vscode.commands.registerCommand('portableAiBus.mailboxStatus', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const status = await mailboxFor(root).status();
         await showMarkdownDocument('AI Bus Mailbox Status', ['# Mailbox status', '', '```text', renderMailboxStatus(status), '```'].join('\n'));
         void refreshStatusBar();
       });
     }),
     vscode.commands.registerCommand('portableAiBus.mailboxInbox', async () => {
-      await withWorkspaceAction(bus, async (root) => {
-        const agent = await pickAgent(root, 'Read inbox for which agent?');
+      await withBus(bus, async (root) => {
+        const agent = await pickAgent(root, 'Whose waiting messages do you want to see?');
         if (!agent) {
           return;
         }
-        const messages = await mailboxFor(root).read(agent, true);
+        const messages = await mailboxFor(root).inbox(agent);
         await showMarkdownDocument(
           `AI Bus Inbox (${agent})`,
-          renderMessagesMarkdown(messages, `Unread for \`${agent}\``)
+          renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`)
         );
         void refreshStatusBar();
       });
     }),
     vscode.commands.registerCommand('portableAiBus.mailboxSend', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const store = mailboxFor(root);
-        await store.ensureInitialized();
-        const from = await pickAgent(root, 'Send from', true);
+        const from = await pickAgent(root, 'Send from');
         if (!from) {
           return;
         }
-        const to = await pickAgent(root, 'Send to', true);
+        const to = await pickAgent(root, 'Send to');
         if (!to) {
           return;
         }
@@ -276,8 +300,8 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
     vscode.commands.registerCommand('portableAiBus.mailboxClaim', async () => {
-      await withWorkspaceAction(bus, async (root) => {
-        const agent = await pickAgent(root, 'Claim as agent', true);
+      await withBus(bus, async (root) => {
+        const agent = await pickAgent(root, 'Claim as agent');
         if (!agent) {
           return;
         }
@@ -305,7 +329,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
     vscode.commands.registerCommand('portableAiBus.mailboxRelease', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const agent = await pickAgent(root, 'Release claims for agent');
         if (!agent) {
           return;
@@ -321,17 +345,16 @@ export async function activate(context: vscode.ExtensionContext) {
           ?.split(',')
           .map((item) => item.trim())
           .filter(Boolean);
-        if (!paths || paths.length === 0) {
-          const confirmed = await vscode.window.showWarningMessage(
-            `Release every claim held by ${agent}?`,
-            { modal: true },
-            'Release All'
-          );
-          if (confirmed !== 'Release All') {
-            return;
-          }
+        const some = Boolean(paths && paths.length > 0);
+        const confirmed = await vscode.window.showWarningMessage(
+          some ? `Give up ${paths.join(', ')}, reserved by ${agent}?` : `Give up everything that ${agent} has reserved?`,
+          { modal: true, detail: 'If it is still working on these files, someone else can now change them too.' },
+          'Give Up'
+        );
+        if (confirmed !== 'Give Up') {
+          return;
         }
-        const remaining = await mailboxFor(root).release(agent, paths && paths.length > 0 ? paths : undefined);
+        const remaining = await mailboxFor(root).release(agent, some ? paths : undefined);
         void vscode.window.showInformationMessage(
           remaining.length === 0
             ? `${agent} released all claims`
@@ -351,14 +374,14 @@ export async function activate(context: vscode.ExtensionContext) {
         activeLmWorkers.add(root);
         try {
         const config = vscode.workspace.getConfiguration('portableAiBus');
-        if (!config.get<boolean>('languageModelWorker.enabled', false)) {
+        const enable = !config.get<boolean>('languageModelWorker.enabled', false);
+        if (enable) {
           const choice = await vscode.window.showWarningMessage(
             'Enable the optional language-model worker for this workspace? It can use model quota and invoke only the bus tools and seat capabilities you grant.',
             { modal: true },
             'Enable and Run'
           );
           if (choice !== 'Enable and Run') return;
-          await config.update('languageModelWorker.enabled', true, vscode.ConfigurationTarget.WorkspaceFolder);
         }
         const prompt = await vscode.window.showInputBox({
           title: 'Portable AI Bus: Run LM Worker',
@@ -388,6 +411,7 @@ export async function activate(context: vscode.ExtensionContext) {
           'Run'
         );
         if (confirmed !== 'Run') return;
+        if (enable) await config.update('languageModelWorker.enabled', true, vscode.ConfigurationTarget.Workspace);
           const result = await vscode.window.withProgress(
             { location: vscode.ProgressLocation.Notification, title: `Portable AI Bus: ${model.name}`, cancellable: true },
             async (_progress, token) => runVscodeLmWorker({
@@ -418,19 +442,19 @@ export async function activate(context: vscode.ExtensionContext) {
         const result = await harnessManager.start(root, port);
         if (result.started) {
           void vscode.window.showInformationMessage(
-            `Portable AI Bus harness started on 127.0.0.1:${result.endpoint.port}. Seat credentials were written outside the repository.`
+            'The server of the bus is running. Only this computer can reach it. It ends when you close this window.'
           );
         } else {
-          void vscode.window.showInformationMessage('Portable AI Bus harness is already managed by this VS Code window.');
+          void vscode.window.showInformationMessage('The server is already running in this window.');
         }
       });
     }),
     vscode.commands.registerCommand('portableAiBus.stopHarness', async () => {
       await withWorkspaceAction(bus, async (root) => {
         if (await harnessManager.stop(root)) {
-          void vscode.window.showInformationMessage('Portable AI Bus harness stopped; its instance credentials were removed.');
+          void vscode.window.showInformationMessage('The server has ended. Background workers may still be running.');
         } else {
-          void vscode.window.showInformationMessage('This VS Code window does not own a harness for the workspace.');
+          void vscode.window.showInformationMessage('This window didn\'t start the server, so it can\'t end it. End it where it was started.');
         }
       });
     }),
@@ -440,7 +464,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
     vscode.commands.registerCommand('portableAiBus.configureHalting', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const store = mailboxFor(root);
         const current = await store.status();
         const step = await vscode.window.showQuickPick(
@@ -479,27 +503,27 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
     vscode.commands.registerCommand('portableAiBus.completeStep', async () => {
-      await withWorkspaceAction(bus, async (root) => {
-        const actor = await pickAgent(root, 'Agent completing this step', true);
+      await withBus(bus, async (root) => {
+        const actor = await pickAgent(root, 'Agent completing this step');
         if (!actor) return;
         const summary = await vscode.window.showInputBox({ title: 'Step completion summary', prompt: 'What was completed and verified?' });
         if (!summary?.trim()) return;
         const evidenceRaw = await vscode.window.showInputBox({ title: 'Step evidence', prompt: 'Optional comma-separated tests, commits, or receipt IDs' });
         if (evidenceRaw === undefined) return;
         const event = await mailboxFor(root).complete({ scope: 'step', actor, summary, evidence: splitCommaList(evidenceRaw) });
-        void vscode.window.showInformationMessage(`Step recorded${event.halted ? '; bus halted for review' : ''}.`);
+        void vscode.window.showInformationMessage(`The step is recorded${event.halted ? ', and the bus is paused. Run "Portable AI Bus: Continue the Bus" to go on' : ''}.`);
       });
     }),
     vscode.commands.registerCommand('portableAiBus.completeGoal', async () => {
-      await withWorkspaceAction(bus, async (root) => {
+      await withBus(bus, async (root) => {
         const summary = await vscode.window.showInputBox({ title: 'Goal completion summary', prompt: 'State the evidence proving the overall goal is complete' });
         if (!summary?.trim()) return;
         const evidenceRaw = await vscode.window.showInputBox({ title: 'Goal evidence', prompt: 'Comma-separated tests, commits, PRs, or receipt IDs' });
         if (evidenceRaw === undefined) return;
-        const confirmed = await vscode.window.showWarningMessage('Record overall goal completion?', { modal: true, detail: summary }, 'Complete Goal');
+        const confirmed = await vscode.window.showWarningMessage('Record overall goal completion?', { modal: true, detail: `${summary}\n\nThis also pauses the bus, unless you changed that under "When to Pause".` }, 'Complete Goal');
         if (confirmed !== 'Complete Goal') return;
         const event = await mailboxFor(root).complete({ scope: 'goal', actor: 'operator', summary, evidence: splitCommaList(evidenceRaw) });
-        void vscode.window.showInformationMessage(`Goal completion recorded${event.halted ? '; bus halted' : ''}.`);
+        void vscode.window.showInformationMessage(`The goal is recorded${event.halted ? ', and the bus is paused. Run "Portable AI Bus: Continue the Bus" to go on' : ''}.`);
       });
     }),
     vscode.workspace.onDidSaveTextDocument(() => {
@@ -562,13 +586,14 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   if (vscode.workspace.getConfiguration('portableAiBus').get<boolean>('harness.autoStart', false)) {
     void (async () => {
+      const root = await bus.getWorkspaceRoot().catch(() => undefined);   // no folder is open: nothing to start
+      if (!root) return;
       try {
-        const root = await bus.getWorkspaceRoot();
         if (await bus.isInitialized(root) && !(await bus.isSuspended(root))) {
           await vscode.commands.executeCommand('portableAiBus.startHarness');
         }
-      } catch {
-        // No active workspace is a valid startup state.
+      } catch (error) {
+        void vscode.window.showErrorMessage(asErrorMessage(error));   // nobody clicked, so VS Code shows nothing by itself
       }
     })();
   }
@@ -608,8 +633,8 @@ async function pickLanguageModel(config: vscode.WorkspaceConfiguration) {
   );
   if (!picked) return undefined;
   await Promise.all([
-    config.update('languageModelWorker.vendor', picked.model.vendor, vscode.ConfigurationTarget.WorkspaceFolder),
-    config.update('languageModelWorker.modelId', picked.model.id, vscode.ConfigurationTarget.WorkspaceFolder)
+    config.update('languageModelWorker.vendor', picked.model.vendor, vscode.ConfigurationTarget.Workspace),
+    config.update('languageModelWorker.modelId', picked.model.id, vscode.ConfigurationTarget.Workspace)
   ]);
   return picked.model;
 }
@@ -636,8 +661,8 @@ async function renderHarnessRuntimeStatus(root: string, ownedByWindow: boolean) 
   const readJson = async (name: string) => JSON.parse(await fs.readFile(path.join(runtime, name), 'utf8')) as Record<string, unknown>;
   const endpoint = await readJson('endpoint.json').catch(() => undefined);
   const leases = await readJson('leases.json').catch(() => undefined);
-  if (!endpoint) {
-    return ['# Harness status', '', 'No active harness endpoint is published for this workspace.', '',
+  if (!endpoint || !(ownedByWindow || isRunning(endpoint.pid))) {
+    return ['# Server and workers', '', endpoint ? 'The server is not running. It ended without tidying up. Start it again, and it does that itself.' : 'The server is not running.', '',
       `Owned by this VS Code window: **${ownedByWindow ? 'yes (starting/stopping)' : 'no'}**`].join('\n');
   }
   const staleAfterMs = Number(leases?.staleAfterMs);
@@ -649,7 +674,7 @@ async function renderHarnessRuntimeStatus(root: string, ownedByWindow: boolean) 
     })
     : [];
   return [
-    '# Harness status', '',
+    '# Server and workers', '',
     `- Endpoint: \`${String(endpoint.host)}:${String(endpoint.port)}\``,
     `- Instance: \`${String(endpoint.instanceId)}\``,
     `- PID: \`${String(endpoint.pid)}\``,
@@ -660,6 +685,38 @@ async function renderHarnessRuntimeStatus(root: string, ownedByWindow: boolean) 
     '|---|---|---|---|---|',
     ...(leaseRows.length > 0 ? leaseRows : ['| — | — | — | — | — |'])
   ].join('\n');
+}
+
+function isRunning(pid: unknown) {
+  if (!Number.isInteger(pid)) return false;
+  try {
+    process.kill(pid as number, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function serverRunsElsewhere(root: string) {
+  const file = path.join(root, '.ai-bus', 'runtime', 'harness', 'endpoint.json');
+  const endpoint = await fs.readFile(file, 'utf8').then((text) => JSON.parse(text) as { pid?: unknown }).catch(() => undefined);
+  return !harnessManager.owns(root) && isRunning(endpoint?.pid);
+}
+
+/** A new task overwrites the last one's plan, handoff, review and log, and Git doesn't have them. */
+async function mayReplaceTask(bus: WorkspaceBus, root: string) {
+  if (!(await bus.isInitialized(root)) || await bus.isSuspended(root)) return true;
+  const old = taskToReplace((await bus.getStatus(root)).currentTask);
+  return !old || (await vscode.window.showWarningMessage(
+    `Replace the task "${old}"?`,
+    { modal: true, detail: 'Its plan, handoff, review and log in the folder "docs" are overwritten. This can\'t be undone. Messages stay.' },
+    'Replace Task'
+  )) === 'Replace Task';
+}
+
+/** An existing bus only gets the new task. Its other files stay as they are. */
+async function startTask(bus: WorkspaceBus, root: string, task: { task: string; goal?: string; validation?: string }) {
+  await (await bus.isInitialized(root) ? bus.initTask(root, task) : bus.initializeWorkspace(root, task));
 }
 
 async function readStaleWorkerSeats(root: string) {
@@ -693,6 +750,7 @@ async function handleChatAction(
   action: ChatAction,
   stream: vscode.ChatResponseStream
 ) {
+  if (!['help', 'instructions', 'settings', 'init', 'start', 'resume', 'remove', 'removeHint'].includes(action.kind)) await needBus(bus, root);
   switch (action.kind) {
     case 'help':
       stream.markdown(helpText());
@@ -718,27 +776,39 @@ async function handleChatAction(
     case 'suspend':
       await harnessManager.stop(root);
       await bus.suspend(root);
-      stream.markdown('Portable AI Bus suspended. Runtime state remains under `.ai-bus/runtime/`.');
+      stream.markdown('The instruction files of the bus are put away. This doesn\'t pause the work, and nothing was deleted.');
       return;
     case 'resume':
       await bus.resume(root);
-      stream.markdown('Portable AI Bus resumed for this workspace.');
+      stream.markdown('The instruction files of the bus are back.');
+      return;
+    case 'pauseBus':
+      await mailboxFor(root).halt(PAUSED_HERE, { force: true, by: 'operator' });
+      stream.markdown(PAUSED_TEXT);
+      return;
+    case 'continueBus':
+      await mailboxFor(root).resume();
+      stream.markdown('The bus continues.');
       return;
     case 'remove':
-      // The same question as in the Command Palette: nothing is deleted without a click on "Remove".
+      // The same question as in the Command Palette: nothing is deleted without a click on "Delete the Bus".
       stream.markdown((await vscode.commands.executeCommand<boolean>('portableAiBus.remove'))
         ? 'Portable AI Bus removed from this workspace.'
         : 'Nothing was removed.');
       return;
     case 'removeHint':
-      stream.markdown('Nothing was removed. To remove the bus from this workspace, use `/remove`. It asks you first, because it deletes the messages for good. To switch the bus off for a while and keep everything, use `/suspend`.');
+      stream.markdown('Nothing was removed. To remove the bus from this workspace, use `/remove`. It asks you first, because it deletes the messages for good. To stop for a while and keep everything, use `/pause`.');
       return;
     case 'setPhase':
       await bus.setPhase(root, action.phase);
       stream.markdown(['```text', bus.renderStatus(await bus.getStatus(root)), '```'].join('\n'));
       return;
     case 'start':
-      await bus.initializeWorkspace(root, {
+      if (!(await mayReplaceTask(bus, root))) {
+        stream.markdown('The task stays as it was.');
+        return;
+      }
+      await startTask(bus, root, {
         task: action.task,
         goal: action.goal,
         validation: action.validation
@@ -767,8 +837,8 @@ async function handleChatAction(
         stream.markdown('No agent selected.');
         return;
       }
-      const messages = await mailboxFor(root).read(agent, true);
-      stream.markdown(renderMessagesMarkdown(messages, `Unread for \`${agent}\``));
+      const messages = await mailboxFor(root).inbox(agent);
+      stream.markdown(renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`));
       return;
     }
     case 'mailboxSend':
@@ -790,35 +860,10 @@ function mailboxFor(root: string) {
   return new MailboxStore(root);
 }
 
-async function pickAgent(root: string, title: string, allowCustom = false): Promise<string | undefined> {
-  let agents: string[] = [];
-  try {
-    agents = (await mailboxFor(root).status()).agents;
-  } catch {
-    agents = ['codex', 'claude', 'grok'];
-  }
-  if (agents.length === 0) {
-    agents = ['codex', 'claude', 'grok'];
-  }
-
-  const items = [
-    ...agents.map((id) => ({ label: id, description: 'registered agent' })),
-    ...(allowCustom ? [{ label: '$(edit) Other…', description: 'type an agent id', id: '__other__' }] : [])
-  ];
-
-  const selected = await vscode.window.showQuickPick(items, { title, placeHolder: title });
-  if (!selected) {
-    return undefined;
-  }
-  if ('id' in selected && selected.id === '__other__') {
-    const custom = await vscode.window.showInputBox({
-      prompt: 'Agent id',
-      placeHolder: 'codex | claude | grok',
-      validateInput: (value) => (/^[a-zA-Z0-9_.-]+$/.test(value.trim()) ? undefined : 'Invalid agent id')
-    });
-    return custom?.trim() || undefined;
-  }
-  return selected.label;
+/** Only those who have a place on the bus: anyone else is refused anyway. */
+async function pickAgent(root: string, title: string): Promise<string | undefined> {
+  const { agents } = await mailboxFor(root).status();
+  return vscode.window.showQuickPick(agents, { title, placeHolder: title });
 }
 
 function renderMailboxStatus(status: MailboxStatus) {
@@ -879,14 +924,23 @@ function renderMessagesMarkdown(messages: BusMessage[], heading: string) {
   return [`# ${heading}`, '', ...blocks].join('\n');
 }
 
+/** VS Code shows the error of a command by itself, so it is only put into plain words here. */
 async function withWorkspaceAction(bus: WorkspaceBus, action: (root: string) => Promise<void>) {
   try {
-    const root = await bus.getWorkspaceRoot();
-    await action(root);
+    await action(await bus.getWorkspaceRoot());
   } catch (error) {
-    void vscode.window.showErrorMessage(asErrorMessage(error));
-    throw error;
+    throw new Error(asErrorMessage(error), { cause: error });
   }
+}
+
+/** For everything that means nothing without a bus. Some of it would even leave a stray folder behind. */
+const withBus = (bus: WorkspaceBus, action: (root: string) => Promise<void>) => withWorkspaceAction(bus, async (root) => {
+  await needBus(bus, root);
+  await action(root);
+});
+
+async function needBus(bus: WorkspaceBus, root: string) {
+  if (!(await bus.isInitialized(root))) throw new Error('This project has no bus yet. Run "Portable AI Bus: Initialize Workspace" to set it up.');
 }
 
 async function fileExists(candidate: string) {
@@ -939,15 +993,15 @@ function helpText() {
     '- `show status`',
     '- `show next prompt`',
     `- \`set phase to ${PHASES[3]}\``,
-    '- `suspend the bus`',
-    '- `resume the bus`',
+    '- `pause the bus` and `continue the bus`',
+    '- `suspend the bus` and `resume the bus` (put its instruction files away, bring them back; the work goes on)',
     '- `/remove` (asks first; it deletes the bus and its messages)',
     '- `open settings`',
     '',
     '## Multi-agent mailbox',
     '',
     '- `mailbox status` — rounds, unread, claims',
-    '- `inbox for grok` — unread messages (also `/inbox grok`)',
+    '- `inbox for grok`: its waiting messages, which stay unread (also `/inbox grok`)',
     '- `send message` — Command Palette send flow',
     '- `claim` / `release claims` — path claims',
     '',
@@ -966,7 +1020,7 @@ function helpText() {
 }
 
 function asErrorMessage(error: unknown) {
-  return plainMessage(error);
+  return plainError(plainMessage(error));
 }
 
 function asMarkdownError(error: unknown) {

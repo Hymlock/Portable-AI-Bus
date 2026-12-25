@@ -116,7 +116,7 @@ test('the rules say who answers when nobody or several are named', async (t) => 
     [['b', 'a'], /names nobody: you are first\. Look at your mail/, 'Two, One, then anybody else in the order they were named'],
     [['a', 'b'], /names nobody: the order is One, Two\. Wait/, 'One, Two, then anybody else in the order they were named'],
     [['a'], /names nobody: say nothing/, 'One, then anybody else in the order they were named'],
-    [undefined, /names nobody: the one that the owner spoke with a moment ago is heard, otherwise One\./, 'the order in which they were named']
+    [undefined, /names nobody: the one that the owner spoke with a moment ago is heard, then one whose topic it is, otherwise One\./, 'the order in which they were named']
   ]) {
     const { root, ask } = await setup(t, { noName, assistants: [{ id: 'a', name: 'One', app: 'FirstApp' }, { id: 'b', name: 'Two', app: 'Second App', rules: { from: 'one', to: 'two' }, onTurn: { command: ['x.exe'] } }] });
     const client = path.join(root, 'client.js'), sent = path.join(root, 'sent.json');
@@ -157,6 +157,8 @@ test('wrong settings are explained and start nothing', async (t) => {
     [{ ...good, default: 'dot' }, /No assistant has "dot"/],
     [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], onTurn: 'send a note' }] }, /"onTurn" must be/],
     [{ ...good, noName: ['a', 'b', 'b'] }, /only once/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], aliases: ['Two'] }] }, /small letters/],
+    [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], name: 'GPT 5' }] }, /needs one in "aliases"/],
     [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], aliases: ['one'] }] }, /"one" stands for two/],
     [{ ...good, assistants: [good.assistants[0], { ...good.assistants[1], rules: { from: 'one' } }] }, /two different seats/],
     [{ ...good, onTurn: { command: ['x.exe'] }, assistants: [good.assistants[0], { ...good.assistants[1], onTurn: null }] }, /"onTurn" must be/],
