@@ -174,11 +174,11 @@ test('completion remains closed through two later runner restarts', async (t) =>
         restartContexts.push(context);
         return { done: true };
       }),
-      maxWakes: 1
+      maxWakes: 1, thinkWhenIdle: true
     });
     assert.equal(await store.openRecoveryFor('codex'), undefined);
   }
-  assert.equal(restartContexts.length, 2, 'startup policy may still ask the brain to inspect an idle seat');
+  assert.equal(restartContexts.length, 2, 'a worker that thinks when idle sees no old work');
   for (const context of restartContexts) {
     assert.equal(context.openWork, undefined, 'done work must not resurrect openWork');
     assert.equal(context.recoveryData, undefined, 'done work must not resurrect recoveryData');

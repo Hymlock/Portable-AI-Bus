@@ -185,6 +185,8 @@ async function reportWaiting(
   }
 }
 const DEFAULT_MAX_QUIET_TURNS = 10;
+/** Two minutes. After that the worker ends, and the supervisor starts it again with a new connection. */
+const MAX_LOOKS = 24;
 const DEFAULT_MAX_MESSAGE_ATTEMPTS = 3;
 const DEFAULT_MAX_BLOCKED_ATTEMPTS = 3;
 const DEFAULT_PROVIDER_STALL_MS = 30_000;
@@ -229,7 +231,16 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
   const isAck = (message: BrainMessage) =>
     ackKinds.includes(String((message as { kind?: unknown }).kind ?? '').trim().toLowerCase());
   const transactional = typeof bus.peek === 'function' && typeof bus.acknowledge === 'function';
-  const receive = (target: string) => transactional ? bus.peek!(target) : bus.read(target);
+  const receive = async (target: string) => {
+    if (!transactional) return bus.read(target);
+    for (let attempt = 1; ; attempt += 1) try {
+      return await bus.peek!(target);
+    } catch (error) {
+      if (stopped || attempt >= MAX_LOOKS) throw error;
+      log('inbox-look-failed', { seat: target, attempt, error: (error as Error)?.message ?? String(error) });
+      await sleep(5_000);
+    }
+  };
   /** Tasks that were taken back or corrected while this worker was busy with them. */
   const withdrawn = new Set<number>();
   const commit = async (target: string, seqs: number[]) => {
@@ -483,7 +494,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // and worker's own note read "Audit remains open". Nothing was broken and nothing was
       // working: no mail meant no wake, no wake meant no thinking, and open work could never
       // resume. Silence again looked exactly like progress.
-      if (reason === 'timeout' && messages.length === 0 && !thinkWhenIdle && !hasOpenWork) {
+      // A start with an empty inbox is no reason either, unless the owner gave this seat a standing
+      // assignment. A worker that ends and starts again would cost a turn each time.
+      const nothingToStart = reason === 'startup' && !assignmentRecall && !standingAssignment;
+      if ((reason === 'timeout' || nothingToStart) && messages.length === 0 && !thinkWhenIdle && !hasOpenWork) {
+        reason = 'timeout';
         progress({ phase: 'idle', pending: Boolean(recovery), workId: recovery?.workId, actionReceiptCount: recovery?.actionReceipts.length });
         log('wake-idle-skipped', { seat });
         continue;

@@ -6,6 +6,7 @@
  * chain, not in the brain. That is Hymlock's hard constraint: no seat tied to one vendor.
  */
 
+import { markForeignText } from '../../foreign-text';
 import { Brain, BrainFactory, BrainMessage, BrainTools, WakeContext, WakeEvidence, WakeResult } from '../contract';
 import { ChainReply, classifyGiveUp, visibleGiveUpError } from '../chain';
 import { ModelProvider, ModelReply } from '../providers';
@@ -296,7 +297,7 @@ export function buildWakePrompt(
       lines.push(`--- #${m.seq} from ${m.from} kind=${m.kind}`);
       lines.push(`subject: ${m.subject}`);
       lines.push(promptField(
-        m.body,
+        markForeignText(m.subject, m.body),
         `MESSAGE #${m.seq}`,
         `Read the complete mailbox record at ${messageRecordPath(m)}.`
       ));

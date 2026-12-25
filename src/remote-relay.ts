@@ -26,6 +26,7 @@ const MAX_API=256*1024;
 const MAX_COMMENT=1024*1024, MAX_LIST=5*1024*1024;
 // Notes about progress wake the local assistant. A helper in a loop must not use up its limits.
 const MAX_UPDATES=20;
+const UPDATE_KINDS=new Set(['ack','progress']);
 const DISCOVER_PAGE_SIZE=10, DISCOVER_PAGES=5, DISCOVER_CANDIDATES=8, DISCOVER_MAX_PAGE=1000;
 const MAX_CONFIG=8*1024;
 const positive=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
@@ -47,7 +48,7 @@ function safePlain(s:unknown,max=MAX_TEXT):asserts s is string {
 // Declared owner-approved categories are not permission to disclose secrets.
 // These checks are defense in depth, not an assertion that arbitrary prose is safe.
 export function noLocalDisclosure(text:string):boolean{
-  return !/(?:\bfile:\/\/|\b[A-Za-z]:[\\/]+|\\\\[^\s\\/]+[\\/]|(?:^|[^A-Za-z0-9_.\/-])\/(?:home|Users|tmp|mnt|var|etc|private|root|Volumes)\/|\bdata:[^;\s]+;base64,|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9+/=]{512,})/i.test(text);
+  return !/(?:\bfile:\/\/|\b[A-Za-z]:[\\/]+|\\\\[^\s\\/]+[\\/]|(?:^|[^A-Za-z0-9_.\/-])\/(?:home|Users|tmp|mnt|var|etc|private|root|Volumes|opt|srv|media)\/|(?:^|[^A-Za-z0-9_~])~[A-Za-z0-9._-]*[\\/]|\bdata:[^;\s]+;base64,|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9+/=]{512,})/i.test(text);
 }
 export function parseRelayConfig(x:unknown):RelayConfig {
   const c=obj(x);
@@ -122,6 +123,19 @@ class Journal {
   /** How many answers to this task are saved already. */
   imported(assignment:string):number {
     return fs.readdirSync(this.dir).filter(n=>/^import-\d+-\d+-done\.json$/.test(n)&&this.read(n)?.assignment===assignment).length;
+  }
+  /** Places left for confirmations and progress reports of this task. */
+  updatesLeft(assignment:string):number {
+    const key=hash(assignment).slice(0,16);
+    const taken=fs.readdirSync(this.dir).filter(n=>n.startsWith('update-'+key+'-')).length;
+    return Math.max(0,MAX_UPDATES-Math.max(taken,this.imported(assignment)));
+  }
+  /** Take one place. The file is created exclusively, so two programs can't take the same one. */
+  takeUpdate(assignment:string,commentId:number):boolean {
+    const key=hash(assignment).slice(0,16);
+    if(this.updatesLeft(assignment)===0)return false;
+    for(let n=1;n<=MAX_UPDATES;n++)if(this.create('update-'+key+'-'+n+'.json',{schemaVersion:1,assignment,commentId}))return true;
+    return false;
   }
   // Exclusive immutable metadata record. An interrupted/partial record fails
   // closed rather than permitting a duplicate remote/local side effect.
@@ -406,7 +420,7 @@ export class RemoteRelay {
     const heldCommentIds:number[]=[];
     const rejected:{commentId:number;reason:string}[]=[];
     const seen=new Set<number>();
-    let enough:boolean|undefined;
+    let left:number|undefined;
     const finish=(truncated:boolean,nextPage?:number)=>({status:'discovered',assignment:d.assignment,candidates,heldCommentIds,...(rejected.length?{rejected}:{}),truncated,...(nextPage!==undefined&&nextPage<=DISCOVER_MAX_PAGE?{nextPage}:{})});
     let page=startPage;
     for(let scanned=0;scanned<DISCOVER_PAGES&&page<=DISCOVER_MAX_PAGE;scanned++,page++){
@@ -439,7 +453,8 @@ export class RemoteRelay {
             heldCommentIds.push(c.id);continue;
           }
         }
-        if(['ack','progress'].includes(fresh.kind)&&(enough??=j.imported(d.assignment)>=MAX_UPDATES))continue;
+        // A reserved one has its place already.
+        if(!reserve&&UPDATE_KINDS.has(fresh.kind)&&(left=(left??j.updatesLeft(d.assignment))-1)<0)continue;
         candidates.push({commentId:c.id,kind:fresh.kind});
         // Deliberately return the same partially considered page so a later
         // poll after importing these candidates can see the remaining rows.
@@ -473,7 +488,10 @@ export class RemoteRelay {
     // discovered endpoint before sending to fence a serving-instance change.
     await this.assertFeature(options);
     assertActivationGuard(this.activationGuard);
-    if(!prior)invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
+    if(!prior){
+      invariant(!UPDATE_KINDS.has(x.kind)||x.j.takeUpdate(x.receipt.assignment,commentId),'too_many_updates_only_result_or_blocked');
+      invariant(x.j.create(x.name+'.json',x.receipt),'import_already_reserved');
+    }
     assertActivationGuard(this.activationGuard);
     try {
       const result=await this.bus(options,'mailbox_send',

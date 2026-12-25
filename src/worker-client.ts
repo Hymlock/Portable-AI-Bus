@@ -1,3 +1,4 @@
+import { markForeignMessages } from './foreign-text';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -676,10 +677,20 @@ async function runCli(argv = process.argv.slice(2)) {
         ? 24 * 60 * 60_000
         : positiveInteger(capabilityTimeout, '--timeout-ms', 24 * 60 * 60_000)) + 10_000;
     }
+    const requestId = option(argv, '--request-id');
+    if (command === 'read' && requestId === undefined && invocation.input.seqs === undefined) {
+      await showThenMark(options, invocation.input.all === true);
+      return;
+    }
     let result: SeatToolResult;
+    const usedId = requestId ?? randomUUID();
     try {
-      result = await callSeatTool(options, invocation.name, invocation.input, option(argv, '--request-id'));
+      result = await callSeatTool(options, invocation.name, invocation.input, usedId);
     } catch (error) {
+      // Without an answer nobody knows whether the bus did it. The same id gets the stored answer.
+      if (lostAnswer(error) && !READ_ONLY_COMMANDS.has(command)) {
+        throw new Error(`The bus didn't answer in time. It may have done this already. To ask again without doing it twice, repeat the same command with --request-id ${usedId}`);
+      }
       // A full queue is a refused send, not a crash: report it and exit 4 (never 2 = halted).
       if (isQueueFull(error)) {
         await writeLine(process.stdout, `${JSON.stringify(queueRefusal(error))}\n`);
@@ -688,10 +699,40 @@ async function runCli(argv = process.argv.slice(2)) {
       }
       throw error;
     }
-    await writeLine(process.stdout, `${JSON.stringify(result)}\n`);
+    const readable = command === 'inbox' || command === 'read' ? { ...result, result: markForeignMessages(result.result) } : result;
+    await writeLine(process.stdout, `${JSON.stringify(readable)}\n`);
   } finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
+  }
+}
+
+const READ_ONLY_COMMANDS = new Set(['status', 'inbox']);
+
+/** The request went out and no answer came back. A refused connection never reached the bus. */
+function lostAnswer(error: unknown) {
+  if (!(error instanceof Error) || error instanceof HarnessRequestError) return false;
+  if (error.name === 'AbortError') return true;
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  return code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET';
+}
+
+/**
+ * Print the mail first and mark exactly that as read afterwards. The other way round, mail was marked
+ * and lost when the answer didn't arrive or the window was closed.
+ */
+async function showThenMark(options: WorkerClientOptions, all: boolean): Promise<void> {
+  const shown = await callSeatTool(options, 'mailbox_inbox', { agent: options.seat, all });
+  await writeLine(process.stdout, `${JSON.stringify({ ...shown, result: markForeignMessages(shown.result) })}\n`);
+  const seqs = ((shown.result as { messages?: Array<{ seq?: unknown }> } | undefined)?.messages ?? [])
+    .map((message) => message.seq).filter((seq): seq is number => Number.isSafeInteger(seq));
+  if (seqs.length === 0) return;
+  try {
+    await callSeatTool(options, 'mailbox_read', { agent: options.seat, seqs });
+  } catch (error) {
+    if (error instanceof HarnessRequestError && error.code === 'already_read') return;
+    process.stderr.write(`These messages were shown but may still count as unread (${boundedMessage(error)}). To mark them: read --seqs ${seqs.join(',')}\n`);
+    process.exitCode = 1;
   }
 }
 

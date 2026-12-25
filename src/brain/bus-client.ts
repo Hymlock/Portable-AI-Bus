@@ -215,7 +215,11 @@ export function cliBusClient(options: CliBusOptions): BusClient {
       while (true) {
         const result = await tool(seat, 'mailbox_inbox', { agent: seat, all: true, afterSeq });
         const response = result as { messages?: unknown; hasMore?: unknown };
-        if (!Array.isArray(response?.messages) || typeof response.hasMore !== 'boolean') break;
+        // "I couldn't look" is not "there is no mail": the assistant would be asked about nothing.
+        if (!Array.isArray(response?.messages) || typeof response.hasMore !== 'boolean') {
+          const refusal = result as { error?: unknown; status?: unknown; code?: unknown } | undefined;
+          throw Object.assign(new Error(typeof refusal?.error === 'string' ? refusal.error : 'the bus returned no message list'), { status: refusal?.status, code: refusal?.code });
+        }
         const page = response.messages as BrainMessage[];
         if (page.length === 0) break;
         messages.push(...page);

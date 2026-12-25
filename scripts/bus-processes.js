@@ -276,6 +276,7 @@ function bootstrapCoordinationRoot(repo, root, outdated = []) {
     [path.join(repo, 'dist', 'remote-relay-token.js'), path.join(busDir, 'bin', 'remote-relay-token.js')],
     [path.join(repo, 'dist', 'remote-connection.js'), path.join(busDir, 'bin', 'remote-connection.js')],
     [path.join(repo, 'dist', 'relay-dispatch.js'), path.join(busDir, 'bin', 'relay-dispatch.js')],
+    [path.join(repo, 'dist', 'foreign-text.js'), path.join(busDir, 'bin', 'foreign-text.js')],
     [path.join(repo, 'dist', 'remote-host-controller.js'), path.join(busDir, 'bin', 'remote-host-controller.js')],
     [path.join(repo, 'dist', 'remote-host-cli.js'), path.join(busDir, 'bin', 'remote-host-cli.js')],
     [path.join(repo, 'dist', 'shared-relay-results.js'), path.join(busDir, 'bin', 'shared-relay-results.js')],

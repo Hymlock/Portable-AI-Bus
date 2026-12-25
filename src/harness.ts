@@ -73,6 +73,7 @@ type HarnessOptions = {
 };
 
 const DEFAULT_PORT = 47_831;
+const MAX_AUDIT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 const MAX_WAKE_MS = 30_000;
 const MAX_CONCURRENT_WAKES = 8;
@@ -544,7 +545,6 @@ export class HarnessServer {
       const acquisitionId = identity ? optionalAcquisitionId(body.acquisitionId) : requiredAcquisitionId(body.acquisitionId);
       const lease = await this.touchLease(agent, clientId, 'heartbeat', identity, acquisitionId);
       const mailboxEpoch = await this.mailbox.epoch();
-      await this.audit({ event: 'heartbeat', principal: principal.id, agent, clientId });
       this.respond(response, 200, {
         ok: true,
         instanceId: this.instanceId,
@@ -1066,6 +1066,13 @@ export class HarnessServer {
   private async audit(value: Record<string, unknown>) {
     await fs.mkdir(this.runtimeDir, { recursive: true });
     const entry = redact({ at: new Date().toISOString(), ...value });
+    // Three older files are kept, so the log has an upper limit.
+    const size = await fs.stat(this.auditPath).then((info) => info.size, () => 0);
+    if (size > MAX_AUDIT_BYTES) {
+      const older = (index: number) => this.auditPath.replace(/\.ndjson$/, `-${index}.ndjson`);
+      for (const index of [2, 1]) await fs.rename(older(index), older(index + 1)).catch(() => undefined);
+      await fs.rename(this.auditPath, older(1)).catch(() => undefined);
+    }
     await fs.appendFile(this.auditPath, `${JSON.stringify(entry)}\n`, 'utf8');
   }
 
@@ -1160,7 +1167,6 @@ export class HarnessServer {
     this.leases.delete(key);
     this.staleLeaseKeys.delete(key);
     await this.persistLeases();
-    await this.audit({ event: 'worker_lease_released', seat, clientId, generation: identity.generation }).catch(() => undefined);
     return true;
   }
 

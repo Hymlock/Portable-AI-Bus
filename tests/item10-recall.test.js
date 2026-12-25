@@ -130,7 +130,7 @@ test('ITEM 10: closing the checkpoint is the revocation path for a CONSUMED brie
     await runBrain({
       seat: 'grok', bus,
       brain: { name: 'i10', takeTurn: async (ctx) => { seen = ctx; return { done: true }; } },
-      maxWakes: 1
+      maxWakes: 1, thinkWhenIdle: true
     });
     assert.equal(seen.assignmentRecall, undefined, 'a closed checkpoint recalls nothing');
     assert.equal(seen.openWork, undefined);

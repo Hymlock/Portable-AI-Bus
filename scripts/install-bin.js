@@ -42,6 +42,7 @@ const FILES = [
   ['dist/remote-relay.js', 'remote-relay.js'],
   ['dist/remote-relay-token.js', 'remote-relay-token.js'],
   ['dist/relay-dispatch.js', 'relay-dispatch.js'],
+  ['dist/foreign-text.js', 'foreign-text.js'],
   ['dist/remote-connection.js', 'remote-connection.js'],
   ['dist/remote-host-controller.js', 'remote-host-controller.js'],
   ['dist/remote-host-cli.js', 'remote-host-cli.js'],

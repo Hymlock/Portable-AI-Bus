@@ -79,6 +79,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.writeFile(path.join(repo, 'dist', 'jobs.js'), 'jobs');
   await fsp.writeFile(path.join(repo, 'dist', 'outcome-eval.js'), 'outcome-eval');
   await fsp.writeFile(path.join(repo, 'dist', 'relay-dispatch.js'), 'relay-dispatch');
+  await fsp.writeFile(path.join(repo, 'dist', 'foreign-text.js'), 'foreign-text');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-host-controller.js'), 'remote-host-controller');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-host-cli.js'), 'remote-host-cli');
   await fsp.writeFile(path.join(repo, 'dist', 'shared-relay-results.js'), 'shared-relay-results');
@@ -128,6 +129,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/project-specialists.js',
     '.ai-bus/bin/relay-activate.js',
     '.ai-bus/bin/relay-dispatch.js',
+    '.ai-bus/bin/foreign-text.js',
     '.ai-bus/bin/remote-connection.js',
     '.ai-bus/bin/remote-host-cli.js',
     '.ai-bus/bin/remote-host-controller.js',

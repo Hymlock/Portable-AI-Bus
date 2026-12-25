@@ -82,6 +82,16 @@ const TOLERANT_READ_RETRIES = 3;
 const TOLERANT_READ_DELAY_MS = 20;
 const LOCK_TIMEOUT_MS = 10_000;
 /** Files read concurrently by a full inbox scan. See allMessagesUnsafe. */
+/** The server allows the same. A larger message could never be shown again. */
+const MAX_MESSAGE_BYTES = 256 * 1024;
+const GIT_STAMP_TIMEOUT_MS = 2_000;
+const EVIDENCE_HOLD_DAYS = 30;
+const PARKED_HOLD_DAYS = 90;
+const MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024;
+const isReadableMessage = (message: BusMessage | undefined): message is BusMessage =>
+  typeof message === 'object' && message !== null && Number.isSafeInteger(message.seq);
+const damagedText = (names: string[]) =>
+  `${names.length === 1 ? 'Message file' : 'Message files'} ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} ${names.length === 1 ? 'is' : 'are'} damaged and left out. The other messages are not affected.`;
 const READ_BATCH = 64;
 
 export type Claim = {
@@ -303,9 +313,12 @@ export type MailboxStatus = MailboxState & {
   backstopWarning?: string;
   /** Alias of queueWarning, kept for older consumers. Never describes rounds as a limit. */
   roundWarning?: string;
+  /** Message files that can't be read. They are left out, and everything else goes on. */
+  damagedWarning?: string;
 };
 
 export type BriefStatus = {
+  damagedWarning?: string;
   brief: true;
   halted: boolean;
   stopReason?: string;
@@ -559,7 +572,7 @@ export class MailboxStore {
   private readonly archiveFault?: (point: string) => void | Promise<void>;
   private gitStampCache?: { key: string; at: number; value: CommitStamp | undefined };
   /** Cheap counters so tests can prove which paths scan, spawn git, or recount. */
-  readonly metrics = { scans: 0, gitSpawns: 0, recounts: 0, pruneBatches: 0, waitScans: 0, waitFileReads: 0, lastScannedSeq: -1, skipped: 0 };
+  readonly metrics = { scans: 0, gitSpawns: 0, recounts: 0, pruneBatches: 0, waitScans: 0, waitFileReads: 0, lastScannedSeq: -1, skipped: 0, transcriptFailures: 0 };
 
   constructor(
     root: string,
@@ -785,6 +798,11 @@ export class MailboxStore {
     }
   }
   async send(input: SendInput): Promise<BusMessage> {
+    if (Buffer.byteLength(input.body ?? '', 'utf8') > MAX_MESSAGE_BYTES) {
+      throw new Error(`The message is larger than ${MAX_MESSAGE_BYTES / 1024} KB. Put the text in a file of the project and send its path.`);
+    }
+    // Git may need long in a large project. Nobody has to wait for that behind the lock.
+    const workspaceCommit = await this.gitStamp();
     return this.withLock(async () => {
       const state = await this.loadStateUnsafe();
       this.assertSeated(state, input.from, 'sender');
@@ -831,7 +849,7 @@ export class MailboxStore {
         kind: input.kind?.trim() || 'note',
         subject: input.subject.trim(),
         body: input.body,
-        workspaceCommit: await this.gitStamp(),
+        workspaceCommit,
         ...(operation?{operationId:operation.id,operationSha256:operation.sha256}:{}),
         read: false
       };
@@ -889,8 +907,8 @@ export class MailboxStore {
       }
 
       const messagePath = path.join(this.paths.inboxDir, messageFileName(seq, message.from, message.to));
-      if (supersededTarget) {
-        // Both effects, one lock, before either is visible to a reader.
+      const retract = async () => {
+        if (!supersededTarget) return;
         supersededTarget.message.supersededBy = seq;
         // supersededAt was written by the two-step path and not by this one, so history could
         // not say WHEN an atomically retracted message stopped being current.
@@ -906,6 +924,9 @@ export class MailboxStore {
       }
       if(operation)await this.operationWriteUnsafe(messagePath,message);
       else await this.atomicJson(messagePath, message);
+      // The correction is written first. If the disk is full or the program ends in between, both tasks
+      // are there. The other way round the old one was gone with nothing in its place.
+      await retract();
       state.seq = seq;
       state.round = round;
       state.agents = knownAgents;
@@ -953,7 +974,8 @@ export class MailboxStore {
         state.stopReason = `designated round checkpoint (${round}) reached`;
       }
       await this.writeStateUnsafe(state);
-      await this.appendTranscriptUnsafe(message);
+      // The message is delivered. A transcript that can't be written must not make the sender send it again.
+      await this.appendTranscriptUnsafe(message).catch(() => { this.metrics.transcriptFailures += 1; });
       if(opFile&&opReceipt)await this.operationWriteUnsafe(opFile+'.done.json',opReceipt);
       return message;
     });
@@ -2206,14 +2228,14 @@ export class MailboxStore {
   }
 
   async status(): Promise<MailboxStatus> {
-    const [state, messages, workspaceCommit] = await Promise.all([
+    const [state, { messages, damaged }, workspaceCommit] = await Promise.all([
       this.loadState(),
-      this.allMessages(),
+      this.scanTolerant(),
       this.gitStamp()
     ]);
     const unread = this.unreadBySeat(state, messages);
     const queueView = this.queueViewOf(state, messages.length, unread);
-    const warnings = this.queueWarnings(state, queueView);
+    const warnings = this.queueWarnings(state, queueView, damaged);
     return { ...state, unread, workspaceCommit, queueView, ...warnings };
   }
 
@@ -2258,7 +2280,9 @@ export class MailboxStore {
       }
 
       try {
-        messages = await this.allMessagesUnsafe();
+        const scan = await this.scanUnsafe();
+        messages = scan.messages;
+        if (scan.damaged.length > 0) problems.push(damagedText(scan.damaged));
       } catch (error) {
         problems.push(`inbox cannot be read: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -2278,6 +2302,14 @@ export class MailboxStore {
       // sidecar matches its segment; seq never falls below the archive high-water. Gaps are
       // allowed (a crashed send can leave one; 1529/1530 is a real example).
       const archive = await this.doctorArchiveUnsafe(sequences, problems, warnings, state);
+      const bySeq = new Map(messages.map((message) => [message.seq, message]));
+      for (const message of messages) {
+        if (message.supersededBy === undefined) continue;
+        const replacement = bySeq.get(message.supersededBy);
+        if (replacement ? replacement.from !== message.from || replacement.to !== message.to : !archive.live.has(message.supersededBy)) {
+          problems.push(`message ${message.seq} was taken back in favour of #${message.supersededBy}, which ${replacement ? 'is a message between other seats' : 'does not exist'}. Send it again if ${message.to} still needs it.`);
+        }
+      }
       const maximumSequence = Math.max(
         messages.reduce((maximum, message) => Math.max(maximum, message.seq), 0),
         archive.highWater
@@ -2425,12 +2457,13 @@ export class MailboxStore {
     };
   }
 
-  private queueWarnings(state: MailboxState, view: QueueView): { queueWarning?: string; backstopWarning?: string; roundWarning?: string } {
+  private queueWarnings(state: MailboxState, view: QueueView, damaged: string[] = []): { queueWarning?: string; backstopWarning?: string; roundWarning?: string; damagedWarning?: string } {
     const cap = view.maxUnreadPerSeat;
     const pressured = Object.entries(view.unread)
       .filter(([, count]) => count >= Math.ceil(cap * PRESSURE_FRACTION))
       .sort((left, right) => right[1] - left[1]);
-    const result: { queueWarning?: string; backstopWarning?: string; roundWarning?: string } = {};
+    const result: { queueWarning?: string; backstopWarning?: string; roundWarning?: string; damagedWarning?: string } = {};
+    if (damaged.length > 0) result.damagedWarning = damagedText(damaged);
     if (pressured.length > 0) {
       result.queueWarning = pressured
         .map(([seat, count]) => `${seat}: ${count}/${cap} unread; ${seat} must read or the owner may \`expire\``)
@@ -2491,8 +2524,10 @@ export class MailboxStore {
 
   /** Earliest clock time at which the next prune may run, or NaN when one may run now. */
   private nextPruneAt(state: MailboxState, pressure: boolean) {
-    const last = Date.parse(state.queue?.lastPruneAt ?? '');
-    const attempt = Date.parse(state.queue?.lastPruneAttemptAt ?? '');
+    // After the clock was set back, a time in the future counts as now. Otherwise archiving stops until then.
+    const past = (text: string | undefined) => Math.min(Date.parse(text ?? ''), this.clock());
+    const last = past(state.queue?.lastPruneAt);
+    const attempt = past(state.queue?.lastPruneAttemptAt);
     const candidates: number[] = [];
     if (Number.isFinite(last)) candidates.push(last + this.pruneIntervalMs(state, pressure));
     if (Number.isFinite(attempt)) candidates.push(attempt + this.failedPruneBackoffMs(state));
@@ -2565,7 +2600,7 @@ export class MailboxStore {
         const retryAfterMs = Math.max(MIN_BACKSTOP_RETRY_MS, remaining);
         await this.writeStateUnsafe(state);
         const totalUnread = Object.values(this.queueOf(state).unread ?? {}).reduce((sum, value) => sum + value, 0);
-        throw new QueueFullError('*', totalUnread, maxHot, retryAfterMs, 'backstop', hot);
+        throw new QueueFullError('*', totalUnread, maxHot, retryAfterMs, 'backstop', hot, this.queueOf(state).lastPruneEligible === 0);
       }
     }
   }
@@ -2584,7 +2619,7 @@ export class MailboxStore {
     const unread = this.unreadBySeat(state, scan.messages);
     const queue = this.queueViewOf(state, scan.messages.length + scan.skipped, unread);
     // roundWarning is a full-status alias only; the brief carries queueWarning once.
-    const { roundWarning: _alias, ...warnings } = this.queueWarnings(state, queue);
+    const { roundWarning: _alias, ...warnings } = this.queueWarnings(state, queue, scan.damaged);
     const claimCounts: Record<string, number> = {};
     for (const [seat, items] of Object.entries(state.claims)) claimCounts[seat] = items.length;
     const trim = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -2772,7 +2807,7 @@ export class MailboxStore {
   }
 
   /** Seqs that must stay hot, with the first reason found. */
-  private async pinsUnsafe(state: MailboxState, messages: BusMessage[]) {
+  private async pinsUnsafe(state: MailboxState, messages: BusMessage[], mode: 'normal' | 'pressure' = 'normal') {
     const pins = new Map<number, string>();
     const pin = (seq: number, reason: string) => {
       if (!pins.has(seq)) pins.set(seq, reason);
@@ -2787,7 +2822,13 @@ export class MailboxStore {
       for (const seq of seqTokens(state.goal.doneWhen)) pin(seq, 'goal');
     }
     try {
-      for (const record of currentEvidence(await this.evidence.list())) pin(record.workId, 'evidence');
+      // The record itself stays in the evidence file, and `show` finds an archived message. So evidence
+      // holds a message for a while, not for good: otherwise the inbox was full one day, for everybody.
+      const holdMs = (mode === 'pressure' ? 1 : EVIDENCE_HOLD_DAYS) * 86_400_000;
+      for (const record of currentEvidence(await this.evidence.list())) {
+        const age = this.clock() - Date.parse(record.createdAt);
+        if (!(age > holdMs)) pin(record.workId, 'evidence');
+      }
     } catch {
       // Unreadable evidence: fail safe by pinning every hot seq that evidence could reference.
       for (const message of messages) pin(message.seq, 'evidence');
@@ -2797,7 +2838,7 @@ export class MailboxStore {
 
   private blockReason(message: BusMessage, pins: Map<number, string>, keepFrom: number, cutoff: number, mode: 'normal' | 'pressure') {
     if (isUnreadMessage(message)) return 'unread';
-    if (message.parkedAt) return 'parked';
+    if (message.parkedAt && !(this.clock() - Date.parse(message.parkedAt) > PARKED_HOLD_DAYS * 86_400_000)) return 'parked';
     if (message.recoveryCheckpoints?.some((checkpoint) => checkpoint.status === 'open')) return 'checkpoint';
     if (pins.has(message.seq)) return 'pinned';
     if (message.seq >= keepFrom) return 'recent';
@@ -2816,7 +2857,7 @@ export class MailboxStore {
   ): Promise<ArchiveBatchReport> {
     const retention = this.retentionOf(state);
     const { messages, files } = scan ?? (await this.scanUnsafe());
-    const pins = await this.pinsUnsafe(state, messages);
+    const pins = await this.pinsUnsafe(state, messages, options.mode);
     const keepFrom = retention.keepRecent > 0 && messages.length > 0
       ? messages[Math.max(0, messages.length - retention.keepRecent)].seq
       : Number.POSITIVE_INFINITY;
@@ -3324,7 +3365,7 @@ export class MailboxStore {
       problems.push(`state counts ${archivedCount} archived messages but the archive is missing`);
     }
     for (const warning of state?.queue?.archiveWarnings ?? []) warnings.push(warning);
-    return { highWater };
+    return { highWater, live };
   }
 
   private async lockObstruction() {
@@ -3450,9 +3491,9 @@ export class MailboxStore {
     return (await this.scanTolerant()).messages;
   }
 
-  private async scanTolerant(): Promise<{ messages: BusMessage[]; skipped: number }> {
+  private async scanTolerant(): Promise<{ messages: BusMessage[]; skipped: number; damaged: string[] }> {
     if (!(await this.exists(this.paths.inboxDir))) {
-      return { messages: [], skipped: 0 };
+      return { messages: [], skipped: 0, damaged: [] };
     }
     this.metrics.scans += 1;
     const names = (await fs.readdir(this.paths.inboxDir).catch((error: NodeJS.ErrnoException) => {
@@ -3461,17 +3502,30 @@ export class MailboxStore {
     })).filter((name) => name.endsWith('.json')).sort();
     const messages: BusMessage[] = [];
     let skipped = 0;
+    const suspects: string[] = [];
     for (let index = 0; index < names.length; index += READ_BATCH) {
       const batch = await Promise.all(
         names.slice(index, index + READ_BATCH).map((name) => this.readTolerant(path.join(this.paths.inboxDir, name)))
       );
-      for (const item of batch) {
-        if (item) messages.push(item);
-        else skipped += 1;
+      for (const [offset, item] of batch.entries()) {
+        if (isReadableMessage(item)) messages.push(item);
+        else {
+          skipped += 1;
+          suspects.push(names[index + offset]);
+        }
       }
     }
     this.metrics.skipped += skipped;
-    return { messages: messages.sort((left, right) => left.seq - right.seq), skipped };
+    // Skipped can also mean archived a moment ago or in use by another program. Only a file that is
+    // there and has no message in it is damaged.
+    const damaged: string[] = [];
+    for (const name of suspects) {
+      const text = await fs.readFile(path.join(this.paths.inboxDir, name), 'utf8').catch(() => undefined);
+      if (text === undefined) continue;
+      try { if (isReadableMessage(JSON.parse(text))) continue; } catch { /* damaged */ }
+      damaged.push(name);
+    }
+    return { messages: messages.sort((left, right) => left.seq - right.seq), skipped, damaged };
   }
 
   private async readTolerant(filePath: string): Promise<BusMessage | undefined> {
@@ -3493,8 +3547,8 @@ export class MailboxStore {
     return (await this.scanUnsafe()).messages;
   }
 
-  /** Strict scan under the lock: any unreadable file fails the operation. */
-  private async scanUnsafe(): Promise<{ messages: BusMessage[]; files: Map<number, string> }> {
+  /** Scan under the lock: a file that can't be opened fails the operation, a damaged one is left out and named. */
+  private async scanUnsafe(): Promise<{ messages: BusMessage[]; files: Map<number, string>; damaged: string[] }> {
     await fs.mkdir(this.paths.inboxDir, { recursive: true });
     this.metrics.scans += 1;
     const names = (await fs.readdir(this.paths.inboxDir))
@@ -3505,17 +3559,33 @@ export class MailboxStore {
     // and the shipped bin agree again.
     const messages: BusMessage[] = [];
     const files = new Map<number, string>();
+    const damaged: string[] = [];
     for (let index = 0; index < names.length; index += READ_BATCH) {
       const slice = names.slice(index, index + READ_BATCH);
       const batch = await Promise.all(
-        slice.map((name) => this.readJson<BusMessage>(path.join(this.paths.inboxDir, name)))
+        slice.map((name) => this.readMessageUnsafe(path.join(this.paths.inboxDir, name)))
       );
       batch.forEach((message, offset) => {
+        if (!message) {
+          damaged.push(slice[offset]);
+          return;
+        }
         messages.push(message);
         if (!files.has(message.seq)) files.set(message.seq, path.join(this.paths.inboxDir, slice[offset]));
       });
     }
-    return { messages: messages.sort((left, right) => left.seq - right.seq), files };
+    return { messages: messages.sort((left, right) => left.seq - right.seq), files, damaged };
+  }
+
+  /** One damaged file must not stop everybody. It stays where it is, and status and doctor name it. */
+  private async readMessageUnsafe(filePath: string): Promise<BusMessage | undefined> {
+    try {
+      const message = await this.readJson<BusMessage>(filePath);
+      return isReadableMessage(message) ? message : undefined;
+    } catch (error) {
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    }
   }
 
   private async hotNames(): Promise<string[]> {
@@ -3569,6 +3639,12 @@ export class MailboxStore {
 
   private async appendLineUnsafe(content: string) {
     await fs.mkdir(path.dirname(this.paths.transcriptPath), { recursive: true });
+    // The transcript is only for people to read. A large one is kept beside a new one.
+    const size = await fs.stat(this.paths.transcriptPath).then((info) => info.size, () => 0);
+    if (size > MAX_TRANSCRIPT_BYTES) {
+      const kept = path.join(path.dirname(this.paths.transcriptPath), `transcript-to-${this.iso().slice(0, 19).replace(/[^0-9]/g, '')}.md`);
+      await fs.rename(this.paths.transcriptPath, kept).catch(() => undefined);
+    }
     await fs.appendFile(this.paths.transcriptPath, content.endsWith('\n') ? content : `${content}\n`, 'utf8');
   }
 
@@ -3621,8 +3697,8 @@ export class MailboxStore {
     try {
       this.metrics.gitSpawns += 1;
       const [{ stdout: sha }, { stdout: dirty }] = await Promise.all([
-        execFileAsync('git', ['-C', this.paths.root, 'rev-parse', 'HEAD'], { windowsHide: true }),
-        execFileAsync('git', ['-C', this.paths.root, 'status', '--porcelain'], { windowsHide: true })
+        execFileAsync('git', ['-C', this.paths.root, 'rev-parse', 'HEAD'], { windowsHide: true, timeout: GIT_STAMP_TIMEOUT_MS }),
+        execFileAsync('git', ['--no-optional-locks', '-C', this.paths.root, 'status', '--porcelain'], { windowsHide: true, timeout: GIT_STAMP_TIMEOUT_MS })
       ]);
       const value = { sha: sha.trim(), dirty: Boolean(dirty.trim()) };
       if (key) this.gitStampCache = { key, at: Date.now(), value };
@@ -3990,11 +4066,12 @@ export class QueueFullError extends Error {
     readonly cap: number,
     readonly retryAfterMs: number,
     readonly scope: 'seat' | 'backstop',
-    readonly hot?: number
+    readonly hot?: number,
+    readonly nothingToArchive = false
   ) {
     super(scope === 'seat'
       ? `Not delivered: the inbox of ${seat} is full (${unread} of ${cap} unread). Only ${seat} can empty it, by reading. Don't send this again for ${Math.ceil(retryAfterMs / 60_000)} min. If you can talk to the owner, tell them.`
-      : `Not delivered: the whole mailbox is full (${hot ?? unread} of ${cap} messages). The bus makes room by itself. Try again in ${Math.ceil(retryAfterMs / 60_000)} min. If it is still full after an hour, tell the owner.`);
+      : `Not delivered: the whole mailbox is full (${hot ?? unread} of ${cap} messages). ${nothingToArchive ? 'The bus found nothing that it may archive just now: unread mail, unfinished work, messages set aside, new evidence and the newest messages stay. Read mail and close finished work, or let the owner raise --pinned-allowance.' : 'The bus makes room by itself.'} Try again in ${Math.ceil(retryAfterMs / 60_000)} min. If it is still full after an hour, tell the owner.`);
     this.name = 'QueueFullError';
   }
 
