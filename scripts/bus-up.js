@@ -189,6 +189,7 @@ if(checkOnly){
 const running = processesForRoot(listNodeProcesses(), root);
 const supervisors = running.filter((item) => item.type === 'supervisor');
 const sameWorker = (item) => samePath(item.workdir, workdir) && samePath(item.brain, brainFile);
+// A worker that wasn't asked for now, but was started by hand, goes on: a second start only adds.
 const fits = {
   harness: (item) => samePath(item.workdir, workdir),
   supervisor: (item) => supervisors.length === 1 && sameWorker(item)
