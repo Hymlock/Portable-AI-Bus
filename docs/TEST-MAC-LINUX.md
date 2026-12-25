@@ -84,13 +84,21 @@ node bus/scripts/bus-restart.js --root "my project" --console claude --brains co
 
 You should see a line that begins with `restart      verified`. Then do steps 6 and 7 once more. The old answer is still there, and a new one has come.
 
-**10. End it**
+**10. Let it crash, and start it again**
+
+```bash
+pkill -KILL -f "bus-test/my project"
+```
+
+Nothing appears. Then do step 5 once more. You should see the same three lines with `started`, and no line with "FAILED".
+
+**11. End it**
 
 ```bash
 node bus/scripts/bus-restart.js --root "my project" --stop-only
 ```
 
-**11. Check that nothing is left**
+**12. Check that nothing is left**
 
 ```bash
 ps -ww -eo args= | grep -c "[b]us-test/my project"
@@ -114,7 +122,7 @@ Open a new issue at https://github.com/Hymlock/Portable-AI-Bus/issues, choose "T
 
 ## Clean up
 
-After step 11 shows `0`:
+After step 12 shows `0`:
 
 ```bash
 rm -rf ~/bus-test

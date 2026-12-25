@@ -64,6 +64,7 @@ if (process.argv.includes('--install-hook')) {
     ''
   ].join('\n');
   fs.writeFileSync(hook, body, { mode: 0o755 });
+  fs.chmodSync(hook, 0o755);   // `mode` counts only for a new file, and Git skips a hook that may not run
   console.log('claim-guard: pre-commit hook installed (set BUS_SEAT to the active assignment)');
   console.log(`             ${hook}`);
   process.exit(0);

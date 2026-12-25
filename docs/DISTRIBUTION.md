@@ -28,7 +28,7 @@ If you hand the file to someone, give them its SHA-256 as well, so that they can
 sha256sum portable-ai-bus-0.10.0.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.10.0.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.10.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.10.0.vsix`.
 
 ## Install
 
@@ -37,6 +37,8 @@ In PowerShell: `Get-FileHash portable-ai-bus-0.10.0.vsix`.
 ```bash
 code --install-extension portable-ai-bus-0.10.0.vsix
 ```
+
+If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
 
 **Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. The first `bus-up.js` prepares the project, see the [README](../README.md).
 

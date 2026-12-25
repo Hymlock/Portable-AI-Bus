@@ -201,7 +201,7 @@ function listNodeProcesses({ platform = process.platform, spawn = spawnSync } = 
 
   const result = spawn('ps', ['-ww', '-eo', 'pid=,args='], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error || result.status !== 0) {
-    throw new Error(`Cannot inspect Node processes safely: ${(result.error?.message || result.stderr || '').toString().trim()}`);
+    throw new Error(`Cannot inspect Node processes safely: ${(result.error?.message || result.stderr || '').toString().trim()}${result.error?.code === 'ENOENT' ? '. The program `ps` is missing. Install it, on Linux usually with the package procps.' : ''}`);
   }
   return (result.stdout || '').split(/\r?\n/).map((line) => {
     const match = line.trim().match(/^(\d+)\s+(.+)$/);
