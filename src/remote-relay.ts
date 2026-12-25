@@ -155,11 +155,12 @@ class Journal {
 export type ActivationGuard={path:string;sha256:string};
 /** Recheck owner-controlled activation file before a side effect. No raw
  * contents or identity claim is emitted; the host must pin owner-approved hash. */
-// The generated routes share one approval. A standalone setup has no sibling manifest.
-export function requireRouteApproval(config:string,guard?:ActivationGuard){
-  const sibling=path.join(path.dirname(fs.realpathSync(config)),'activation.json');
-  try{fs.lstatSync(sibling);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
-  invariant(guard && path.relative(sibling,fs.realpathSync(guard.path))==='','activation_guard_required_for_route');
+export function requireRouteApproval(root:string,config:RelayConfig,guard?:ActivationGuard){
+  // Loaded here because the activation parser itself uses parseRelayConfig.
+  const {routeApproval}=require('./relay-activate') as typeof import('./relay-activate');
+  const required=routeApproval(root,config);
+  if(!required)return;
+  invariant(guard && guard.sha256===required.sha256 && path.relative(required.path,fs.realpathSync(guard.path))==='','activation_guard_required_for_route');
   assertActivationGuard(guard);
 }
 export function assertActivationGuard(guard:ActivationGuard|undefined,now=Date.now()):void{
@@ -575,7 +576,7 @@ async function cli(args:string[]):Promise<void>{
   const config=parseRelayConfig(safeRead(path.resolve(vals['--config'])));
   if(vals['--config-sha256']!==undefined)invariant(vals['--config-sha256']===hash(JSON.stringify(config)),'relay_config_changed');
   invariant((vals['--activation-path']===undefined)===(vals['--activation-sha256']===undefined),'invalid_activation_guard');
-  requireRouteApproval(vals['--config'],vals['--activation-path']?{path:vals['--activation-path'],sha256:vals['--activation-sha256']}:undefined);
+  requireRouteApproval(path.resolve(vals['--root']),config,vals['--activation-path']?{path:vals['--activation-path'],sha256:vals['--activation-sha256']}:undefined);
   const relay=new RemoteRelay(path.resolve(vals['--root']),config,process.env.PAB_GITHUB_TOKEN??'',{expectedAssignmentSha256:vals['--assignment-sha256'],activationGuard:vals['--activation-path']?{path:vals['--activation-path'],sha256:vals['--activation-sha256']}:undefined});
   const seq=Number(vals['--seq']),comment=Number(vals['--comment-id']);
   const report=command==='discover'?await relay.discover(seq,true,vals['--page']===undefined?1:Number(vals['--page'])):command==='export'?await relay.export(seq,true):command==='adopt-export'?await relay.adoptExport(seq,comment,true):command==='import'?await relay.importResponse(seq,comment,true):await relay.adoptImport(seq,comment,true);

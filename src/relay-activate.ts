@@ -249,6 +249,20 @@ function boardActivation(directory:string){
   need(original===b.activationSha256,'activation_digest_mismatch');
   return {root,file,m,p,pin:original,seat:b.remoteSeat as string};
 }
+// Identify a generated route even if the caller copied or renamed the file.
+// Only a missing board policy means a legacy project. Missing pinned files fail closed.
+export function routeApproval(root:string,config:RelayConfig){
+  if(!exists(boardPolicyPath(root)))return;
+  const {file,p,pin}=boardActivation(root);
+  need(Array.isArray(p.senders)&&p.senders.length,'activation_missing_senders');
+  const digest=relayConfigDigest(config);
+  for(const sender of p.senders){
+    if(sender.configSha256===digest)return {path:file.actual,sha256:pin};
+    const original=parseRelayConfig(readJson(sender.configPath,8192).value);
+    need(relayConfigDigest(original)===sender.configSha256,'activation_route_changed');
+    need(original.bridge!==config.bridge,'activation_route_changed');
+  }
+}
 export function revokeByRoot(root:string,confirmed:boolean){
   need(confirmed,'activation_pause_confirmation_required');
   const {file}=boardActivation(root);
@@ -264,8 +278,13 @@ export function activationStatus(directory:string){
   const expired=typeof m.expiresAt==='string'&&Date.parse(m.expiresAt)<=Date.now();
   const active=m.active&&!expired;
   if(active)readActivationRouting(file.actual,pin);
-  return {status:active?'on':'ended',remoteSeat:seat,approvedAt:m.approvedAt,expiresAt:m.expiresAt??null,
-    ...connectionStatus(membership),mayReceive:active?route.policy:null,
+  const stats=connectionStatus(membership);
+  const connection=stats.connection==='running'?'running':stats.connection==='unknown'?'unknown':'not running';
+  const message=active
+    ? `Remote helper is authorized. Connection: ${connection}. Sent ${stats.sent}, waiting ${stats.waiting}, uncertain ${stats.uncertain}. GitHub App access not checked.`
+    : `Local activation ended. Connection: ${connection}. Old tasks and copies may remain. Check GitHub and stop the helper there.`;
+  return {message,status:active?'on':'ended',remoteSeat:seat,approvedAt:m.approvedAt,expiresAt:m.expiresAt??null,
+    ...stats,mayReceive:active?route.policy:null,
     privatePage:'https://github.com/'+config.repo+(config.mailboxKind==='pull_request'?'/pull/':'/issues/')+config.issue,
     githubApp:'Not checked. Check GitHub Settings, Applications, Installed GitHub Apps.'};
 }
@@ -278,7 +297,11 @@ async function cli(){
   }else if(operation==='status'||(operation==='revoke'&&args.includes('--root'))){
     const v=options(args,operation==='status'?['--root']:['--root','--confirm'],['--confirm']);
     need(typeof v['--root']==='string','activation_root_required');
-    result=operation==='status'?activationStatus(v['--root']):revokeByRoot(v['--root'],v['--confirm']===true);
+    if(operation==='revoke')result=revokeByRoot(v['--root'],v['--confirm']===true);
+    else try{result=activationStatus(v['--root']);}catch{
+      process.exitCode=1;
+      result={status:'unknown',message:"I couldn't verify this activation. Nothing was sent or changed. Check the project's saved approval and connection before continuing."};
+    }
   }else if(operation==='pause'||operation==='revoke'){
     const v=options(args,['--manifest','--activation-sha256','--confirm'],['--confirm']);
     need(typeof v['--manifest']==='string'&&typeof v['--activation-sha256']==='string','activation_cli_manifest_and_pin_required');

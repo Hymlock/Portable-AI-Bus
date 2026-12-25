@@ -168,8 +168,8 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
   invariant(process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0','tls_check_is_turned_off');
   const root=fs.realpathSync(input.root),cfgPath=fs.realpathSync(input.relayConfigPath);
   assertActivationGuard(input.activationGuard);
-  requireRouteApproval(cfgPath,input.activationGuard);
   const c=cfgRead(cfgPath);
+  requireRouteApproval(root,c,input.activationGuard);
   invariant(input.expectedConfigSha256===undefined||input.expectedConfigSha256===relayConfigDigest(c),'approved_config_digest_mismatch');
   invariant(input.expectedAssignmentSha256===undefined||/^[a-f0-9]{64}$/.test(input.expectedAssignmentSha256),'invalid_expected_assignment_digest');
   invariant(c.tokenKind==='installation'&&c.operatorLogin.endsWith('[bot]'),'installation_bot_config_required');
