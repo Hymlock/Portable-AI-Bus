@@ -3,7 +3,7 @@
 "on" returns once it is listening and leaves one program without a window behind ("run"), which plays the sounds, passes on the turns and ends with the helper. Nothing starts by itself."""
 import sys
 if sys.platform != 'win32': print('Joint voice needs Windows.'); sys.exit(2)
-import argparse, ctypes, hashlib, json, msvcrt, os, pathlib, re, struct, subprocess, threading, time, uuid
+import argparse, collections, ctypes, hashlib, json, msvcrt, os, pathlib, re, struct, subprocess, threading, time, uuid
 HERE = pathlib.Path(__file__).resolve().parent; ROOT = HERE.parent; sys.path.insert(0, str(ROOT / 'relay'))
 import chime
 from ctypes import wintypes as W
@@ -130,22 +130,36 @@ class Notes: # whatever the note program starts is in one group, which Windows e
             return p
     def end(self):
         with self.lock: self.over = True; K.TerminateJobObject(self.job, 1)
+class Log: # times and turns only, never words. At most two files of this size, however long joint voice stays on
+    def __init__(self, path=LOG, most=200000): self.path, self.most, self.lock = path, most, threading.RLock(); self.f = open(path, 'a', encoding='utf-8', buffering=1)
+    def write(self, s):
+        with self.lock:
+            try:
+                self.f.write(s)
+                if s.endswith('\n') and self.f.tell() > self.most: self.f.close(); os.replace(self.path, str(self.path) + '.old'); self.f = open(self.path, 'a', encoding='utf-8', buffering=1)
+            except (OSError, ValueError): # someone is reading it, or the disk is full: joint voice goes on, and this file starts again
+                try: self.f.close()
+                except OSError: pass
+                try: self.f = open(self.path, 'w', encoding='utf-8', buffering=1)
+                except OSError: self.f = open(os.devnull, 'w', encoding='utf-8')
+    def flush(self): pass
+    def __enter__(self): return self
+    def __exit__(self, *x): self.f.close()
 def run(c):
     mine = lock()
     if not mine: return write(answer(args.id), 'failed', 'Joint voice is already on or starting.')
     for f in DIR.glob('answer-*'): f.unlink(missing_ok=True) # left over from a command that was stopped
     mine.truncate(0); mine.write(f'{os.getpid()} {process(os.getpid())}'); mine.flush()
-    if LOG.exists() and LOG.stat().st_size > 200000: LOG.unlink()
-    with open(LOG, 'a', encoding='utf-8', buffering=1) as log: # times and turns only, never words
+    with Log() as log:
         def note(*x): print(time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time() * 1000), *x, file=log)
         lim = c.get('limits', {}); full, idle, warn = (float(lim.get(k, d)) * 60 for k, d in (('minutes', 0), ('quietMinutes', 60), ('warnMinutes', 2)))
-        why = 'the time limits in the settings are out of range' if not (0 <= full <= 28800 and 0 < idle <= 28800 and warn >= 0) else ready(c)
-        full = full or 10 * 365 * 86400 # minutes 0: no limit while it is used; the quiet time still ends it
+        why = 'the time limits in the settings are out of range' if not (0 <= full <= 28800 and 0 < idle <= 28800 and 0 <= warn <= 28800) else ready(c)
+        full = full or 10 * 365 * 86400 # minutes 0: no limit while it is used; the quiet time still ends it, and the watchdog ends it if the helper hangs
         if why: note('not started:', why); mine.close(); return write(answer(args.id), 'failed', f'Joint voice did not start: {why}.')
         cmd = [c['node'], str(ROOT / 'helper' / 'bridge.mjs'), 'on', '--dir', str(DIR), '--config', args.config, '--for', str(full), '--idle', str(idle), '--warn', str(min(warn, full / 2, idle / 2)), '--apps', '--times', '--owner', str(os.getpid()), '--python', c.get('python') or sys.executable, '--models', c.get('models', '')] + (['--microphone', c['microphone']] if c.get('microphone') else []) + (['--practice', args.practice] if args.practice else [])
-        s = c.get('sounds', {}); said = []; play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()
-        h = start(cmd, stdout=subprocess.PIPE, stderr=log, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
-        r = threading.Thread(target=lambda: [(said.append(l.strip()), print(l.strip(), file=log)) for l in h.stdout], daemon=True); r.start(); started = False; warned = None
+        s = c.get('sounds', {}); said = collections.deque(maxlen=50); play = lambda k, d, n=1: threading.Thread(target=chime.play, args=(s.get(k) or d, n, s.get('speaker')), daemon=True).start()
+        h = start(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
+        r = threading.Thread(target=lambda: [(said.append(l.strip()), print(l.strip(), file=log)) for l in iter(lambda: h.stdout.readline(4000), '')], daemon=True); r.start(); started = False; warned = None
         while h.poll() is None:
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:

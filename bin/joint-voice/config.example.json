@@ -41,7 +41,7 @@
   "phrases": {
     "on": "activate joint voice",
     "off": [
-      "end joint voice",
+      "end joint voice", "disable joint voice",
       "in joint voice",
       "and joint voice",
       "enjoying voice",
