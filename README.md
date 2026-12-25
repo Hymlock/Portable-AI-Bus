@@ -100,7 +100,7 @@ A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
 ## What it can do
 
-**On** means that it works once the bus is running. **Optional** means that you start it when you want it. **Owner's setup** means that it stays off until the project's owner configures or approves it.
+**On** means that it works once the bus is running. **Optional** means that you start it when you want it. **Off until you turn it on** means that it is included but does nothing until you, the owner of the project, set it up. The guide linked beside it shows how.
 
 ### Work together
 
@@ -123,14 +123,14 @@ A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
 ### Get help from elsewhere
 
-- **Remote helpers (owner's setup).** An assistant that runs in the cloud can take part through one private GitHub issue or pull request. Its answers come back as ordinary mail. Start with [remote connection](docs/REMOTE-CONNECTION.md) and [one-time activation](docs/RELAY-ACTIVATE.md).
-- **Shared results (owner's setup).** The other assistants in the project can read an answer that a remote helper sent. See [shared results](docs/SHARED-RELAY-RESULTS.md).
+- **Remote helpers (off until you turn it on).** An assistant that runs in the cloud can take part through one private GitHub issue or pull request. Its answers come back as ordinary mail. Start with [remote connection](docs/REMOTE-CONNECTION.md) and [one-time activation](docs/RELAY-ACTIVATE.md).
+- **Shared results (off until you turn it on).** The other assistants in the project can read an answer that a remote helper sent. See [shared results](docs/SHARED-RELAY-RESULTS.md).
 
 ### Specialists, talents, credits and demerits
 
-- **Specialists (owner's setup).** A specialist is a named reviewer role with its own approved memory for one project. It gives advice and gets no extra permissions. See [specialists](docs/PROJECT-SPECIALISTS.md).
-- **Talents (owner's setup).** The talent directory lets you use a good specialist again in another project, and playbooks carry over approved lessons without the first project's private notes. See the [talent directory](docs/TALENT-DIRECTORY.md) and [playbooks](docs/TALENT-PLAYBOOKS.md).
-- **Credits and demerits (owner's setup).** Specialists earn virtual points for proven work. The owner can also allow demerits, which always come with a lesson. The points are not money and give no rights. See [credits and demerits](docs/REWARD-ACCOUNTS.md).
+- **Specialists (off until you add or hire one).** A specialist is a named reviewer role with its own approved memory for one project. It gives advice and gets no extra permissions. See [specialists](docs/PROJECT-SPECIALISTS.md).
+- **Talents (off until you add one).** The talent directory lets you use a good specialist again in another project, and playbooks carry over approved lessons without the first project's private notes. See the [talent directory](docs/TALENT-DIRECTORY.md) and [playbooks](docs/TALENT-PLAYBOOKS.md).
+- **Credits and demerits (off until your first hire).** Specialists earn virtual points for proven work. They can get demerits for poor work that they could have avoided, and a demerit always comes with a lesson. Hiring your first specialist turns both on. If you have already made a choice, including "off", it stays as it is, and you can also turn them on or off yourself. The points are not money and give no rights. See [credits and demerits](docs/REWARD-ACCOUNTS.md).
 
 ### Hire a specialist for a job
 

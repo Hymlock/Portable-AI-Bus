@@ -123,7 +123,7 @@ These things should happen only after you have said yes, and an assistant should
 
 - connecting a remote helper, and deciding what kind of work it may get
 - adding a specialist, or giving it new notes to remember
-- turning on automatic credits or demerits
+- turning credits and demerits on or off (your yes to the first hire turns both on, unless you have already made a choice)
 - letting an assistant start joint voice
 - letting assistants run a new command through the bus
 - throwing away unread messages in bulk
@@ -144,7 +144,7 @@ To stop sending work to it, ask your assistant to pause or revoke the activation
 
 A specialist is a reviewer role with a name, for example "Critic", that knows how your project should look or read. You approve its description and the notes it may remember. It gives opinions and never gets extra permissions.
 
-If you turn this on, a specialist collects points for good work. Another assistant must judge the work and there must be proof for it. With your approval it can also get demerits, for poor work that it could have avoided. A demerit always says what to do better next time. Being honest about a problem is never a reason for one.
+Credits and demerits are off until your first hire, which turns both on, or until you turn them on yourself. Then a specialist collects points for good work. Another assistant must judge the work and there must be proof for it. It can also get demerits, for poor work that it could have avoided. A demerit always says what to do better next time. Being honest about a problem is never a reason for one.
 
 The points are not money. They help you see which specialist is worth asking again.
 
