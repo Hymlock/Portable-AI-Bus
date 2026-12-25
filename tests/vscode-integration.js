@@ -69,6 +69,12 @@ async function run() {
   }
   await vscode.commands.executeCommand('portableAiBus.pauseBus');
   assert.equal((await new MailboxStore(first).status()).halted, true);
+  await vscode.commands.executeCommand('portableAiBus.showStatus');
+  const page = vscode.window.activeTextEditor.document;
+  assert.equal(page.uri.scheme, 'portable-ai-bus');
+  assert.equal(page.languageId, 'plaintext');
+  assert.equal(page.isUntitled, false);
+  assert.match(page.getText(), /Read at/);
   await vscode.commands.executeCommand('portableAiBus.continueBus');
   assert.equal((await new MailboxStore(first).status()).halted, false);
   await new MailboxStore(first).registerAgents(['helper']);

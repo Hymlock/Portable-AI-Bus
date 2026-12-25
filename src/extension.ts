@@ -20,6 +20,10 @@ const PAUSED_TEXT = 'The bus is paused. Work that has begun isn\'t stopped. Run 
 export async function activate(context: vscode.ExtensionContext) {
   if (!vscode.workspace.isTrusted) return;
   const bus = new WorkspaceBus(context);
+  context.subscriptions.push(pageChanges, vscode.workspace.registerTextDocumentContentProvider('portable-ai-bus', {
+    onDidChange: pageChanges.event,
+    provideTextDocumentContent: uri => pages.get(uri.toString()) ?? 'Run the command again to refresh this page.'
+  }), vscode.workspace.onDidCloseTextDocument(doc => pages.delete(doc.uri.toString())));
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
   statusBar.command = 'portableAiBus.showStatus';
   context.subscriptions.push(statusBar);
@@ -852,7 +856,7 @@ async function handleChatAction(
         return;
       }
       const messages = await mailboxFor(root).inbox(agent);
-      stream.markdown(renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`));
+      stream.markdown(new vscode.MarkdownString().appendText(renderMessagesMarkdown(messages, `Waiting for \`${agent}\` (still unread)`)));
       return;
     }
     case 'mailboxSend':
@@ -967,13 +971,15 @@ async function fileExists(candidate: string) {
   }
 }
 
+const pages = new Map<string, string>();
+const pageChanges = new vscode.EventEmitter<vscode.Uri>();
+
 async function showMarkdownDocument(title: string, content: string) {
-  const document = await vscode.workspace.openTextDocument({
-    content,
-    language: 'markdown'
-  });
+  const uri = vscode.Uri.from({ scheme: 'portable-ai-bus', path: '/' + title + '.txt' });
+  pages.set(uri.toString(), content.replace(/command:/gi, 'command∶') + '\n\nRead at ' + new Date().toLocaleString());
+  pageChanges.fire(uri);
+  const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document, { preview: true });
-  void vscode.window.showInformationMessage(title);
 }
 
 async function maybeOfferInitialization(bus: WorkspaceBus) {
