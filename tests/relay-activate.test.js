@@ -178,3 +178,42 @@ test('unobserved readiness cannot be replaced by wildcard or old scope and prohi
  f.spec.branchCodeRequest={repo:'owner/code-fixture',repoId:f.template.repoId,branch:'feature/fix'};f.update();await assert.rejects(f.plan(),/code_repo_must_differ/);
  f.spec.branchCodeRequest={repo:'owner/code-fixture',repoId:987,branch:'feature/fix'};f.update();const branchPlan=await f.plan();const missingProtection=await f.ready(branchPlan,undefined,{status:'standing-confirmed'});assert.equal(missingProtection.providerPreflight.complete,false);assert.ok(missingProtection.providerPreflight.errors.includes('provider_branch_code_readiness_required'));assert.equal(fs.existsSync(f.spec.outputDirectory),false);
 });
+
+test('remote helper lifecycle with local receipts and no provider',async t=>{
+  const f=await fixture(t);
+  delete f.spec.templateSha256;f.update();
+  const plan=await f.plan();
+  assert.equal(plan.templateSha256,relayConfigDigest(f.template));
+  const r=await f.activate((await f.ready(plan)).previewSha256);
+  const route=JSON.parse(fs.readFileSync(r.manifestPath)).project.senders[0].configPath;
+  const cli=(...args)=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../dist/relay-activate'),...args,'--root','.'],{cwd:f.root,encoding:'utf8'});
+  const {runRemoteHost}=require('../dist/remote-host-cli');
+  const {RemoteHostController}=require('../dist/remote-host-controller');
+  const log=t.mock.method(console,'error',()=>{});
+  await runRemoteHost(r,{controller:(m,a)=>({async run(){
+    const host=new RemoteHostController(m,{membership:()=>m,now:Date.now,
+      select:async seq=>({seq,id:'sample',sender:'dot',digest:'a'.repeat(64),createdAt:m.acceptedAt}),
+      export:async()=> 'outstanding'});
+    try{
+      assert.equal(await host.onMailbox(1),'outstanding');
+      const out=cli('status');assert.equal(out.status,0,out.stderr);
+      const s=JSON.parse(out.stdout);
+      assert.equal(s.status,'on');assert.equal(s.sent,1);assert.equal(s.waiting,1);
+      assert.equal(s.connection,'running');assert.deepEqual(s.mayReceive,f.spec.policy);
+      assert.match(s.privatePage,/issues\/7$/);assert.match(s.githubApp,/Not checked/);
+      assert.ok(!out.stdout.includes(f.privateDir)&&!out.stdout.includes('.pem'));
+      assert.notEqual(cli('revoke').status,0);
+      assert.equal(cli('revoke','--confirm').status,0);
+      assert.equal((await a.membership()).state,'paused');
+    }finally{await host.close();}
+  }})});
+  assert.equal(log.mock.calls.at(-1).arguments[0],'Stopped, because the activation was ended.');
+  const ended=JSON.parse(cli('status').stdout);
+  assert.equal(ended.status,'ended');assert.equal(ended.connection,'absent');assert.equal(ended.sent,1);
+  const {runAppRelay}=require('../dist/remote-relay-token');
+  await assert.rejects(runAppRelay({root:f.root,relayConfigPath:route,operation:'export',seq:1,appId:1,installationId:1,confirm:true}),/activation_guard_required/);
+  const child=require('node:child_process').spawnSync(process.execPath,[require.resolve('../dist/remote-relay'),'export','--root',f.root,'--config',route,'--seq','1','--confirm'],{encoding:'utf8',env:{...process.env,PAB_GITHUB_TOKEN:''}});
+  assert.match(child.stderr,/activation_guard_required/);
+  assert.doesNotThrow(()=>require('../dist/remote-relay').requireRouteApproval(f.templatePath));
+});

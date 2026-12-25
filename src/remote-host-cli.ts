@@ -27,7 +27,7 @@ export function parseHostArgs(args:string[]):CliOptions {
   invariant(values['--manifest']&&hex(values['--activation-sha256']),'invalid_approval_digest');
   return {manifestPath:values['--manifest'],activationSha256:values['--activation-sha256']};
 }
-function membershipFor(routing:Routing,activationSha256:string):Membership{
+export function membershipFor(routing:Routing,activationSha256:string):Membership{
   const membership:Membership={schemaVersion:1,approvalDigest:activationSha256,state:'active',root:routing.root,seat:routing.remoteSeat,repoId:routing.repoId,issueId:routing.issueId,acceptedAt:Date.parse(routing.approvedAt),windowMs:86400000,maxPolls:288,pollMs:300000,includeExisting:false};
   invariant(positive(membership.acceptedAt)&&positive(routing.repoId)&&positive(routing.issueId),'invalid_pinned_routing_metadata');return membership;
 }
@@ -108,13 +108,14 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
     return dispatcher.dispatchRelay({manifestPath:options.manifestPath,activationSha256:options.activationSha256,project:routing.project,sender:receipt.sender,seq:receipt.seq,operation,...(commentId===undefined?{}:{commentId}),...(page===undefined?{}:{page}),expectedAssignmentSha256:receipt.digest,confirm:true});
   };
   const pages=new Map<string,number>();
+  let stopped=false;
   const adapters:HostAdapters={
     now,
     membership:()=>{try{
       const latest=route();
       invariant(latest.activationId===routing.activationId&&latest.root===routing.root&&latest.remoteSeat===routing.remoteSeat&&latest.repoId===routing.repoId&&latest.issueId===routing.issueId&&latest.approvedAt===routing.approvedAt,'routing_changed');
       return membership;
-    }catch{return {...membership,state:'paused'};}},
+    }catch{stopped=true;return {...membership,state:'paused'};}},
     select,
     eventHealthy:()=>false, // no verified provider event subscription assumed.
     current:async(receipt)=>{
@@ -207,6 +208,17 @@ export async function runRemoteHost(options:CliOptions,runtime:CliRuntime={}):Pr
   };
   const controller=(runtime.controller??((m,a)=>new RemoteHostController(m,a)))(membership,adapters);
   await controller.run(worker,undefined,(receive,signal)=>subscribeRemoteHints(membership,receive,signal));
+  if(stopped){
+    let ended=false;
+    try{
+      const fs=require('node:fs'),file=options.manifestPath;
+      if(fs.lstatSync(file).isFile()&&fs.statSync(file).size<=128*1024){
+        const m=JSON.parse(fs.readFileSync(file,'utf8'));
+        ended=m.activationId===routing.activationId&&(m.active===false||Date.parse(m.expiresAt)<=now());
+      }
+    }catch{/* unreadable approval is not proof of revocation */}
+    console.error(ended?'Stopped, because the activation was ended.':'Stopped, because the activation could not be verified.');
+  }
 }
 export function clearAttentionArgs(args:string[]){
   invariant(args.length===5&&args[0]==='clear-attention'&&args[1]==='--root'&&!!args[2]&&args[3]==='--key'&&hex(args[4]),'clear_attention_requires_root_and_key');
