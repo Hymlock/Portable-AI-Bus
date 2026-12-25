@@ -180,6 +180,20 @@ export class WorkspaceBus {
 
   private async installOverlayUnlocked(root: string): Promise<Manifest> {
     const paths = this.getPaths(root);
+    // A linked worktree has a .git file. A subfolder may have no .git at all.
+    for (const dir of [paths.busDir, paths.promptDir]) {
+      const ignore = path.join(dir, '.gitignore');
+      await this.assertContainedPath(root, ignore, 'private folder exclusions');
+      await fs.mkdir(dir, { recursive: true });
+      try {
+        await fs.writeFile(ignore, '*\n', { flag: 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if ((await fs.lstat(ignore)).isSymbolicLink() || (await fs.readFile(ignore, 'utf8')).trim() !== '*') {
+          throw new Error('Check the private folder before continuing. Its .gitignore must contain only *: ' + dir);
+        }
+      }
+    }
     await this.stageBundle(root);
     const previousOwnership = await this.reconcilePendingInstall(root, await this.readOwnershipLedger(root));
     if (previousOwnership?.suspendedFiles) {
@@ -1145,6 +1159,7 @@ export class WorkspaceBus {
   }
 
   private async updateExcludeFile(paths: BusPaths, entries: string[]) {
+    if (!(await fs.lstat(path.join(paths.root, '.git')).catch(() => undefined))?.isDirectory()) return;
     await this.assertContainedPath(paths.root, paths.excludePath, 'Git exclude file');
     if (!(await this.exists(path.dirname(paths.excludePath)))) {
       return;
@@ -1166,6 +1181,7 @@ export class WorkspaceBus {
   }
 
   private async clearExcludeFile(paths: BusPaths) {
+    if (!(await fs.lstat(path.join(paths.root, '.git')).catch(() => undefined))?.isDirectory()) return;
     const excludePath = paths.excludePath;
     await this.assertContainedPath(paths.root, excludePath, 'Git exclude file');
     if (!(await this.exists(excludePath))) {

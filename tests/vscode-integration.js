@@ -52,6 +52,9 @@ async function run() {
   await assert.rejects(vscode.commands.executeCommand('portableAiBus.pauseBus'), /This project has no bus yet/);
   assert.equal(existsSync(path.join(first, '.ai-bus', 'runtime')), false);
   await vscode.commands.executeCommand('portableAiBus.initializeWorkspace');
+  for (const dir of ['.ai-bus', 'tmp/ai-prompts']) {
+    assert.equal((await fs.readFile(path.join(first, dir, '.gitignore'), 'utf8')).trim(), '*');
+  }
   await vscode.commands.executeCommand('portableAiBus.pauseBus');
   assert.equal((await new MailboxStore(first).status()).halted, true);
   await vscode.commands.executeCommand('portableAiBus.continueBus');
