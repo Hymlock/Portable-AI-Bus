@@ -263,7 +263,7 @@ Rules:
 - Models change often. If a newer one fits this computer better, suggest it, but don't add any model that is not on this list without my yes. Show me each model's license first.
 - Don't delete or move my files, and never ask me for a password in this chat. I sign in to my accounts myself.
 - After each tool, add one line to this file, so the setup window can follow along: %LOCALAPPDATA%\\Portable AI Bus\\setup-report.txt
-  Write the tool's name exactly as in the list above, then installed, skipped or failed, then its folder, with | between them. Save the file as UTF-8.
+  Write the tool's name exactly as in the list above, then installed, skipped or failed, then its folder, with | between them. A tool that was already here counts as installed. Save the file as UTF-8.
 - At the end, check that each tool starts, write "finished" as the last line of that file, and tell me to go back to the setup window.`;
 };
 function textDialog() {

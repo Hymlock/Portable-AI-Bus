@@ -140,7 +140,7 @@ async function installTree(key,pc,o,progress,tx,id){
       await invoke(pc,o,python,['-m','pip','install','--no-input','faster-whisper']);
       await invoke(pc,o,python,['-c','from faster_whisper import WhisperModel']);
       // detect() counts the voice only with this file, so a broken install is never taken for a finished one.
-      fs.writeFileSync(path.join(root,'setup-ready.txt'),'Portable AI Bus Setup installed joint voice here and tried it.\n');
+      fs.writeFileSync(path.join(root,'setup-ready.txt'),'Portable AI Bus Setup installed joint voice here and tried it.\nDon\'t keep files of your own in this folder.\n');
     }else if(key==='hear'){
       let done=0;
       const total=hearing.reduce((n,f)=>n+f[1],0);
