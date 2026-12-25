@@ -371,7 +371,50 @@ function onSyncedDrive(folder) {
   return [folder, real].some((item) => item.split(/[\\/]/).some((part) => SYNCED.test(part)));
 }
 
+// Status subcommands only. Never pass provider output or errors to the caller.
+function signInHint(kind, command, cwd, launch = require('node:child_process').spawn, limit = 3000) {
+  if (!['codex', 'cli'].includes(kind)) return Promise.resolve('');
+  const codex = kind === 'codex';
+  return new Promise(resolve => {
+    let child, output = '', timer;
+    const finish = value => { clearTimeout(timer); resolve(value); };
+    try {
+      child = launch(command, codex ? ['login', 'status'] : ['auth', 'status'],
+        { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      timer = setTimeout(() => {
+        finish('unknown');
+        child.stdout.destroy(); child.stderr.destroy(); child.unref();
+        try { child.kill('SIGKILL'); } catch { /* advisory only */ }
+      }, limit);
+      const collect = chunk => { if (output.length < 8192) output += String(chunk).slice(0, 8192); };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', codex ? collect : () => {});
+      child.once('error', () => finish('unknown'));
+      child.once('close', code => {
+        if (code === 0) return finish('signed in');
+        if (code !== 1) return finish('unknown');
+        if (codex) return finish(/^\s*not logged in\s*$/im.test(output) ? 'not signed in — run codex login' : 'unknown');
+        try {
+          if (JSON.parse(output).loggedIn === false) return finish('not signed in — run claude auth login');
+        } catch { /* older CLI or failed check */ }
+        finish('unknown');
+      });
+    } catch { finish('unknown'); }
+  });
+}
+
+function workerSummary(seat, processes, ready, hint) {
+  const matches = processes?.filter(p => p.type === 'brain' && p.seat === seat);
+  let state = 'waiting (could not verify worker)';
+  if (matches?.length === 0) state = 'not started (no worker process found)';
+  if (matches?.length === 1) {
+    try { state = ready(matches[0]) ? 'started' : 'waiting (loaded code not confirmed)'; } catch { /* unknown */ }
+  }
+  return seat + '  ' + state + (hint ? ' | CLI ' + hint : '');
+}
+
 module.exports = {
+  signInHint, workerSummary,
   FUNDED_SEATS,
   workerSeats,
   bootstrapCoordinationRoot,

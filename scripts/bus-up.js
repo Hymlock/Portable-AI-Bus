@@ -32,6 +32,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  signInHint, workerSummary,
   FUNDED_SEATS,
   workerSeats,
   bootstrapCoordinationRoot,
@@ -409,6 +410,20 @@ log('policy       brains remain active after each wake; clarification keeps the 
 
 // --- 5. the truth ---------------------------------------------------------------
 
+// Overlap these local checks with the existing startup grace period.
+async function checkSignIn(seat) {
+  try {
+    if (!samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return '';
+    const configs = require(brainFile).providerConfigs(process.env, seat, workdir);
+    const provider = configs.find(c => c.kind === 'cli' || c.kind === 'codex');
+    if (!provider) return '';
+    const tools = require(path.join(DIST, 'brain', 'providers.js'));
+    const command = provider.kind === 'cli' ? tools.resolveCliCommand('claude') : tools.resolveCodexCommand();
+    return await signInHint(provider.kind, command, workdir);
+  } catch { return 'unknown'; }
+}
+const signIns = Promise.all(brainSeats.map(checkSignIn));
+
 /** Says which worker can't work at all. It only looks for the programs and starts none, so it costs nothing. */
 async function missingPrograms() {
   if (!samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
@@ -420,7 +435,7 @@ async function missingPrograms() {
       .catch((error) => ({ ok: false, detail: error.message }));
     if (health.ok) continue;
     log('');
-    log(`${seat} can't work yet: ${health.detail}`);
+    log(`${seat} can't work yet: check its program and provider settings.`);
     log('Install its program, sign in there, and then run this command again.');
     log(`If you don't want to use ${seat}, leave it out: --brains ${brainSeats.filter((other) => other !== seat).join(',') || 'none'}`);
   }
@@ -441,4 +456,12 @@ setTimeout(async () => {
     if (!(parsed.leases ?? []).length) log('  NONE - nobody is listening');
   }
   await missingPrograms();
+  if (!brainSeats.length) return;
+  const hints = await signIns;
+  const { staleCodeWarning } = require('./bus-supervise');
+  let processes;
+  try { processes = processesForRoot(listNodeProcesses(), root); } catch { /* waiting */ }
+  brainSeats.forEach((seat, i) => log(workerSummary(seat, processes,
+    item => samePath(item.workdir, workdir) && samePath(item.brain, brainFile) &&
+      !staleCodeWarning({ coordinationRoot: root, seat, pid: item.pid, distRoot: DIST }), hints[i])));
 }, 3000);

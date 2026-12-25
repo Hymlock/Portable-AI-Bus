@@ -114,3 +114,44 @@ test('a server that is just starting is waited for, not doubled and not called V
   assert.doesNotMatch(result.stderr, /VS Code/);
   assert.equal(fs.existsSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')), false, 'no second server');
 });
+
+test('startup hints use status only, in parallel, with no account details or real providers', async () => {
+  const { signInHint, workerSummary } = require('../scripts/bus-processes');
+  const calls = [];
+  const fake = (file, args, options) => {
+    calls.push([file, args]);
+    assert.equal(options.stdio[0], 'ignore');
+    const child = new (require('node:events').EventEmitter)();
+    child.stdout = new (require('node:stream').PassThrough)();
+    child.stderr = new (require('node:stream').PassThrough)();
+    child.kill = () => { child.killed = true; };
+    child.unref = () => {};
+    if (file === 'hang') return child;
+    setImmediate(() => {
+      child.stdout.end(JSON.stringify({loggedIn:false,email:'private@example.com'}));
+      child.stderr.end('secret-key\nNot logged in\n');
+      child.emit('close', file === 'ok' ? 0 : 1);
+    });
+    return child;
+  };
+  const checks = ['codex','cli','grok'].map(kind => signInHint(kind,kind,'.',fake));
+  assert.deepEqual(calls,[['codex',['login','status']],['cli',['auth','status']]]);
+  assert.deepEqual(await Promise.all(checks),['not signed in — run codex login','not signed in — run claude auth login','']);
+  assert.equal(await signInHint('codex','hang','.',fake,15),'unknown');
+  assert.equal(await signInHint('cli','ok','.',fake),'signed in');
+  assert.equal(await signInHint('cli','bad','.',()=>{throw Error('private')}),'unknown');
+  const workers = [{type:'brain',seat:'codex'}];
+  assert.match(workerSummary('codex',workers,()=>true,'unknown'),/ started .*unknown/);
+  assert.match(workerSummary('codex',workers,()=>false),/waiting/);
+  assert.match(workerSummary('codex',undefined,()=>true),/waiting/);
+  assert.match(workerSummary('codex',[],()=>true),/not started .*no worker/);
+});
+
+test('bus-down uses stop-only on an empty disposable project', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'empty-bus-'));
+  t.after(()=>fs.rmdirSync(root));
+  const result=spawnSync(process.execPath,[path.join(__dirname,'../scripts/bus-down.js'),'--root',root],{encoding:'utf8',timeout:15000});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/nothing was running/);
+  assert.deepEqual(fs.readdirSync(root),[]);
+});

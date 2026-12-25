@@ -54,7 +54,7 @@ function unreadyBrainCodeMarkers({ root, brains, processes, distRoot = DIST }) {
   });
 }
 
-async function main() {
+async function main(stopOnly = false) {
   checkOptionSyntax();
   const repo = REPO;
   const root = path.resolve(option('--root', process.cwd()));
@@ -73,7 +73,7 @@ async function main() {
   if (!fs.statSync(workdir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--workdir is not a directory: ${workdir}`);
   if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--claim-repo is not a directory: ${claimRepo}`);
 
-  if (process.argv.includes('--stop-only')) {
+  if (stopOnly || process.argv.includes('--stop-only')) {
     const running = processesForRoot(listNodeProcesses(), root);
     await stopExactProcesses(running);
     process.stdout.write(`stopped      ${running.map((item) => `${item.type}${item.seat ? ':' + item.seat : ''} ${item.pid}`).join(', ') || 'nothing was running'}\n`);
@@ -149,4 +149,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { unreadyBrainCodeMarkers };
+module.exports = { unreadyBrainCodeMarkers, stopOnly: () => main(true) };
