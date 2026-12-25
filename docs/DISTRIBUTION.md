@@ -121,7 +121,7 @@ The safe way is to put back the older version together with the backup that you 
 
 This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
 
-**With the setup program:** in "Your projects", take the bus out of each project first, if you want that. It makes a backup if you leave that ticked. Then choose Uninstall. It removes only what you tick, and only tools that setup installed itself. Files that you changed or added stay.
+**With the setup program:** in "Your projects", take the bus out of each project first, if you want that. It makes a backup if you leave that ticked. Then choose Uninstall. It removes only what you tick, and only tools that setup installed itself. Files that you changed or added stay, except in its own `Setup` folder, which only holds the setup window. The bus's own keys in `.portable-ai-bus` in your user folder stay too.
 
 **With VS Code:** end the bus, then run **Portable AI Bus: Remove Workspace Bus** and confirm.
 
@@ -155,7 +155,7 @@ You need Windows, an unpacked copy of [Electron](https://github.com/electron/ele
 node setup/build.cjs --electron path/to/electron --makensis path/to/makensis.exe --out path/to/an/empty/folder
 ```
 
-It makes `Portable AI Bus Setup 0.12.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
+It makes `Portable-AI-Bus-Setup-0.12.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
 
 ## Release folder with the Skyrim kit
 

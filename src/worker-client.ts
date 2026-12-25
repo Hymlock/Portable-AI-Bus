@@ -631,6 +631,7 @@ class HarnessRequestError extends Error {
 async function runCli(argv = process.argv.slice(2)) {
   const command = argv[0];
   const commands = new Set(['wait', 'watch', 'listen', 'status', 'inbox', 'read', 'send', 'supersede', 'claim', 'release', 'complete-step', 'complete-goal', 'record-evidence', 'promote-evidence', 'list-evidence', 'capabilities', 'run', 'tool']);
+  if (['help', '--help', '-h'].includes(command)) { process.stdout.write(cliUsage() + '\n'); return; }
   if (!command || !commands.has(command)) throw new Error(cliUsage());
   validateCliArguments(command, argv.slice(1));
   const controller = new AbortController();

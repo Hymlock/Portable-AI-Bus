@@ -51,7 +51,7 @@ function toggle(id) {
   needs();
 }
 const btn = (a, t, c = '', dis = '', more = '') => `<button data-a="${a}" class="${c}" ${dis ? 'disabled' : ''} ${more}>${t}</button>`;
-const link = (url, t) => (url?.startsWith('https://') ? `<button class="link" data-a="open" data-url="${esc(url)}">${esc(t)}</button>` : esc(t));
+const link = (url, t) => (typeof url === 'string' && url.startsWith('https://') ? `<button class="link" data-a="open" data-url="${esc(url)}">${esc(t)}</button>` : esc(t));
 
 // ---------- the pages ----------
 const row = (i) => {
@@ -87,10 +87,28 @@ const P = [
       const bad = S.results.filter((r) => r.status !== 'installed' && r.status !== 'already');
       return `<h1>Some things are missing</h1><p>Everything else is installed. You can try the rest again, or go on and add it later.</p><ul class="jobs">${bad.map((r) => `<li><span class="warn">!</span><span>${esc(nameOf(r.id))}<span class="why">${esc(r.reason ?? 'It wasn\'t found on this computer.')}</span></span><span>${BY[r.id]?.page ? link(BY[r.id].page, 'Official page') : ''}</span></li>`).join('')}</ul>`;
     }
-    const p = S.progress ?? {}, part = p.total ? Math.min(1, p.done / p.total) : null, count = S.jobs.filter((x) => S.state[x] === 'done').length, pct = S.jobs.length ? (count + (part ?? 0)) / S.jobs.length * 100 : 0;
-    return `<h1>${S.stopping ? 'Stopping…' : 'Installing'}</h1><p>${S.stopping ? 'Setup finishes the tool it is working on, so that nothing is left half done.' : 'You can keep using your computer. If Windows asks whether a program may make changes, that is one of the tools below.'}</p><div class="meter big" role="progressbar" aria-label="Install progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div><p>${p.id ? `${p.phase === 'downloading' ? 'Downloading' : 'Setting up'} ${esc(nameOf(p.id))}${p.total ? `: ${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : ''}` : 'Starting…'}</p><ul class="jobs">${S.jobs.map((x) => { const s = S.state[x]; return `<li class="${s ? '' : 'wait'}"><span class="${s === 'failed' ? 'warn' : 'ok'}">${s === 'done' ? '✓' : s === 'failed' ? '!' : ''}</span><span>${esc(nameOf(x))}</span><span class="dim">${{ done: 'Done', failed: 'Not installed', now: 'Working…' }[s] ?? 'Waiting'}</span></li>`; }).join('')}</ul>`;
+    const q = progress();
+    return `<h1>${S.stopping ? 'Stopping…' : 'Installing'}</h1><p>${S.stopping ? 'Setup finishes the tool it is working on, so that nothing is left half done.' : 'You can keep using your computer. If Windows asks whether a program may make changes, that is one of the tools below.'}</p><div class="meter big" role="progressbar" aria-label="Install progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(q.pct)}"><i id="bar" style="width:${q.pct}%"></i></div><p id="ptext">${q.text}</p><ul class="jobs" id="plist">${q.list}</ul>`;
   },
   () => ways()];
+/** What the installing page and the update show while they work. */
+function progress() {
+    const p = S.progress ?? {}, part = p.total ? Math.min(1, p.done / p.total) : null, count = S.jobs.filter((x) => S.state[x] === 'done').length, pct = S.jobs.length ? (count + (part ?? 0)) / S.jobs.length * 100 : 0;
+    if (S.loading) return { pct: (part ?? 0) * 100, text: p.total ? `${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : 'Starting…', list: '' };
+    return { pct, text: `${p.id ? `${p.phase === 'downloading' ? 'Downloading' : 'Setting up'} ${esc(nameOf(p.id))}${p.total ? `: ${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : ''}` : 'Starting…'}`, list: S.jobs.map((x) => { const s = S.state[x]; return `<li class="${s ? '' : 'wait'}"><span class="${s === 'failed' ? 'warn' : 'ok'}">${s === 'done' ? '✓' : s === 'failed' ? '!' : ''}</span><span>${esc(nameOf(x))}</span><span class="dim">${{ done: 'Done', failed: 'Not installed', now: 'Working…' }[s] ?? 'Waiting'}</span></li>`; }).join('') };
+}
+/** Changes only the bar and the words, so that a button keeps still under the mouse. */
+let painted = 0, waitingPaint = 0;
+function paint() {
+  const late = 250 - (Date.now() - painted);
+  if (late > 0) { waitingPaint ||= setTimeout(paint, late); return; }
+  clearTimeout(waitingPaint); waitingPaint = 0; painted = Date.now();
+  const bar = $('#bar'), list = $('#plist'), q = bar && progress();
+  if (!bar) return;
+  bar.style.width = `${q.pct}%`; bar.parentElement.setAttribute('aria-valuenow', Math.round(q.pct));
+  $('#ptext').textContent = ''; $('#ptext').insertAdjacentHTML('beforeend', q.text);
+  if (list && list.dataset.now !== q.list) { list.innerHTML = q.list; list.dataset.now = q.list; }
+}
 
 function foot() {
   const g = '<span class="gap"></span>';
@@ -114,7 +132,7 @@ const voice = () => (S.pc?.have?.voice?.python ? `<h2 style="margin:26px 0 0">Jo
 <div class="way"><p>Joint voice needs a few settings once in each project. When the bus runs there, paste this to your assistant:</p><blockquote id="sayvoice">${esc(voiceText())}</blockquote><p>${btn('voicecopy', 'Copy')} <span id="saidvoice" role="status" class="ok"></span></p></div>` : '');
 function ways() {
   const t = team(), me = t[0] ?? BY.claude, bg = t.filter((i) => i !== me && !i.own), names = bg.map((i) => i.n).join(' and '), own = me.own;
-  const say = `Start the Portable AI Bus in this project and connect to ${own ? 'a seat of your own' : `the seat "${me.id}"`}.${bg.length ? ` Start ${names} in the background.` : ''} The bus is installed in ${S.bus}.`;
+  const say = `Start the Portable AI Bus in this project and connect to ${own ? 'a seat of your own' : `the seat "${me.id}"`}.${bg.length ? ` Start ${names} in the background.` : ''} In the project's folder, run: node "${S.bus}\\setup\\app\\bus-tool.js" start --root . --console ${seatOf(me)} --brains ${bg.map((i) => i.id).join(',') || 'none'}. Its answer says what comes next.`;
   const cmd = `node "${S.bus}\\scripts\\bus-up.js" --root "C:\\Projects\\My project" --console ${me.id} --brains ${bg.map((i) => i.id).join(',') || 'none'}`;
   const news = S.jobs.filter((x) => S.state[x] === 'done').map(nameOf), sign = t.filter((i) => !i.own && news.includes(i.n));
   const intro = S.look ? '<h1>How to start the bus</h1>' : `<h1>${S.basic ? 'The bus is installed' : 'Everything is installed'}</h1><p>${S.by ? 'Your assistant is finished. ' : ''}${news.length ? 'Added: ' + esc(news.join(', ')) + '.' : 'Everything you chose was already on this computer.'}</p>${sign.length ? `<h2 style="margin-top:20px">First, sign in once</h2><p style="margin-top:4px">Open a terminal and type ${sign.map((i) => `<code>${i.ai}</code>`).join(' and ')}. A page opens where you sign in with your own account.</p>` : ''}${S.state.other ? '<h2 style="margin-top:20px">First, get your other assistant ready</h2><p style="margin-top:4px">Install it and sign in, if you haven\'t yet. It has to be able to run commands on your computer.</p>' : ''}<h2 style="margin-top:20px">How to start the bus</h2>`;
@@ -131,10 +149,12 @@ function panel() {
   return `<p class="state ${st}" role="status"><b>${{ off: 'The bus is not running', on: 'The bus is running', pause: 'The bus is paused' }[st]}</b>${st === 'off' ? '' : ` in ${esc(S.proj)}`}</p>${S.note ? `<p class="warn" role="alert">${esc(S.note)}</p>` : ''}${st === 'off' ? (t.length ? `<div class="field"><label for="proj"><b>Your project's folder</b></label><div class="pick"><input id="proj" autocomplete="off" spellcheck="false" value="${esc(S.proj)}">${btn('browse', 'Browse…')}</div><label for="me" style="margin-top:8px"><b>The assistant you chat with</b></label><select id="me">${t.map((i) => `<option value="${i.id}" ${i === me ? 'selected' : ''}>${i.own ? 'My other assistant' : i.n}</option>`).join('')}</select><span class="dim">${bg.length ? `Working in the background: ${bg.map((i) => i.n).join(' and ')}.` : 'No other assistant will work in the background.'}</span></div>` : '<p>Add an assistant first. The bus needs at least one.</p>') : `<p>${st === 'on' ? `Go to ${!me || me.own ? 'your assistant' : me.n} and say what you want done. You can close this window, and the bus keeps running.` : 'Your assistants start nothing new. A task that is already running finishes its current step first.'}</p>`}<div class="acts" style="justify-content:flex-start">${st === 'off' ? (t.length ? btn('start', S.working || 'Start the bus', 'go', S.working) : '') : st === 'on' ? btn('pause', S.working || 'Pause the bus', '', S.working) : btn('resume', S.working || 'Continue', 'go', S.working)}${btn('more', 'Add more tools')}${btn('projects', 'Your projects')}${btn('uninst', 'Uninstall')}</div><p class="dim tip">You don't need this window. The easiest way is to tell your assistant to start the bus.</p><p>${btn('ways', 'Show all ways to start')}</p>`;
 }
 const last = (p) => p.split('\\').filter(Boolean).at(-1);
+/** What this setup file can do for the bus that is installed: finish it, bring it to this version, or put its files in place again. */
+const fixer = () => { const [t, d, b] = S.half ? ['Repair the bus', 'The last install or update was cut off. Setup puts every program file in place again.', 'Repair'] : S.newer ? [`Update to ${esc(S.version)}`, 'This setup file has a newer version. Setup ends the bus, then updates it and every project on your list, with a backup of each.', 'Update'] : S.same ? ['Repair the bus', 'If something in the bus doesn\'t work, setup can put every program file in place again.', 'Repair'] : []; return t ? `<div class="way first"><h2>${t}</h2><p>${d} Your messages, goals and settings stay.</p><p>${btn('fix', b, 'go')}</p></div>` : ''; };
 const STATES = { on: 'Running. ', pause: 'Paused. ' };
 const HOME = {
-  home: { b: () => `<h1>What do you want to do?</h1><p>The Portable AI Bus ${esc(S.installedVersion)} is installed in ${esc(S.bus)}.</p><div class="way"><h2>Start or pause the bus</h2><p>Opens the small window for one of your projects.</p><p>${btn('panel', 'Start or pause')}</p></div><div class="way"><h2>Add more tools</h2><p>Opens the full list again. What you already have stays as it is.</p><p>${btn('more', 'Add tools')}</p></div><div class="way"><h2>Your projects</h2><p>See which projects use the bus. Add it to a project, update it or take it out.</p><p>${btn('projects', 'Manage projects')}</p></div><div class="way"><h2>Uninstall</h2><p>Removes the bus from this computer. You choose what else goes and what stays.</p><p>${btn('uninst', 'Uninstall…')}</p></div>`, f: () => `<span class="gap"></span>${btn('close', 'Close')}` },
-  projects: { b: () => { const o = S.offer; return `<h1>Your projects</h1><p>The bus works inside each project's folder. Your own files in there are never changed from this page.</p>${S.note ? `<p class="warn" role="alert">${esc(S.note)}</p>` : ''}${S.working ? `<p role="status"><b>${esc(S.working)}</b></p>` : ''}<div class="note"><b>${o ? (o.newer ? `Version ${esc(o.version)} of the bus is available.` : 'The bus is up to date.') : 'Bus version'}</b><br>${o?.newer ? (o.ready ? 'Updating keeps your messages, goals and settings. Setup ends the bus and makes a backup first.' : 'Download the new setup file from the bus\'s GitHub page and open it.') : 'Setup looks on the bus\'s GitHub page and changes nothing until you say so.'}<p style="margin:10px 0 0">${o?.newer ? (o.ready ? btn('updall', 'Update the bus and all projects', 'go', S.working) : link(HOMEPAGE + '/releases', 'Open the page')) : btn('lookup', 'Check for updates', '', S.working)}</p></div>${!S.projects ? '<p>Looking at your projects…</p>' : S.projects.map((x, i) => `<div class="proj"><div><b>${esc(last(x.root))}</b><small>${esc(x.root)}</small><small class="${x.state === 'gone' || x.state === 'unknown' || x.current === false ? 'warn' : 'ok'}">${x.state === 'gone' ? 'This folder no longer exists' : x.state === 'none' ? 'The bus was taken out of this project' : x.state === 'unknown' ? esc(x.reason) : (STATES[x.state] ?? '') + (x.current ? 'Up to date' : 'Uses another version')}</small></div><div class="acts">${x.current === false ? btn('upd', 'Update', '', S.working, `data-i="${i}"`) : ''}${btn('rmproj', x.state === 'gone' || x.state === 'none' ? 'Take off this list' : 'Remove the bus', '', S.working, `data-i="${i}" aria-label="Remove the bus from ${esc(last(x.root))}"`)}</div></div>`).join('') || '<p>No project uses the bus yet.</p>'}<div class="field" style="margin-top:22px"><label for="newproj"><b>Add the bus to another project</b></label><div class="pick"><input id="newproj" autocomplete="off" spellcheck="false" placeholder="C:\\Projects\\My next project" value="${esc(S.next ?? '')}">${btn('browse', 'Browse…')}${btn('addproj', 'Add', '', S.working)}</div></div><p class="dim">Projects that you set up in VS Code or by command show up here once you add them. Their messages stay as they are.</p>`; }, f: () => `<span class="gap"></span>${btn('home', 'Back', '', S.working)}${btn('close', 'Close', '', S.working)}` },
+  home: { b: () => `<h1>What do you want to do?</h1><p>${S.half ? `The Portable AI Bus in ${esc(S.bus)} isn't complete.` : `The Portable AI Bus ${esc(S.installedVersion)} is installed in ${esc(S.bus)}.`}</p>${fixer()}<div class="way"><h2>Start or pause the bus</h2><p>Opens the small window for one of your projects.</p><p>${btn('panel', 'Start or pause')}</p></div><div class="way"><h2>Add more tools</h2><p>Opens the full list again. What you already have stays as it is.</p><p>${btn('more', 'Add tools')}</p></div><div class="way"><h2>Your projects</h2><p>See which projects use the bus. Add it to a project, update it or take it out.</p><p>${btn('projects', 'Manage projects')}</p></div><div class="way"><h2>Uninstall</h2><p>Removes the bus from this computer. You choose what else goes and what stays.</p><p>${btn('uninst', 'Uninstall…')}</p></div>`, f: () => `<span class="gap"></span>${btn('close', 'Close')}` },
+  projects: { b: () => { const o = S.offer; return `<h1>Your projects</h1><p>The bus works inside each project's folder. Your own files in there are never changed from this page.</p>${S.note ? `<p class="warn" role="alert">${esc(S.note)}</p>` : ''}${S.working ? `<p role="status"><b>${esc(S.working)}</b></p>` : ''}${S.loading ? `<div class="meter big" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar" style="width:0"></i></div><p id="ptext">Starting…</p><p>${btn('stopload', 'Cancel')}</p>` : ''}<div class="note"><b>${o ? (o.newer ? `Version ${esc(o.version)} of the bus is available.` : 'The bus is up to date.') : 'Bus version'}</b><br>${o?.newer ? (o.ready ? 'Updating keeps your messages, goals and settings. Setup ends the bus and makes a backup first.' : 'Download the new setup file from the bus\'s GitHub page and open it.') : 'Setup looks on the bus\'s GitHub page and changes nothing until you say so.'}<p style="margin:10px 0 0">${o?.newer ? (o.ready ? btn('updall', 'Update the bus and all projects', 'go', S.working) : link(HOMEPAGE + '/releases', 'Open the page')) : btn('lookup', 'Check for updates', '', S.working)}</p></div>${!S.projects ? '<p>Looking at your projects…</p>' : S.projects.map((x, i) => `<div class="proj"><div><b>${esc(last(x.root))}</b><small>${esc(x.root)}</small><small class="${x.state === 'gone' || x.state === 'unknown' || x.current === false ? 'warn' : 'ok'}">${x.state === 'gone' ? 'This folder no longer exists' : x.state === 'none' ? 'The bus was taken out of this project' : x.state === 'unknown' ? esc(x.reason) : (STATES[x.state] ?? '') + (x.current ? 'Up to date' : 'Uses another version')}</small></div><div class="acts">${x.current === false ? btn('upd', 'Update', '', S.working, `data-i="${i}"`) : ''}${btn('rmproj', x.state === 'gone' || x.state === 'none' ? 'Take off this list' : 'Remove the bus', '', S.working, `data-i="${i}" aria-label="Remove the bus from ${esc(last(x.root))}"`)}</div></div>`).join('') || '<p>No project uses the bus yet.</p>'}<div class="field" style="margin-top:22px"><label for="newproj"><b>Add the bus to another project</b></label><div class="pick"><input id="newproj" autocomplete="off" spellcheck="false" placeholder="C:\\Projects\\My next project" value="${esc(S.next ?? '')}">${btn('browse', 'Browse…')}${btn('addproj', 'Add', '', S.working)}</div></div><p class="dim">Projects that you set up in VS Code or by command show up here once you add them. Their messages stay as they are. If the bus is running there, setup ends it first.</p>`; }, f: () => `<span class="gap"></span>${btn('home', 'Back', '', S.working)}${btn('close', 'Close', '', S.working)}` },
   uninstall: { b: () => {
     const c = (id, ticked, t, d, sz = '', off = '') => `<label class="row ${off ? 'off' : ''}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" ${ticked ? 'checked' : ''} ${off ? 'disabled' : ''}><span><b>${esc(t)}</b><small>${esc(d)}</small></span><span class="sz">${sz}</span></label>`;
     const n = (S.projects ?? []).filter((p) => p.state !== 'gone' && p.state !== 'none').length, m = S.ours.filter((x) => BY[x]);
@@ -187,7 +207,7 @@ async function install(basic = false) {
   const l = picks(); if (l.some((i) => i.id === 'other')) S.state.other = true;
   S.jobs = l.filter((i) => !i.own).map((i) => i.id); S.state = { other: S.state.other }; S.results = null; S.progress = null; S.stopping = false; S.asst = false; S.step = 4; draw(1);
   let results = [];
-  try { if (S.jobs.length) results = await call('install', { ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir() }); } catch (error) { results = S.jobs.map((id) => ({ id, status: 'failed', reason: error.message })); }
+  try { if (S.jobs.length) results = await call('install', { ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: Boolean(S.state.other) }); } catch (error) { results = S.jobs.map((id) => ({ id, status: 'failed', reason: error.message })); }
   await finish(results);
 }
 async function finish(results) {
@@ -221,7 +241,7 @@ Before you install anything:
 3. Show me a short plan with the folders you will use and the space it needs. Wait for my yes.
 
 What I want:
-${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}
+${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}${l.some((i) => i.fromList) ? `\n\nWhere the models go: ${modelDir()}. Setup looks for them there. If I already have a models folder that ComfyUI uses, ask me before you choose another place.` : ''}
 
 Rules:
 - Use only official download pages.
@@ -229,7 +249,7 @@ Rules:
 - Models change often. If a newer one fits this computer better, suggest it, but don't add any model that is not on this list without my yes. Show me each model's license first.
 - Don't delete or move my files, and never ask me for a password in this chat. I sign in to my accounts myself.
 - After each tool, add one line to this file, so the setup window can follow along: %LOCALAPPDATA%\\Portable AI Bus\\setup-report.txt
-  Write the tool's name exactly as in the list above, then installed, skipped or failed, then its folder, with | between them.
+  Write the tool's name exactly as in the list above, then installed, skipped or failed, then its folder, with | between them. Save the file as UTF-8.
 - At the end, check that each tool starts, write "finished" as the last line of that file, and tell me to go back to the setup window.`;
 };
 function textDialog() {
@@ -241,8 +261,8 @@ function textDialog() {
   $('#txt').value = text;
   const onward = async () => {
     $('#dlg').close(); if (again) return;
-    S.jobs = picks().filter((i) => !i.own && !i.use).map((i) => i.id); S.state = { other: on('other') }; S.report = null; S.results = null; S.text = text; S.asst = true; S.step = 4; draw(1);
-    try { await call('handOver', { text, ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir() }); } catch (error) { ask('The copy couldn\'t be saved', esc(error.message), 'OK', () => {}, 'Close'); }
+    S.jobs = picks().filter((i) => !i.own && !i.use).map((i) => i.id); S.state = { other: on('other') || S.state.other }; S.report = null; S.results = null; S.text = text; S.asst = true; S.step = 4; draw(1);
+    try { await call('handOver', { text, ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: on('other') }); } catch (error) { ask('The copy couldn\'t be saved', esc(error.message), 'OK', () => {}, 'Close'); }
     follow();
   };
   $('#dno').onclick = () => $('#dlg').close(); $('#dnext').onclick = onward;
@@ -252,7 +272,7 @@ function textDialog() {
   };
   $('#dlg').oncancel = null; $('#dlg').showModal(); $('#txt').setSelectionRange(0, 0); $('#txt').scrollTop = 0; $('#dyes').focus();
 }
-async function busFolder(value) { S.bus = value; const mine = value; const m = await call('folder', value); if (S.bus !== mine) return; S.busMsg = m; if (S.view === 'wizard' && S.step === 0) { $('#busmsg').textContent = m; $('#foot [data-a=next]').disabled = $('#page [data-a=skip]').disabled = Boolean(m); } }
+async function busFolder(value) { const mine = S.bus = value.trim(), m = await call('folder', mine); if (S.bus !== mine) return; S.busMsg = m; if (S.view === 'wizard' && S.step === 0) { $('#busmsg').textContent = m; $('#foot [data-a=next]').disabled = $('#page [data-a=skip]').disabled = Boolean(m); } }
 async function openPanel() {
   go('panel'); if (!S.pc) await detect();
   const list = await call('projects').catch(() => []), live = list.find((p) => p.state === 'on') ?? list.find((p) => p.state === 'pause');
@@ -261,7 +281,7 @@ async function openPanel() {
 }
 const A = {
   next() { S.step++; draw(1); if (S.step === 1 && !S.pc) detect(); }, back() { S.step--; draw(1); }, recheck: detect,
-  install: () => install(), skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
+  install: () => install(), skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js (free, MIT license) if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
   retry() { S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.by = false; if (S.on.includes('sky')) S.on.push('cpp'); install(); }, goon: end,
   all() { for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.on = []; draw(); },
   text: textDialog, check() { ask('Has your assistant finished?', 'Setup now looks for each tool. Anything that is missing is listed, and you can let setup install it.', 'Check now', check, 'Not yet'); },
@@ -287,18 +307,18 @@ const A = {
   // projects
   home: () => go('home'), projects() { go('home', 'projects'); loadProjects(); },
   lookup: () => work('Looking on GitHub…', async () => { S.offer = await call('look'); }),
-  updall() { ask('Update the bus?', 'Setup ends the bus, makes a backup, then updates the bus and every project. Your messages, goals and settings stay.', 'Update', () => work('Downloading the new version…', () => call('update'))); },
+  updall() { ask('Update the bus?', 'Setup ends the bus, makes a backup, then updates the bus and every project. Your messages, goals and settings stay.', 'Update', () => { S.loading = true; S.progress = null; return work('Downloading the new version…', async () => { try { await call('update'); } finally { S.loading = false; } }); }); }, stopload: () => call('stopInstall'),
   upd: (b) => { const { root } = S.projects[b.dataset.i]; return work(`Updating ${last(root)}…`, async () => { await call('updateProject', root); await loadProjects(); }); },
   rmproj(b) {
     const x = S.projects[b.dataset.i], drop = (keep) => work(`Removing the bus from ${last(x.root)}…`, async () => { await call('removeProject', x.root, keep); await loadProjects(); });
     if (x.state === 'gone' || x.state === 'none') drop(false);
-    else ask(`Remove the bus from ${esc(last(x.root))}?`, 'This deletes the bus\'s messages, goals, proof and settings in this project. Your project files and Git history stay.<br><br><label class="tick" for="bk"><input type="checkbox" id="bk" checked style="width:18px;height:18px"> Save a backup of the messages first, in my Documents folder</label>', 'Remove the bus', drop);
+    else ask(`Remove the bus from ${esc(last(x.root))}?`, 'This deletes the bus\'s messages, goals, proof and settings in this project. Your project files and Git history stay.<br><br><label class="tick" for="bk"><input type="checkbox" id="bk" checked style="width:18px;height:18px"> Save a backup of the messages first, in my Documents folder</label><br><span class="dim">If OneDrive copies your Documents folder, it copies this backup too.</span>', 'Remove the bus', drop);
   },
   addproj() { const v = (S.next ?? '').trim(); if (!v) { $('#newproj').focus(); return; } return work('Adding the bus…', async () => { await call('addProject', v); S.next = ''; await loadProjects(); }); },
   // uninstall
   async uninst() { S.rm = { data: false, shared: false, tools: [] }; go('home', 'uninstall'); if (!S.pc) await detect(); S.ours = await call('ours').catch(() => []); await loadProjects(); },
   douninst() { const R = S.rm; ask('Uninstall the bus?', R.data || R.shared ? 'The saved bus data you ticked is deleted for good.' : 'What the bus saved in your projects stays, so you can carry on if you install it again.', 'Uninstall', () => { S.goneFrom = S.bus; return work('Uninstalling…', async () => { S.gone = await call('uninstall', R); S.installed = false; S.page = 'done'; }); }); },
-  async again() { S.note = ''; draw(); update(); }
+  fix() { go('home', 'update'); update(); }, async again() { S.note = ''; draw(); update(); }
 };
 async function update() { S.updated = null; S.note = ''; draw(1); try { S.updated = await call('applyUpdate'); } catch (error) { S.note = error.message; } draw(1); }
 
@@ -315,14 +335,15 @@ document.addEventListener('input', (e) => {
   else if (id === 'dir') { S.dir = value; S.dirMsg = dirProblem(); $('#dirmsg').textContent = S.dirMsg || block(); $('#foot [data-a=install]').disabled = Boolean(S.dirMsg || block() || (licensed().length && !S.licence)); }
 });
 window.setup.on((p) => {
-  if (p.closing) { ask('Setup is still working', 'Please wait until it is finished, or press Stop first. Closing now could leave something half done.', 'OK', () => {}, 'Go back'); return; }
+  if (p.closing) { ask('Setup is still working', `Please wait until it is finished${S.loading ? ', or press Cancel first' : S.view === 'wizard' && S.step === 4 && !S.asst ? ', or press Stop first' : ''}. Closing now could leave something half done.`, 'OK', () => {}, 'Go back'); return; }
   S.progress = p;
-  if (S.step === 4 && S.jobs.includes(p.id)) { for (const x of S.jobs) if (S.state[x] === 'now' && x !== p.id) S.state[x] = 'done'; S.state[p.id] = ['installed', 'already', 'done'].includes(p.phase) ? 'done' : ['failed', 'skipped'].includes(p.phase) ? 'failed' : 'now'; }
-  if (!$('#dlg').open) draw();
+  if (S.view === 'wizard' && S.step === 4 && S.jobs.includes(p.id)) { for (const x of S.jobs) if (S.state[x] === 'now' && x !== p.id) S.state[x] = 'done'; S.state[p.id] = ['installed', 'already', 'done'].includes(p.phase) ? 'done' : ['failed', 'skipped'].includes(p.phase) ? 'failed' : 'now'; }
+  if ($('#bar')) paint(); else if (S.page === 'update' && p.root && !$('#dlg').open) draw();
 });
 (async () => {
   const b = await call('begin');
-  Object.assign(S, { suggestion: b.suggestion, installed: Boolean(b.installed), installedVersion: b.installed ?? '', bus: b.state.bus || b.suggestion, icon: b.installed ? b.state.icon : true, me: b.state.me });
+  Object.assign(S, { suggestion: b.suggestion, installed: Boolean(b.installed), installedVersion: b.installed ?? '', version: b.version, newer: b.newer, half: b.half, same: b.same, bus: b.state.bus || b.suggestion, icon: b.installed ? b.state.icon : true, me: b.state.me === 'helper' ? 'other' : b.state.me });
+  S.state.other = b.state.other;
   if (b.state.waiting) {
     // The user's assistant may still be at work, so setup goes on where it stopped.
     const w = b.state.waiting; Object.assign(S, { bus: w.bus, icon: w.icon, jobs: w.ids, text: w.text, asst: true, step: 4 }); draw(1); await detect(); S.asst = true; draw(); follow(); return;

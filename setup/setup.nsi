@@ -58,6 +58,11 @@ SectionEnd
 
 ; Takes away the window's own folder after an uninstall. It removes only files that came with it, each by its own name.
 Function un.onInit
+  ; Only the setup window starts this, after it removed the bus. Opened by hand, it changes nothing.
+  ${IfNot} ${Silent}
+    MessageBox MB_ICONINFORMATION "To uninstall the bus, open Portable AI Bus in the Start menu and choose Uninstall."
+    Abort
+  ${EndIf}
   IfFileExists "$INSTDIR\resources\app\setup\app\main.js" +2 0
     Abort
   StrCpy $2 0
@@ -81,6 +86,9 @@ Section "Uninstall"
   ; The window's browser files, a folder that only this program uses.
   RMDir /r "$LOCALAPPDATA\Portable AI Bus\window"
   RMDir "$LOCALAPPDATA\Portable AI Bus"
+  ; The window left this list for the case that this program can't run.
+  Delete "$INSTDIR\..\setup-files.json"
+  Delete "$INSTDIR\..\setup-files.copy.json"
   ; The bus's folder goes too, but only if nothing is left in it.
   RMDir "$INSTDIR\.."
 SectionEnd

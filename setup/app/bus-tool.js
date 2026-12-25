@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // What the setup window does with the bus of one project. It runs in the user's own Node.js, prints one line of JSON and ends.
-//   node bus-tool.js <status|add|update|remove|backup|start|pause|resume|stop> --root "<project>" [--console seat] [--brains a,b|none] [--to folder]
+//   node bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop> --root "<project>" [--console seat] [--brains a,b|none] [--to folder]
 // Adding, updating and removing is the VS Code extension's own code, so both ways do the same and own the same files.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,7 +58,25 @@ function backup(root, to) {
   return target;
 }
 
+/** Projects whose bus runs from this folder, also those that were started by command. */
+function runningRoots() {
+  const { listNodeProcesses } = require(path.join(BUS, 'scripts', 'bus-processes.js'));
+  const mine = listNodeProcesses().filter((p) => p.root && path.isAbsolute(p.root) && p.commandLine.toLowerCase().replaceAll('/', '\\').includes(BUS.toLowerCase() + path.sep));
+  return [...new Map(mine.map((p) => [path.resolve(p.root).toLowerCase(), path.resolve(p.root)])).values()];
+}
+/** Puts the project on the setup window's list, so that it can be ended and updated from there. */
+function register(root) {
+  const file = path.join(process.env.PORTABLE_AI_BUS_SETUP_DATA || path.join(process.env.LOCALAPPDATA ?? '', 'Portable AI Bus'), 'state.json');
+  try {
+    const state = JSON.parse(fs.readFileSync(file, 'utf8')), projects = Array.isArray(state.projects) ? state.projects : [];
+    if (path.resolve(state.bus).toLowerCase() !== BUS.toLowerCase() || projects.some((p) => path.resolve(p).toLowerCase() === root.toLowerCase())) return;
+    fs.writeFileSync(`${file}.tool`, JSON.stringify({ ...state, projects: [...projects, root] }, null, 1));
+    fs.renameSync(`${file}.tool`, file);
+  } catch { /* the bus was not installed with the setup window */ }
+}
+
 async function main() {
+  if (command === 'running') return say({ roots: runningRoots() });
   const root = path.resolve(option('--root') ?? '');
   if (!option('--root')) throw new Error('Which project? Give its folder after --root.');
   if (command !== 'status' && !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`This folder doesn't exist: ${root}`);
@@ -72,8 +90,9 @@ async function main() {
   switch (command) {
     case 'status': return say(status(root));
     case 'add': case 'update': {
-      if (command === 'update') { mustHave(); stop(); }
-      else if (path.relative(BUS, root) === '' || !path.relative(BUS, root).startsWith('..') && !path.isAbsolute(path.relative(BUS, root))) throw new Error('This is the folder of the bus itself. Choose the folder of your project.');
+      if (command === 'update') mustHave();
+      if (has) stop();
+      if (command === 'add' && (path.relative(BUS, root) === '' || !path.relative(BUS, root).startsWith('..') && !path.isAbsolute(path.relative(BUS, root)))) throw new Error('This is the folder of the bus itself. Choose the folder of your project.');
       const saved = has && option('--to') ? backup(root, option('--to')) : undefined;
       await workspaceBus().installOverlay(root);
       note();
@@ -81,17 +100,22 @@ async function main() {
     }
     case 'start': {
       const seat = option('--console') ?? 'claude', brains = option('--brains') || 'none';
+      // The first start sets the project up as "add" does, so the assistants find their instructions in it.
+      if (!has) await workspaceBus().installOverlay(root);
       const out = node('scripts/bus-up.js', ['--root', root, '--console', seat, '--brains', brains], root);
-      note();
-      return say({ ...status(root), out });
+      note(); register(root);
+      const guide = ['CLAUDE.md', 'AGENTS.md', 'GROK.md'].find((name) => name === { claude: 'CLAUDE.md', codex: 'AGENTS.md', grok: 'GROK.md' }[seat] && fs.existsSync(path.join(root, name))) ?? '.ai-bus/OPERATOR.md';
+      const client = (what) => `node .ai-bus/bin/worker-client.js ${what} --root . --seat ${seat}`;
+      return say({ ...status(root), out: out.split('\n\n{')[0], next: `The bus runs. For the assistant in the chat window: your seat is "${seat}". In the project's folder, run "${client('inbox')}" to read your messages; "${client('help').split(' --root')[0]}" lists the other commands. ${guide} explains how to work with the others. "Nobody is listening" only means that no chat waits for new messages yet.` });
     }
     // The click in the window is the owner's word, so it also counts while a seat still has unread mail.
     case 'pause': mustHave(); mailbox(root, 'halt', '--reason', 'Paused in the setup window', '--force'); return say(status(root));
     case 'resume': mustHave(); mailbox(root, 'resume'); return say(status(root));
-    case 'stop': mustHave(); stop(); return say(status(root));
+    case 'stop': if (has) stop(); return say(status(root));
     case 'backup': mustHave(); return say({ backup: backup(root, option('--to')) });
     case 'remove': {
-      mustHave(); stop();
+      if (!has) return say({ state: 'none' });
+      stop();
       const saved = option('--to') ? backup(root, option('--to')) : undefined;
       const bus = workspaceBus();
       let made = [];
@@ -102,7 +126,7 @@ async function main() {
       for (const name of made) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
       return say({ state: 'none', backup: saved });
     }
-    default: throw new Error('usage: bus-tool.js <status|add|update|remove|backup|start|pause|resume|stop> --root PROJECT');
+    default: throw new Error('usage: bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop> --root PROJECT');
   }
 }
 main().catch((error) => { say({ error: String(error?.message ?? error) }); process.exitCode = 1; });

@@ -75,7 +75,7 @@ On Windows, the setup program is the easiest way. On a Mac or Linux, or if you l
 
 ### With the setup program (Windows)
 
-1. On this project's GitHub page, open "Releases" and download `Portable AI Bus Setup 0.12.0.exe`. Windows may say that it doesn't know this program: choose "More info", then "Run anyway".
+1. On this project's GitHub page, open "Releases" and download `Portable-AI-Bus-Setup-0.12.0.exe`. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
 2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install.
 3. The last page shows how to start the bus. The easiest way is to paste one sentence to your assistant.
 

@@ -48,7 +48,7 @@ async function main(){
  const bus2=path.join(root,'Bus 2'),report=path.join(state,'setup-report.txt');
  u=await open(exe);await u.field('#busdir',bus2);await u.click(button('next'));await eventually(()=>u.evaluate(`!!document.querySelector('${button('next')}:not([disabled])')`),90000,'computer check');await u.click(button('next'));await u.click('#c-git');await u.click('#page '+button('text'));await u.click('#dyes');await u.click('#dnext');await u.screen('05-waiting');
  const letter=path.join(os.homedir(),'Documents','Portable AI Bus instructions.txt');check('copy of the text for the assistant',exists(letter)&&/- Git/.test(fs.readFileSync(letter,'utf8'))&&!/- Portable AI Bus/.test(fs.readFileSync(letter,'utf8')));
- await closeVia(u,button('x'));u=await open(exe);await eventually(()=>u.evaluate(`/Waiting for your assistant/.test(document.body.innerText)`),60000,'waiting page after a restart');check('waiting page comes back',true);
+ await u.evaluate('setTimeout(()=>window.close(),50)');await closed(u);u=await open(exe);await eventually(()=>u.evaluate(`/Waiting for your assistant/.test(document.body.innerText)`),60000,'waiting page after a restart');check('waiting page comes back',true);
  fs.writeFileSync(report,'Git | skipped | \r\nfinished\r\n');
  await eventually(()=>u.evaluate(`!!document.querySelector('${button('goon')}')`),240000,'missing list');await u.screen('06-missing');const missing=await u.evaluate('document.body.innerText');check('only Git is missing',/Git/.test(missing)&&!/Portable AI Bus\n/.test(missing));
  await u.click(button('goon'));await u.screen('07-how-to-start');await closeVia(u,button('close'));

@@ -20,7 +20,7 @@ test('installs, updates and removes exactly its own files', only, (t) => {
   const { v1, v2, bus } = place(t);
   files.installBus(v1, bus, '1.0.0');
   files.installBus(v2, bus, '2.0.0');
-  assert.deepStrictEqual(files.walk(bus).sort(), ['a.txt', 'new.txt', 'setup-files.json', 'sub/b.txt']);
+  assert.deepStrictEqual(files.walk(bus).sort(), ['a.txt', 'new.txt', 'setup-files.copy.json', 'setup-files.json', 'sub/b.txt']);
   assert.strictEqual(files.busVersion(bus), '2.0.0');
   assert.deepStrictEqual(files.removeBus(bus).left, []);
   assert.ok(!fs.existsSync(bus));
@@ -65,8 +65,50 @@ test('nothing behind a link is written or removed', only, (t) => {
 test('refuses folders that are not for the bus', only, (t) => {
   const { dir, v1, bus } = place(t);
   put(bus, { 'mine.txt': 'x' });
-  for (const bad of ['', 'C:\\', 'bus', '..\\bus', 'C:\\a?b', 'C:\\CON\\x', 'C:\\bus.', process.env.SystemRoot + '\\bus', bus, path.join(dir, 'v1', 'a.txt')]) assert.notStrictEqual(files.folderProblem(bad), '', bad);
+  for (const bad of ['', 'C:\\', 'bus', '..\\bus', 'C:\\a?b', 'C:\\CON\\x', 'C:\\bus.', 'C:\\bus ', ' C:\\bus', process.env.SystemRoot + '\\bus', bus, path.join(dir, 'v1', 'a.txt')]) assert.notStrictEqual(files.folderProblem(bad), '', bad);
   assert.throws(() => files.installBus(v1, bus, '1.0.0'), /already holds/);
   assert.deepStrictEqual(files.walk(bus), ['mine.txt']);
   assert.throws(() => files.removeBus(bus), /nothing was removed/);
+});
+
+test('a power cut at any moment can be repaired, and loses nothing of the user\'s', only, (t) => {
+  const { dir, v1, v2 } = place(t), rename = fs.renameSync;
+  for (const first of [true, false]) for (let cut = 0; ; cut++) {
+    const bus = path.join(dir, `cut ${first} ${cut}`);
+    if (!first) { files.installBus(v1, bus, '1.0.0'); put(bus, { 'a.txt': 'mine', 'notes/x.txt': 'note' }); fs.mkdirSync(path.join(bus, 'my empty folder')); }
+    let left = cut, stopped = false;
+    // From this moment on nothing works any more, the way back included.
+    fs.renameSync = (from, to) => { if (left-- <= 0) { stopped = true; throw new Error('power'); } return rename(from, to); };
+    try { files.installBus(v2, bus, '2.0.0'); } catch { /* cut off */ } finally { fs.renameSync = rename; }
+    if (!stopped) break;
+    // It may call itself finished only if every file is really there.
+    if (files.busVersion(bus) === '2.0.0' && !files.halfDone(bus)) assert.strictEqual(read(bus, 'a.txt') + read(bus, 'sub/b.txt') + read(bus, 'new.txt'), 'a2b2n2');
+    assert.strictEqual(files.folderProblem(bus), '', `cut ${cut}`);
+    files.installBus(v2, bus, '2.0.0');
+    assert.ok(!files.halfDone(bus));
+    assert.strictEqual(read(bus, 'a.txt') + read(bus, 'sub/b.txt') + read(bus, 'new.txt'), 'a2b2n2');
+    const all = files.walk(bus);
+    assert.ok(!all.some((f) => f.startsWith('setup-work-')), all.join());
+    if (!first) assert.ok(all.some((f) => read(bus, f) === 'mine') && read(bus, 'notes/x.txt') === 'note' && fs.existsSync(path.join(bus, 'my empty folder')), `cut ${cut}`);
+  }
+});
+
+test('a damaged list is read from its copy', only, (t) => {
+  const { v1, bus } = place(t);
+  files.installBus(v1, bus, '1.0.0');
+  put(bus, { 'setup-files.json': '' });
+  assert.strictEqual(files.busVersion(bus), '1.0.0');
+  assert.deepStrictEqual(files.removeBus(bus).left, []);
+});
+
+test('a program that runs from the folder stops the removal before anything is gone', only, async (t) => {
+  const { dir, bus } = place(t), v = path.join(dir, 'v3');
+  put(v, { 'a.txt': 'a' });
+  fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'PING.EXE'), path.join(v, 'z.exe'));
+  files.installBus([[v, '']], bus, '3.0.0');
+  const child = require('node:child_process').spawn(path.join(bus, 'z.exe'), ['-n', '30', '127.0.0.1'], { stdio: 'ignore' });
+  await new Promise((r) => child.once('spawn', r));
+  const ended = new Promise((r) => child.once('exit', r));
+  try { assert.throws(() => files.removeBus(bus), /Nothing was removed.*z\.exe/); assert.strictEqual(read(bus, 'a.txt'), 'a'); } finally { child.kill(); await ended; }
+  assert.deepStrictEqual(files.removeBus(bus).left, []);
 });

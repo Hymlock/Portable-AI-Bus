@@ -1,8 +1,9 @@
 'use strict';
 // The setup window. The page asks by name for one of the actions below and gets nothing else of this computer.
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, net, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
 const files = require('./bus-files.js');
 const engine = require('../engine/index.js');
@@ -21,8 +22,12 @@ const WINDOW = path.join(DATA, 'window');
 app.setPath('userData', process.env.PORTABLE_AI_BUS_SETUP_WINDOW || WINDOW);
 
 let win, busy = null, found = null, offer = null, uninstaller = null;
-const empty = { bus: '', icon: false, projects: [], me: '', waiting: null };
-const read = () => { try { return { ...empty, ...JSON.parse(fs.readFileSync(STATE, 'utf8')) }; } catch { return { ...empty }; } };
+function read() {
+  let state = {};
+  try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')) ?? {}; } catch { /* the first start */ }
+  const text = (v) => (typeof v === 'string' ? v : '');
+  return { bus: text(state.bus), icon: state.icon === true, projects: (Array.isArray(state.projects) ? state.projects : []).filter((p) => typeof p === 'string' && path.isAbsolute(p)), me: text(state.me), other: state.other === true, waiting: Array.isArray(state.waiting?.ids) ? state.waiting : null };
+}
 function save(change) {
   const next = { ...read(), ...change }, tmp = `${STATE}.new`;
   fs.mkdirSync(DATA, { recursive: true });
@@ -54,7 +59,7 @@ const known = (root) => read().projects.some((p) => sameFolder(p, root));
 const remember = (root) => { if (!known(root)) save({ projects: [...read().projects, path.resolve(root)] }); };
 const forget = (root) => save({ projects: read().projects.filter((p) => !sameFolder(p, root)) });
 const mustKnow = (root) => { if (!known(root)) throw new Error('This project is not on the list.'); };
-const hasBus = (root) => fs.existsSync(path.join(root, '.ai-bus'));
+const hasBus = (root) => fs.existsSync(path.join(root, '.ai-bus', 'bin', 'mailbox.js'));
 const backups = () => path.join(app.getPath('documents'), 'Portable AI Bus backups');
 
 // ---------- the bus itself: its files, the Start menu, the desktop icon and Windows' list of installed apps ----------
@@ -95,24 +100,50 @@ async function takeBusAway() {
   return left;
 }
 
-/** One change at a time, so that two buttons never work on the same files. */
+/** One change at a time, also with a second setup window, so that nobody works on the same files. */
+const LOCK = path.join(DATA, 'working.json');
+function lock() {
+  fs.mkdirSync(DATA, { recursive: true });
+  for (let tries = 0; ; tries++) {
+    try { fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid }), { flag: 'wx' }); return; } catch (error) { if (error.code !== 'EEXIST' || tries) throw error.code === 'EEXIST' ? new Error('Another setup window is still working. Finish there first.') : error; }
+    // A lock counts only while its window is open and Windows hasn't been restarted since.
+    let alive = false;
+    try { process.kill(JSON.parse(fs.readFileSync(LOCK, 'utf8')).pid, 0); alive = fs.statSync(LOCK).mtimeMs > Date.now() - os.uptime() * 1000; } catch (error) { alive = error.code === 'EPERM'; }
+    if (alive) throw new Error('Another setup window is still working. Finish there first.');
+    fs.rmSync(LOCK, { force: true });
+  }
+}
 async function alone(work) {
   if (busy) throw new Error('Setup is still working on something else.');
   busy = new AbortController();
-  try { return await work(busy.signal); } finally { busy = null; }
+  try { lock(); } catch (error) { busy = null; throw error; }
+  try { return await work(busy.signal); } finally { busy = null; fs.rmSync(LOCK, { force: true }); try { fs.rmdirSync(DATA); } catch { /* it holds something */ } }
 }
+const chosen = (dir) => String(dir ?? '').trim();
+/** Opens a program of its own that goes on after this window. */
+const launch = (file, args) => new Promise((resolve, reject) => { const child = spawn(file, args, { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' }); child.once('error', () => reject(new Error(`Windows didn't let setup open ${file}. A virus scanner may have stopped it.`))); child.once('spawn', () => { child.unref(); resolve(); }); });
 const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+
+/** Ends the bus in every project on the list and in those that were started by command. They are then on the list too. */
+async function endAll() {
+  const { roots } = await busTool('running', DATA);
+  for (const root of roots) if (hasBus(root)) remember(root);
+  const all = read().projects.filter(hasBus);
+  for (const root of all) await busTool('stop', root);
+  return all;
+}
 
 const ACTIONS = {
   begin() {
     const state = read(), installed = state.bus ? files.busVersion(state.bus) : null, wants = (flag) => process.argv.includes(flag);
-    return { version: VERSION, state, installed, suggestion: `${(process.env.SystemDrive ?? 'C:')}\\Portable AI Bus`, view: !installed ? '' : wants('--uninstall') ? 'uninstall' : wants('--update') ? 'update' : wants('--panel') ? 'panel' : 'home' };
+    const inside = installed && sameFolder(path.join(state.bus, 'Setup'), path.dirname(process.execPath));
+    return { version: VERSION, state, installed, newer: Boolean(installed) && !inside && newer(VERSION, installed), same: installed === VERSION && !inside, half: Boolean(installed) && files.halfDone(state.bus), suggestion: `${(process.env.SystemDrive ?? 'C:')}\\Portable AI Bus`, view: !installed ? '' : wants('--uninstall') ? 'uninstall' : wants('--update') ? 'update' : wants('--panel') ? 'panel' : 'home' };
   },
   detect: async () => (found = await engine.detect()),
   catalog: () => engine.catalog(),
   models: () => engine.models({ url: MODELS }),
   ours: () => engine.ours(),
-  folder: (dir) => files.folderProblem(dir) || elsewhere(dir),
+  folder: (dir) => files.folderProblem(chosen(dir)) || elsewhere(chosen(dir)) || (files.mayWrite(chosen(dir)) ? '' : 'You may not create files there. Choose another folder, for example C:\\Portable AI Bus.'),
   async browse(title, start) {
     const r = await dialog.showOpenDialog(win, { title, defaultPath: start || undefined, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
     return r.canceled ? null : r.filePaths[0];
@@ -126,7 +157,9 @@ const ACTIONS = {
   close: () => win.close(),
 
   /** Installs what was ticked. The bus comes last, so that a stopped install may leave tools behind, but no half bus. */
-  install: ({ ids, bus, icon, modelDir }) => alone(async (signal) => {
+  install: ({ ids, bus: typed, icon, modelDir, other }) => alone(async (signal) => {
+    const bus = chosen(typed);
+    if (other) save({ other: true });
     const results = [], tools = ids.filter((id) => id !== 'bus');
     if (tools.length) results.push(...await engine.install(tools, { assets: { vsix: packed('portable-ai-bus.vsix') }, busDir: bus, modelDir, signal, on: tell }));
     if (ids.includes('bus')) {
@@ -144,16 +177,26 @@ const ACTIONS = {
   stopInstall: () => { busy?.abort(); },
 
   // ---------- the user's own assistant ----------
-  handOver({ text, ids, bus, icon, modelDir }) {
+  handOver({ text, ids, bus, icon, modelDir, other }) {
     fs.mkdirSync(DATA, { recursive: true });
     // An old report must not speak for a new install.
     if (!read().waiting) fs.rmSync(REPORT, { force: true });
-    const copy = path.join(app.getPath('documents'), 'Portable AI Bus instructions.txt');
+    save({ waiting: { ids, bus: chosen(bus), icon, modelDir, text }, ...(other ? { other } : {}) });
+    // An own file of the same name stays.
+    const dir = app.getPath('documents'), ours = (file) => { try { return fs.readFileSync(file, 'utf8').includes('Portable AI Bus\\setup-report.txt'); } catch { return false; } };
+    let copy = path.join(dir, 'Portable AI Bus instructions.txt');
+    for (let n = 2; fs.existsSync(copy) && !ours(copy); n++) copy = path.join(dir, `Portable AI Bus instructions ${n}.txt`);
     fs.writeFileSync(copy, String(text).replace(/\r?\n/g, '\r\n'));
-    save({ waiting: { ids, bus, icon, modelDir, text } });
     return copy;
   },
-  report: () => engine.readReport(fs.existsSync(REPORT) ? fs.readFileSync(REPORT, 'utf8').slice(0, 200_000) : ''),
+  report() {
+    if (!fs.existsSync(REPORT)) return engine.readReport('');
+    const bytes = fs.readFileSync(REPORT).subarray(0, 400_000);
+    // Windows PowerShell writes two bytes for each letter.
+    const text = (bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.toString('utf16le') : bytes.toString('utf8')).replace(/^\ufeff/, '');
+    // An assistant may write "Installed", or leave out the folder.
+    return engine.readReport(text.toLowerCase().split(/\r?\n/).map((line) => (line.split('|').length === 2 ? `${line} | ` : line)).join('\n'));
+  },
   /** Looks for each tool itself. The bus is always placed by setup, so that its window, Start menu entry and uninstaller are there too. */
   verify: (ids) => alone(async () => {
     const { waiting } = read(), list = await engine.verify(ids.filter((id) => id !== 'bus'), { modelDir: waiting?.modelDir, busDir: waiting?.bus });
@@ -197,7 +240,7 @@ const ACTIONS = {
     if (!response.ok) throw new Error('GitHub can\'t be reached right now. Try again later.');
     const release = await response.json(), version = String(release.tag_name ?? '').replace(/^v/, '');
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('GitHub gave no version number.');
-    const asset = (release.assets ?? []).find((a) => /^Portable[ .]AI[ .]Bus[ .]Setup.*\.exe$/i.test(a.name));
+    const asset = (release.assets ?? []).find((a) => /^Portable[ .-]AI[ .-]Bus[ .-]Setup.*\.exe$/i.test(a.name));
     const isNewer = newer(version, files.busVersion(read().bus) ?? VERSION);
     offer = isNewer && asset?.digest?.startsWith('sha256:') && asset.browser_download_url.startsWith(DOWNLOADS) ? { version, url: asset.browser_download_url, digest: asset.digest, bytes: asset.size } : null;
     return { version, newer: isNewer, ready: Boolean(offer) };
@@ -205,19 +248,34 @@ const ACTIONS = {
   /** Gets the new setup file, compares its checksum with GitHub's, and lets it update the bus and every project. */
   update: () => alone(async (signal) => {
     if (!offer) throw new Error('Download the new version from the bus\'s GitHub page instead.');
-    const file = path.join(app.getPath('temp'), `Portable AI Bus Setup ${offer.version}.exe`), response = await net.fetch(offer.url, { signal });
-    if (!response.ok) throw new Error('The download didn\'t start. Try again later.');
-    const out = fs.openSync(file, 'w');
-    let done = 0;
-    try { for await (const part of response.body) { fs.writeSync(out, part); done += part.length; tell({ id: 'update', phase: 'downloading', done, total: offer.bytes }); } } finally { fs.closeSync(out); }
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'portable-ai-bus-')), file = path.join(dir, `Portable-AI-Bus-Setup-${offer.version}.exe`);
+    // A minute without any data counts as a broken connection.
+    const quiet = new AbortController(), stop = AbortSignal.any([signal, quiet.signal]);
+    let done = 0, clock = setTimeout(() => quiet.abort(), 60_000);
+    try {
+      const response = await net.fetch(offer.url, { signal: stop });
+      if (!response.ok) throw new Error('The download didn\'t start. Try again later.');
+      const out = fs.openSync(file, 'wx');
+      try {
+        for await (const part of response.body) {
+          stop.throwIfAborted(); clearTimeout(clock); clock = setTimeout(() => quiet.abort(), 60_000);
+          fs.writeSync(out, part); done += part.length; tell({ id: 'update', phase: 'downloading', done, total: offer.bytes });
+        }
+      } finally { fs.closeSync(out); }
+    } catch (error) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw signal.aborted ? new Error('You stopped the download. Nothing was changed.') : quiet.signal.aborted ? new Error('The connection broke. Nothing was changed. Try again later.') : error;
+    } finally { clearTimeout(clock); }
     if (`sha256:${files.hash(file)}` !== offer.digest) { fs.rmSync(file, { force: true }); throw new Error('The download was damaged, so it was deleted. Try again.'); }
-    spawn(file, ['--update'], { detached: true, stdio: 'ignore' }).unref();
+    await launch(file, ['--update']);
     setTimeout(() => app.quit(), 500);
   }),
   /** Runs in the new version: every bus ends, the program is replaced, then each project gets a backup and the new files. */
   applyUpdate: () => alone(async () => {
-    const state = read(), roots = state.projects.filter(hasBus), out = [];
-    for (const root of roots) await busTool('stop', root);
+    const state = read(), out = [], ready = fs.existsSync(path.join(state.bus, 'setup', 'app', 'bus-tool.js'));
+    // A bus that was cut off in an install has nothing that could run.
+    let roots = state.projects.filter(hasBus);
+    if (ready) try { roots = await endAll(); } catch (error) { if (!files.halfDone(state.bus)) throw error; }
     await placeBus(state.bus, state.icon);
     for (const root of roots) {
       tell({ id: 'update', phase: 'project', root });
@@ -227,17 +285,23 @@ const ACTIONS = {
   }),
 
   uninstall: ({ data, shared, tools }) => alone(async () => {
-    const state = read(), roots = state.projects.filter(hasBus), gone = [], kept = [], trouble = [];
-    // Every project's bus ends first. If one can't, nothing at all is removed.
-    for (const root of roots) await busTool('stop', root);
-    if (data) for (const root of roots) { await busTool('remove', root); forget(root); }
-    if (roots.length) (data ? gone : kept).push('what the bus saved in your projects');
-    const shelf = path.join(app.getPath('home'), '.portable-ai-bus');
-    if (shared) for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true });
-    (shared ? gone : kept).push('your shared specialists');
-    const left = await takeBusAway();
-    if (tools.length) for (const r of await engine.uninstall(tools, { on: tell })) if (r.status === 'removed') gone.push(r.id); else trouble.push(r);
-    return { gone, kept, trouble, left };
+    const state = read(), gone = [], kept = [], trouble = [], home = path.join(state.bus, 'Setup');
+    // First everything that could stop the removal, then the changes.
+    files.checkRemoval(state.bus, app.isPackaged && sameFolder(home, path.dirname(process.execPath)) ? 'Setup/' : '');
+    found = await engine.detect();
+    const works = Boolean(found.have.node) && fs.existsSync(path.join(state.bus, 'setup', 'app', 'bus-tool.js')), away = state.projects.filter((root) => !fs.existsSync(root));
+    if (data && !works && state.projects.some(hasBus)) throw new Error('Nothing was removed. Deleting what the bus saved in your projects needs Node.js and a complete bus. Choose "Repair" first, or leave that box unticked.');
+    const roots = works ? await endAll() : state.projects.filter(hasBus);
+    try {
+      if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) kept.push('what the bus saved in your projects');
+      if (data) for (const root of away) kept.push(`what the bus saved in ${root}, because this folder can't be reached now`);
+      const shelf = path.join(app.getPath('home'), '.portable-ai-bus');
+      if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('your shared specialists');
+      if (fs.existsSync(path.join(shelf, 'credentials'))) kept.push(`the bus's own keys in ${shelf}`);
+      const left = await takeBusAway();
+      if (tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) if (r.status === 'removed') gone.push(r.id); else trouble.push(r); } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
+      return { gone, kept, trouble, left };
+    } catch (error) { throw new Error(`${error.message}${gone.length ? ` Already removed: ${gone.join(', ')}.` : ''}`); }
   })
 };
 
@@ -250,10 +314,11 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.on('window-all-closed', () => app.quit());
-  app.on('quit', () => { if (uninstaller) spawn(uninstaller, ['/S'], { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' }).unref(); });
+  app.on('quit', () => { if (uninstaller) { const child = spawn(uninstaller, ['/S'], { cwd: app.getPath('temp'), detached: true, stdio: 'ignore' }); child.on('error', () => {}); child.unref(); } });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    win = new BrowserWindow({ width: 1000, height: 740, minWidth: 420, minHeight: 480, title: 'Portable AI Bus Setup', icon: path.join(__dirname, 'icon.ico'), show: false,
+    const room = screen.getPrimaryDisplay().workAreaSize;
+    win = new BrowserWindow({ width: Math.min(1000, room.width), height: Math.min(740, room.height), minWidth: Math.min(420, room.width), minHeight: Math.min(480, room.height), title: 'Portable AI Bus Setup', icon: path.join(__dirname, 'icon.ico'), show: false,
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());

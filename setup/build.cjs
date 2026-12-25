@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Builds "Portable AI Bus Setup <version>.exe" from one commit.
+// Builds "Portable-AI-Bus-Setup-<version>.exe" from one commit.
 //   node setup/build.cjs --electron <unpacked Electron for Windows> --makensis <makensis.exe> --out <empty folder> [--vsix <file>]
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,6 +21,7 @@ const app = path.join(out, 'window'), res = path.join(app, 'resources');
 fs.cpSync(electron, app, { recursive: true });
 fs.renameSync(path.join(app, 'electron.exe'), path.join(app, 'Portable AI Bus.exe'));
 fs.rmSync(path.join(res, 'default_app.asar'), { force: true });
+fs.rmSync(path.join(app, '.verified-runtime-sha256'), { force: true });
 // The page is in English only.
 for (const file of fs.readdirSync(path.join(app, 'locales'))) if (file !== 'en-US.pak') fs.rmSync(path.join(app, 'locales', file));
 
@@ -37,7 +38,10 @@ const bus = path.join(res, 'bus');
 fs.renameSync(path.join(unpacked, 'extension'), bus);
 fs.rmSync(unpacked, { recursive: true });
 if (require(path.join(bus, 'package.json')).version !== version) throw new Error('The VS Code file belongs to another version.');
-for (const file of ['bus.js', 'harness.js', 'mailbox.js']) if (!fs.readFileSync(path.join(bus, 'dist', file)).equals(fs.readFileSync(path.join(ROOT, 'dist', file)))) throw new Error(`The VS Code file is older than dist/${file}. Run "npm run package" again.`);
+for (const part of ['dist', 'scripts', 'docs', 'brains', 'templates']) if (fs.existsSync(path.join(bus, part))) for (const file of walk(path.join(bus, part))) {
+  const now = path.join(ROOT, part, file);
+  if (!fs.existsSync(now) || !fs.readFileSync(path.join(bus, part, file)).equals(fs.readFileSync(now))) throw new Error(`The VS Code file has another ${part}/${file}. Run "npm run package" again.`);
+}
 fs.mkdirSync(path.join(bus, 'setup', 'app'), { recursive: true });
 fs.copyFileSync(path.join(__dirname, 'app', 'bus-tool.js'), path.join(bus, 'setup', 'app', 'bus-tool.js'));
 fs.copyFileSync(vsix, path.join(res, 'portable-ai-bus.vsix'));
@@ -60,9 +64,9 @@ const dirs = [...new Set(names.flatMap((n) => { const parts = n.split('/').slice
 const own = path.join(out, 'own-files.nsh');
 fs.writeFileSync(own, '\ufeff' + [...names.map((n) => `Delete ${q(n)}`), `Delete ${q('Remove setup.exe')}`, ...dirs.map((d) => `RMDir ${q(d)}`)].join('\r\n') + '\r\n');
 
-const target = path.join(out, `Portable AI Bus Setup ${version}.exe`);
+const target = path.join(out, `Portable-AI-Bus-Setup-${version}.exe`);
 execFileSync(makensis, ['/V2', '/INPUTCHARSET', 'UTF8', `/DVERSION=${version}`, `/DAPP=${app}`, `/DOWN=${own}`, `/DOUT=${target}`, path.join(__dirname, 'setup.nsi')], { stdio: 'inherit' });
 const data = fs.readFileSync(target);
-const receipt = { file: path.basename(target), bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), commit: git('rev-parse', 'HEAD'), electron: fs.readFileSync(path.join(app, 'version'), 'utf8').trim(), files: names.length };
+const receipt = { file: path.basename(target), bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), commit: git('rev-parse', 'HEAD'), ...(git('status', '--porcelain') ? { note: 'Built for a test, with changes that are in no commit.' } : {}), electron: fs.readFileSync(path.join(app, 'version'), 'utf8').trim(), files: names.length };
 fs.writeFileSync(path.join(out, 'receipt.json'), JSON.stringify(receipt, null, 1));
 console.log(JSON.stringify(receipt, null, 1));
