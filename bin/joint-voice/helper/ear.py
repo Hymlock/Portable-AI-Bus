@@ -1,8 +1,9 @@
 """Listens to the microphone on this PC and prints one JSON line per event. Nothing is saved or sent anywhere.
 ready: the microphone gives sound blocks   silent: ten seconds of nothing but zeros, as from a blocked or muted microphone   sound: after that, there is sound after all
 start: speech began   again: speech went on after a short pause   words: the line so far, after a pause ('' for a cough)
+When a line gets longer than 50 seconds, its middle is left out of the words. ends: then, what was said last, on its own. piece: 15 seconds of such a line, every 5 seconds, so that nothing in it goes unseen
 n: counts every start and again; words carry the n they belong to, so late ones can be told apart. Any failure here ends the program, and with it the helper."""
-import argparse, collections, ctypes as C, json, os, pathlib, sys, queue, threading, time
+import argparse, collections, ctypes as C, inspect, json, os, pathlib, sys, queue, threading, time
 import numpy as np
 from ctypes import wintypes as W
 from faster_whisper import WhisperModel
@@ -19,8 +20,10 @@ threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=T
 names = ' and '.join(a['name'] for a in json.loads(pathlib.Path(args.config).read_text('utf-8'))['assistants'])
 own = pathlib.Path(args.models) # the folder of the model itself works too. Without tokenizer.json the library would fetch one from the internet
 model = WhisperModel(str(own) if all((own / n).is_file() for n in ('model.bin', 'config.json', 'tokenizer.json')) else args.model, device='cpu', compute_type='int8', cpu_threads=6, download_root=args.models, local_files_only=True)
-def hear(a):
-    s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, initial_prompt='A conversation with assistants called ' + names + '.'); return ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8)
+CAN_CAP = 'max_new_tokens' in inspect.signature(model.transcribe).parameters # older versions of the library can't
+def hear(a, **k): # waiting: since when the recognizer has been at it. The cap is far more than anybody says in that time: sometimes it repeats itself without end
+    if CAN_CAP: k['max_new_tokens'] = 30 + 8 * len(a) // R
+    waiting[0] = time.time(); s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, **k, initial_prompt='A conversation with assistants called ' + names + '.'); text = ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8); waiting[0] = None; return text
 hear(np.zeros(R, np.float32))
 
 def microphone():
@@ -52,19 +55,30 @@ def practice():
     for i in range(0, len(a) - N, N): time.sleep(max(0, t + i / R - time.time())); yield a[i:i + N]
     while True: time.sleep(N / R); yield np.zeros(N, np.float32) # quiet after the end, like a microphone
 
-jobs = queue.Queue()
+jobs = queue.Queue(); pieces = collections.deque(maxlen=12); LONG = 2500; HEAD = 500 # pieces: (line, number, frames). Only looked at when no words are waiting
+def understand(frames): # in parts of 15 to 25 seconds, parted where it is quietest: of 30 seconds or more at once, the recognizer left out most of the words
+    said = []
+    while len(frames) > 1250:
+        e = np.convolve([float((f ** 2).sum()) for f in frames[750:1000]], np.ones(10), 'valid'); cut = 755 + int(e.argmin()); said.append(hear(np.concatenate(frames[:cut]))); frames = frames[cut:]
+    return ' '.join(said + [hear(np.concatenate(frames))]).strip()
 def recognize():
     try: work()
     except BaseException as x: print('the recognizer failed:', type(x).__name__, file=sys.stderr, flush=True); os._exit(3)
 def work():
     while True:
-        v, frames = jobs.get()
-        while not jobs.empty(): v, frames = jobs.get() # only the newest line matters
-        waiting[0] = time.time()
-        text = ' '.join(hear(np.concatenate(frames[i:i + 2500])) for i in range(0, len(frames), 2500)).strip()
-        waiting[0] = None; say(only=v, ev='words', text=text)
+        job = jobs.get()
+        while not jobs.empty(): job = jobs.get() or job # only the newest line matters. None: there is a piece
+        if job:
+            v, frames, cut = job
+            if not cut: more = dict(text=understand(frames))
+            else: # understood apart, so that the two sides of the gap can't make up a sentence. With few words at the end, a cut one could be among them: then a second, shorter look has to agree
+                end = understand(frames[HEAD:]); more = dict(text=(understand(frames[:HEAD]) + ' ... ' + end).strip(' .'), ends=[end] + ([understand(frames[-1000:])] if len(end.split()) <= 12 else []))
+            say(only=v, ev='words', **more)
+        elif pieces: l, k, frames = pieces.popleft(); say(ev='piece', line=l, k=k, text=hear(np.concatenate(frames), temperature=0).strip()) # one try only: the library would otherwise repeat a doubtful one up to five times, and the next piece shows the same words again
+        if pieces and jobs.empty(): jobs.put(None)
 threading.Thread(target=recognize, daemon=True).start()
-before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250) # a second of lead-in keeps a short name before a pause
+def piece(frames): global k; pieces.append((lines, k, list(frames))); k += 1; jobs.put(None)
+lines = k = grown = 0; before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250) # a second of lead-in keeps a short name before a pause
 listening = False; zeros = 0 # None once there was any sound
 for f in practice() if args.file else microphone():
     if not listening: listening = True; say(ev='ready') # only now is it sure that the microphone works
@@ -78,11 +92,14 @@ for f in practice() if args.file else microphone():
     if waiting[0] and time.time() - waiting[0] > args.limit: print('the recognizer took too long', file=sys.stderr, flush=True); os._exit(4)
     if not talking:
         before.append(f); loud = loud + 1 if hot else 0
-        if loud >= 4: talking = True; asked = False; still = 0; line = list(before); before.clear(); say(True, ev='start')
+        if loud >= 4: talking = True; asked = False; still = 0; line = list(before); before.clear(); lines += 1; k = grown = 0; say(True, ev='start')
         continue
     line.append(f)
-    if len(line) > 2500: del line[500] # the first 10 s, where the name is, and the last 40 s. Otherwise, after minutes without a pause, understanding the line takes too long
+    if len(line) > LONG: # keep the first 10 s, where the name is, and the last 40 s. Otherwise, after minutes without a pause, understanding the line takes too long
+        if not grown: [piece(line[a:b]) for a, b in [(0, 500), (0, 750)] + [(a, a + 750) for a in range(250, 1751, 250)]]
+        elif grown % 250 == 0: piece(line[-750:])
+        grown += 1; del line[HEAD]
     still = 0 if hot else still + 1
     if hot and asked and still == 0: asked = False; say(True, ev='again')
-    if still * 20 >= args.quiet and not asked: asked = True; jobs.put((turn[0], list(line)))
+    if still * 20 >= args.quiet and not asked: asked = True; jobs.put((turn[0], list(line), grown > 0))
     if still * 20 >= 1500: talking = False; loud = 0; before.clear() # the line is over
