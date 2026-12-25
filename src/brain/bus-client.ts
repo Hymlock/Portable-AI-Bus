@@ -249,6 +249,8 @@ export function cliBusClient(options: CliBusOptions): BusClient {
       return parked;
     },
 
+    paused() { return durableMailbox.isHalted(); },
+
     loadRecovery(seat) { return durableMailbox.openRecoveryFor(seat); },
 
     // Both of these were IMPLEMENTED IN THE STORE AND NEVER WIRED HERE, which is why "seat

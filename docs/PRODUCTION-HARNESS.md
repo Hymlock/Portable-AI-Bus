@@ -61,7 +61,7 @@ A question to you works in the same way. The worker sends it to your chat assist
 | **The server ends** | **Nothing restarts it.** The workers can't listen any more and end after a while, and the supervisor waits. Run `bus-up.js` again. If the bus has a remote helper or seats of your own, start it the way the [operator guide](../OPERATOR.md#start-restart-end) describes for that. |
 | The computer restarts | Nothing starts by itself. The mailbox is still there. Start the bus as in the row above. |
 
-**A pause** (`halt`) closes no program itself. It makes the server refuse messages, claims and checks. A worker that is waiting for mail gets that refusal as well and may end. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. A turn that is running goes on, and a worker that has mail waiting or unfinished work may still ask its assistant once more. So a pause keeps new messages, claims and checks off the bus. It isn't an emergency stop.
+**A pause** (`halt`) closes no program itself. It makes the server refuse messages, claims and checks. A worker that is waiting for mail gets that refusal as well and may end. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. A turn that is running goes on, but no worker begins a new one before `resume`. So a pause keeps new messages, claims and checks off the bus. It isn't an emergency stop.
 
 ## What counts as what
 

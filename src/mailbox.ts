@@ -642,6 +642,11 @@ export class MailboxStore {
     });
   }
 
+  /** Is the bus paused? A look without the lock; a state that can't be read just now counts as running. */
+  async isHalted(): Promise<boolean> {
+    try { return (await this.readJson<MailboxState>(this.paths.statePath)).halted === true; } catch { return false; }
+  }
+
   async registerAgents(agents: string[], requireRunning = false): Promise<MailboxState> {
     return this.withLock(async () => {
       const state = await this.loadStateUnsafe();
@@ -1016,7 +1021,7 @@ export class MailboxStore {
           throw new AlreadyReadError(seq, agent);
         }
         if (message.read || message.supersededBy !== undefined) {
-          throw new Error(`message #${seq} is no longer current unread mail for ${agent}`);
+          throw new MailWithdrawnError(seq, agent);
         }
         return message;
       });
@@ -1235,7 +1240,9 @@ export class MailboxStore {
 
   async openRecoveryFor(agent: string): Promise<RecoveryCheckpoint | undefined> {
     this.assertAgent(agent, 'agent');
-    return (await this.allMessages()).flatMap((message) => message.recoveryCheckpoints ?? [])
+    // Work whose task was taken back is not resumed: `recallAssignment` refuses it as well.
+    return (await this.allMessages()).filter((message) => message.supersededBy === undefined)
+      .flatMap((message) => message.recoveryCheckpoints ?? [])
       .filter((item) => item.seat === agent && item.status === 'open')
       .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt)).at(-1);
   }
@@ -4038,6 +4045,15 @@ export class AlreadyReadError extends Error {
   constructor(readonly seq: number, agent: string) {
     super(`message #${seq} is no longer current unread mail for ${agent}: ${agent} has already read it`);
     this.name = 'AlreadyReadError';
+  }
+}
+
+/** The message was taken back, set aside or expired after the seat had begun with it. */
+export class MailWithdrawnError extends Error {
+  readonly code = 'mail_withdrawn';
+  constructor(readonly seq: number, agent: string) {
+    super(`message #${seq} is no longer current unread mail for ${agent}`);
+    this.name = 'MailWithdrawnError';
   }
 }
 

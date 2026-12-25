@@ -28,6 +28,8 @@ export type BusClient = {
   acknowledge?(seat: string, seqs: number[]): Promise<BrainMessage[]>;
   /** Move one poison message out of delivery while retaining its durable record. */
   park?(seat: string, seq: number, reason: string): Promise<unknown>;
+  /** Is the bus paused? Then a worker begins no new turn, because the bus would refuse its results. */
+  paused?(): Promise<boolean>;
   loadRecovery?(seat: string): Promise<RecoveryCheckpoint | undefined>;
   /**
    * Item 10. Recall the assignment a checkpoint is FOR, from its source message.
@@ -63,6 +65,11 @@ export type RunnerOptions = {
   listenSeconds?: number;
   /** Stop after N wakes. For tests only — production runs unbounded. */
   maxWakes?: number;
+  /**
+   * Turns in a row that a worker may take without new mail to go on with unfinished work. After that it
+   * waits for a message. Each turn costs credit, and "I'm waiting for an answer" is unfinished work too.
+   */
+  maxQuietTurns?: number;
   /** Failed deliveries allowed for one message before it is parked. */
   maxMessageAttempts?: number;
   /** Delay between continuation wakes while an external claim remains blocked. */
@@ -155,6 +162,29 @@ async function reportParked(
     log('parked-report-failed', { seat, seq: message.seq, error: error instanceof Error ? error.message : String(error) });
   }
 }
+
+/** The worker stops asking its assistant and waits for mail. Whoever gave out the work hears that once. */
+async function reportWaiting(
+  bus: BusClient, seat: string, work: BrainMessage | undefined, turns: number, note: string | undefined,
+  log: (event: string, data?: Record<string, unknown>) => void
+): Promise<void> {
+  if (!work || work.from === seat || COURTESY_SEND_KINDS.has(String(work.kind ?? '').toLowerCase())) return;
+  try {
+    const sent = await bus.tools(seat).send({
+      to: work.from,
+      kind: 'note',
+      subject: `WAITING: #${work.seq} ${work.subject}`.slice(0, 200),
+      body: `${seat} hasn't finished message #${work.seq}. It took ${turns} more ${turns === 1 ? 'turn' : 'turns'} without new mail and now waits, so that it doesn't use up credit.\n`
+        + `Its last note: ${(note ?? 'none').slice(0, 600)}\n`
+        + `To let it go on, send ${seat} a message with the answer it needs, or tell it to continue or to stop.`,
+      preserveBaton: true
+    }) as { refused?: unknown } | undefined;
+    if (sent?.refused) log('waiting-report-failed', { seat, seq: work.seq, to: work.from, error: `refused: ${String(sent.refused)}` });
+  } catch (error) {
+    log('waiting-report-failed', { seat, seq: work.seq, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+const DEFAULT_MAX_QUIET_TURNS = 10;
 const DEFAULT_MAX_MESSAGE_ATTEMPTS = 3;
 const DEFAULT_MAX_BLOCKED_ATTEMPTS = 3;
 const DEFAULT_PROVIDER_STALL_MS = 30_000;
@@ -167,6 +197,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     budgetPerWake = DEFAULT_BUDGET,
     listenSeconds = DEFAULT_LISTEN_SECONDS,
     maxWakes,
+    maxQuietTurns = DEFAULT_MAX_QUIET_TURNS,
     maxMessageAttempts = DEFAULT_MAX_MESSAGE_ATTEMPTS,
     maxBlockedAttempts = DEFAULT_MAX_BLOCKED_ATTEMPTS,
     blockedBackoffMs = 30_000,
@@ -180,6 +211,9 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     log = () => {},
     stopSignal
   } = options;
+  if (!Number.isSafeInteger(maxQuietTurns) || maxQuietTurns < 1) {
+    throw new Error('maxQuietTurns must be a positive integer');
+  }
   if (!Number.isSafeInteger(maxMessageAttempts) || maxMessageAttempts < 1) {
     throw new Error('maxMessageAttempts must be a positive integer');
   }
@@ -196,14 +230,30 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     ackKinds.includes(String((message as { kind?: unknown }).kind ?? '').trim().toLowerCase());
   const transactional = typeof bus.peek === 'function' && typeof bus.acknowledge === 'function';
   const receive = (target: string) => transactional ? bus.peek!(target) : bus.read(target);
+  /** Tasks that were taken back or corrected while this worker was busy with them. */
+  const withdrawn = new Set<number>();
   const commit = async (target: string, seqs: number[]) => {
     if (!transactional) return [];
-    try {
+    for (let attempt = 1; ; attempt += 1) try {
       return await bus.acknowledge!(target, seqs);
     } catch (error) {
+      const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
+      // It isn't unread mail any more, so nothing would do it again. The correction waits in the inbox,
+      // and ending here would keep the worker from it.
+      if (seqs.length === 1 && code === 'mail_withdrawn') {
+        withdrawn.add(seqs[0]);
+        log('wake-mail-withdrawn', { seat: target, seqs });
+        return [];
+      }
+      // The work is done. A short break in the connection must not make a restarted worker do it again.
+      if (code !== 'already_read' && !(typeof status === 'number' && status >= 400 && status < 500) && attempt < 3 && !stopped) {
+        log('acknowledge-retry', { seat: target, seqs, attempt, error: (error as Error)?.message ?? String(error) });
+        await sleep(2_000);
+        continue;
+      }
       // The assistant's own program may have read its inbox during the work. The work is done, so the
       // worker goes on. Ending here would do the same task again after the restart. Only for one
-      // message, and only for this reason: mail that was taken back or set aside is still an error.
+      // message.
       if (seqs.length !== 1 || (error as { code?: unknown })?.code !== 'already_read') throw error;
       log('wake-mail-already-read', { seat: target, seqs });
       return [];
@@ -267,6 +317,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
    * Without it, a long task can only ever advance when someone happens to send mail.
    */
   let hasOpenWork = false;
+  let quietTurns = 0;
+  let quietFailures = 0;
+  /** The task that the open work belongs to, and whether its sender knows that this worker waits. */
+  let work: BrainMessage | undefined;
+  const toldWaiting = new Set<number>();
   /** The last unfinished wake's own description of what the next wake must continue. */
   let openWork: string | undefined;
   let recovery = await bus.loadRecovery?.(seat);
@@ -351,6 +406,14 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         break;
       }
 
+      // A turn during a pause costs credit, and the bus refuses everything that comes out of it.
+      if (await bus.paused?.()) {
+        log('bus-paused-waiting', { seat });
+        while (!stopped && await bus.paused!()) await sleep(2_000);
+        if (stopped) break;
+        log('bus-running-again', { seat });
+      }
+
       // Drain BEFORE deciding to wait. `listen` returns instantly while mail is unread and only
       // holds a lease while genuinely blocked, so a loop that listens without draining spins and
       // leaves the seat unattended while reporting success. That is a real failure this project
@@ -362,7 +425,13 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       if (transactional && messages.length > 1) messages = messages.slice(0, 1);
 
       if (messages.length === 0 && reason !== 'startup' && !hasOpenWork) {
-        const outcome = await bus.listen(seat, listenSeconds, 0, stopping.signal);
+        let outcome: 'mail' | 'timeout';
+        try {
+          outcome = await bus.listen(seat, listenSeconds, 0, stopping.signal);
+        } catch (error) {
+          if (stopped || !await bus.paused?.()) throw error;
+          continue;   // The pause ended the waiting, not a fault.
+        }
         if (stopped) break;
         reason = outcome === 'mail' ? 'mail' : 'timeout';
         if (outcome === 'mail') {
@@ -451,6 +520,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         incoming.seq !== recovery.workId
       );
       const workId = handoffLeavesInheritedWork ? recovery!.workId : (incoming?.seq ?? recovery?.workId);
+      if (incoming && !handoffLeavesInheritedWork) work = incoming;
       if (incoming && bus.openRecovery && !handoffLeavesInheritedWork) {
         recovery = await openRecoverySurvivably(bus, seat, incoming.seq, openWork ?? incoming.subject, recovery, log);
       }
@@ -667,6 +737,8 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // the brain says it obtained a usable plan. Legacy BusClient implementations without the
       // peek/acknowledge pair retain their historical destructive-read behaviour.
       let blockedEscalated = false;
+      /** Set aside means that nobody works on it now, so there is nothing to go on with either. */
+      let setAside = false;
       let settledCount = 0;
       if (messages.length > 0 && result.retainMessages !== true) {
         await commit(seat, messages.map((message) => message.seq));
@@ -722,6 +794,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
             summary.parkedMessages += 1;
             // A second delivery of the same message must not send the same report again.
             if (!parked?.alreadyParked) await reportParked(bus, seat, message, attempts, parkReason, log);
+            setAside = true;
             if (workId === message.seq) recovery = undefined;
             log('message-parked', {
               seat,
@@ -746,17 +819,35 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // `done: false, capped: true` - honest unfinished work, and refusing to continue it
       // stranded a seat whose own note read "Audit is open". The runner's own budget breach is
       // the dangerous one, and it is already excluded because that path sets `done: true`.
-      hasOpenWork = result.done === false && !result.exhausted && !blockedEscalated;
+      const takenBack = messages.some((message) => withdrawn.delete(message.seq));
+      if (takenBack) {
+        if (workId) await bus.closeRecovery?.(seat, workId, 'the task was taken back or corrected');
+        recovery = undefined;
+      }
+      hasOpenWork = result.done === false && !result.exhausted && !blockedEscalated && !setAside && !takenBack;
+      if (messages.length > 0) {
+        quietTurns = 0;
+        quietFailures = 0;
+      } else {
+        quietTurns += 1;
+        quietFailures = result.retainMessages || result.blocked ? quietFailures + 1 : 0;
+      }
+      // Unfinished work gets more turns, but not without an end: only a message can help a worker that
+      // waits for an answer, for a file or for the bus. The checkpoint stays open.
+      const waitsForMail = hasOpenWork && (quietTurns >= maxQuietTurns || quietFailures >= maxMessageAttempts);
+      if (waitsForMail) hasOpenWork = false;
       // Item 8: `done` used to close recovery. Seats emit done:true after an
       // acknowledgement because the prompt taught "done ends this wake". The
       // checkpoint then vanished and the next idle-skip dropped the assignment.
       // A courtesy-only wake ends (do not spin) but the task stays open.
       const courtesyOnly = sentAnything && !sentCompleting;
       const keepUnfinished =
-        courtesyOnly &&
+        (waitsForMail || courtesyOnly) &&
         !result.exhausted &&
         !result.broken &&
-        !blockedEscalated;
+        !blockedEscalated &&
+        !setAside &&
+        !takenBack;
       if (hasOpenWork || keepUnfinished) {
         const nextOpenWork = result.note?.trim();
         // A later partial step may omit its note. Retain the last useful summary rather than
@@ -766,7 +857,14 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
           recovery = await openRecoverySurvivably(bus, seat, workId, openWork ?? 'unfinished', recovery, log);
         }
         if (keepUnfinished && !hasOpenWork) {
-          log('recovery-kept-open', { seat, workId, reason: 'courtesy-only-send', note: openWork });
+          log('recovery-kept-open', { seat, workId, reason: waitsForMail ? 'waits-for-mail' : 'courtesy-only-send', note: openWork });
+        }
+        if (waitsForMail) {
+          log('quiet-turn-limit', { seat, workId, turns: quietTurns, failures: quietFailures, note: openWork });
+          if (work && !toldWaiting.has(work.seq)) {
+            toldWaiting.add(work.seq);
+            await reportWaiting(bus, seat, work, quietTurns, openWork, log);
+          }
         }
       } else {
         // Completion closes the continuation. Exhaustion and broken retain the durable
@@ -777,7 +875,8 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
           result.retainMessages !== true &&
           !result.exhausted &&
           !result.broken &&
-          !blockedEscalated
+          !blockedEscalated &&
+          !takenBack
         ) {
           await bus.closeRecovery?.(seat, workId, result.done ? 'done' : 'settled');
           recovery = undefined;
@@ -806,7 +905,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // Retained mail makes listen return immediately, so a blocked claim needs its own wake
       // boundary delay. Without it, each continuation asks the provider again at full speed
       // while another seat legitimately holds the path.
-      if (result.blocked && !blockedEscalated && blockedBackoffMs > 0 && !stopped) {
+      if (result.blocked && !blockedEscalated && !waitsForMail && blockedBackoffMs > 0 && !stopped) {
         log('wake-blocked-backoff', { seat, milliseconds: blockedBackoffMs, note: result.note });
         await sleep(blockedBackoffMs);
       }

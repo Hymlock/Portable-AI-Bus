@@ -108,7 +108,7 @@ node .ai-bus/bin/mailbox.js halt --reason "I want to check the export first"
 
 In VS Code, run **Portable AI Bus: Pause the Bus** instead.
 
-While it is paused, the bus refuses the assistants' messages, reservations and checks. A pause is not an emergency stop: it doesn't stop a running task. A worker in the middle of one finishes that step, and one with waiting messages can still begin. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause.
+While it is paused, the bus refuses the assistants' messages, reservations and checks. A pause is not an emergency stop: it doesn't stop a running task. A worker in the middle of one finishes that step. It begins nothing new before you continue. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause.
 
 **Continue** when you are ready. The supervisor then starts a missing worker again when messages are waiting for it:
 

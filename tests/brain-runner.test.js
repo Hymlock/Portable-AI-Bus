@@ -916,6 +916,8 @@ test('mail that the assistant itself marked as read does not end the worker', as
   const summary = await runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, log: (event) => events.push(event), brain: { name: 'curious', async takeTurn() { return { done: true }; } } });
   assert.equal(summary.stoppedBy, 'maxWakes');
   assert.ok(events.includes('wake-mail-already-read'));
-  code = undefined;   // taken back or set aside during the work: that is not the same
-  await assert.rejects(runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
+  code = 'mail_withdrawn';   // taken back or set aside during the work: the worker goes on to the next message
+  assert.equal((await runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, brain: { name: 'curious', async takeTurn() { return { done: true }; } } })).stoppedBy, 'maxWakes');
+  code = undefined;   // any other refusal is a fault
+  await assert.rejects(runBrain({ seat: 'codex', bus: fixture.client, maxWakes: 1, sleep: async () => {}, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
 });
