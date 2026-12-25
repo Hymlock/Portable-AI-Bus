@@ -1066,3 +1066,30 @@ test('ITEM 18 RACE: acknowledge and superseding-send have only two legal outcome
   // observed outcome is one of the two legal ones, with consistent persisted state.
 });
 
+
+test('operation send resumes lost durable receipt, archive and exact replay; conflicts and damaged store hold',async()=>{
+ const input={from:'claude',to:'codex',kind:'note',subject:'Operation fixture',body:'Exact canonical payload.',preserveBaton:true,operationId:'fixture:send:1'};
+ const baton=(await store.snapshot()).baton;
+ const interrupted=new MailboxStore(root,{renameFile:async(src,dst)=>{if(dst.endsWith('.done.json'))throw new Error('fixture lost receipt');return fs.rename(src,dst);}});
+ await assert.rejects(interrupted.send(input),/fixture lost receipt/);
+ const recovered=await store.send(input);assert.equal(recovered.seq,1);
+ assert.equal((await store.inbox('codex')).length,1);assert.deepEqual((await store.snapshot()).baton,baton);
+ assert.equal((await store.send(input)).seq,1);
+ await assert.rejects(store.send({...input,body:'different content'}),/send_operation_conflict/);
+ await assert.rejects(store.send({...input,from:'grok'}),/send_operation_conflict/);
+ await assert.rejects(store.send({...input,preserveBaton:false}),/operation_requires_preserve_baton/);
+ const inbox=path.join(root,'.ai-bus','runtime','mailbox','inbox');
+ const duplicate=path.join(inbox,'000002-claude-to-codex.json');await fs.writeFile(duplicate,JSON.stringify({...recovered,seq:2}));
+ await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.unlink(duplicate);
+ const dir=path.join(root,'.ai-bus','runtime','mailbox','send-operations'),moved=dir+'-fixture';
+ await fs.rename(dir,moved);await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.rename(moved,dir);
+ const done=(await fs.readdir(dir)).find(n=>n.endsWith('.done.json')),donePath=path.join(dir,done),doneBytes=await fs.readFile(donePath);
+ await fs.writeFile(donePath,'{broken');await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.writeFile(donePath,doneBytes);
+ await store.read('codex',true);await store.configureRetention({keepRecent:0,minAgeHours:0,pinnedAllowance:0});
+ await store.archive();const archived=await store.show(1);assert.ok(archived.archivedIn);
+ assert.equal((await store.send(input)).seq,1);assert.equal((await store.inbox('codex')).length,0);
+ const archive=path.join(root,'.ai-bus','runtime','mailbox','archive'),index=path.join(archive,archived.archivedIn.replace('.ndjson','.index.json')),indexBytes=await fs.readFile(index);
+ await fs.writeFile(index,'{}');await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.writeFile(index,indexBytes);
+ const movedArchive=archive+'-fixture';await fs.rename(archive,movedArchive);await assert.rejects(store.send(input),/send_outcome_unknown/);await fs.rename(movedArchive,archive);
+ assert.equal((await store.send(input)).seq,1);
+});

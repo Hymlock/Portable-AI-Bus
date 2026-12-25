@@ -420,6 +420,7 @@ export class HarnessServer {
             // dropped on the HTTP path - which is the only path agents actually use.
             keepBaton: { type: 'boolean', description: 'Explicitly assign the sender (true) or recipient (false).' },
             preserveBaton: { type: 'boolean', description: 'True sends without changing the existing baton holder, since or reason (including unheld). Cannot be combined with keepBaton.' },
+              operationId:{type:'string',description:'Optional stable exact operation number; requires preserveBaton and no supersession.'},
             // Item 18, audit finding - and it is the SAME defect the keepBaton note above
             // records, made twice. `supersedes` reached only MailboxStore.send, so the
             // atomic superseding send was unreachable from the HTTP path, which is the only
@@ -789,6 +790,7 @@ export class HarnessServer {
           kind: optionalString(input.kind, 100) || 'note',
           subject: requireString(input.subject, 'subject', 1_000),
           body: requireString(input.body, 'body', 256 * 1024),
+            ...(input.operationId===undefined?{}:{operationId:requireString(input.operationId,'operationId',128)}),
           // Forwarded, not defaulted: `undefined` must reach the store so its own
           // "an ack keeps the baton" rule still decides. Coercing to false here would
           // silently undo that.

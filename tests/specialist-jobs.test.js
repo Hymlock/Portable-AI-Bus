@@ -177,3 +177,18 @@ test('shared independence excludes every indexed maker, including former maker, 
  fs.writeFileSync(path.join(dir,'work-999.job.json'),JSON.stringify({id:'job-a'}));
  await assert.rejects(f.bus.assertIndependentReviewer(job.workId,'reviewer'),/message #999 does not exist/);
 });
+
+test('specialist hire, handoff and replacement resume lost local send receipt without duplicate mail',async t=>{
+ const f=await fixture(t),bus=f.jobs.bus,send=bus.send.bind(bus);
+ let failure=true;bus.send=async i=>{const m=await send(i);if(failure){failure=false;throw new Error('fixture lost job receipt');}return m;};
+ await assert.rejects(f.jobs.hire(f.hire),/fixture lost job receipt/);
+ const first=await f.jobs.hire(f.hire);assert.equal((await f.bus.inbox('host')).length,1);
+ assert.equal((await f.jobs.hire(f.hire)).workId,first.workId);
+ failure=true;await assert.rejects(f.jobs.handoff('job-a','host','clip.txt',f.artifactSha),/fixture lost job receipt/);
+ const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha,['reviewer']);assert.equal(d.reviewer,'lead');assert.equal((await f.bus.inbox('lead')).length,1);
+ failure=true;await assert.rejects(f.jobs.reassign('job-a','reviewer',true),/fixture lost job receipt/);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'lead'}),/review_reassignment_indeterminate_reconcile/);
+ const replacement=await f.jobs.reassign('job-a','reviewer',true);assert.equal(replacement.reviewer,'reviewer');assert.equal((await f.bus.inbox('reviewer')).length,1);
+ assert.equal((await f.jobs.reassign('job-a','reviewer',true)).reviewRequest,replacement.reviewRequest);
+ assert.equal((await f.jobs.review(f.report)).status,'settled');
+});
