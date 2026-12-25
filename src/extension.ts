@@ -742,7 +742,7 @@ async function explainStart(root: string, installed: boolean) {
     { timeout: 3000, windowsHide: true, cwd: process.execPath.substring(0, process.execPath.lastIndexOf(path.sep)) },
     (error, stdout) => resolve(error ? '' : stdout.trim())));
   const advice = nodeAdvice(version);
-  const message = prefix + advice || (active ? 'A worker checked in recently.' : 'This command did not start any assistants.');
+  const message = prefix + (advice || (active ? 'A worker checked in recently.' : 'This command did not start any assistants.'));
   const note = message + (!active && !advice ? ' Ask your assistant to start the bus in this project.' : '');
   if (active || advice) void vscode.window.showInformationMessage(note);
   else void vscode.window.showInformationMessage(note, 'Copy the Request').then(choice => {

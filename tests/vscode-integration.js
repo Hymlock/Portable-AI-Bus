@@ -40,6 +40,8 @@ async function run() {
   const { fromVscodeStream } = require('../dist/vscode-lm-worker');
   const stream = fromVscodeStream((async function* () { yield {}; yield new vscode.LanguageModelTextPart('kept'); })());
   assert.deepEqual((await stream.next()).value, { type: 'text', text: 'kept' });
+  const startup = await fs.readFile(path.join(__dirname, '../scripts/bus-up.js'), 'utf8');
+  assert.match(startup, /inside VS Code, it ends when you close that window/);
   const contributions = require('../package.json').contributes;
   assert.ok(!contributions.chatParticipants[0].isSticky);
   assert.ok(contributions.commands.some(c => c.command === 'portableAiBus.mailboxStatus'));
