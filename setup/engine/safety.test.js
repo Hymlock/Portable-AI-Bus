@@ -46,6 +46,19 @@ test('new Node is used immediately with the roaming npm prefix',async t=>{
     return {code:0};
   };
   assert.deepEqual((await api.install(['node','claude'],o)).map(r=>r.status),['installed','installed']);
+  const removed=[];
+  o.run=async(cmd,args)=>{
+    if(cmd==='winget.exe'){
+      removed.push('node');delete paths['node.exe'];
+    }else{
+      removed.push('claude');
+      fs.unlinkSync(path.join(o.stateDir,'npm/claude.cmd'));
+    }
+    return {code:0};
+  };
+  assert.deepEqual((await api.uninstall(['node','claude'],o)).map(r=>r.status),['removed','removed']);
+  assert.deepEqual(removed,['claude','node']);
+  assert.deepEqual(api.ours(o),[]);
 });
 const sha256=crypto.createHash('sha256').update('abc').digest('hex');
 const page='https://huggingface.co/org/name',url=page+'/resolve/'+'a'.repeat(40)+'/test.safetensors';
@@ -121,4 +134,21 @@ test('old Node is not replaced and a corrupt fallback MSI is never run',async t=
   assert.equal((await api.install(['node'],o))[0].status,'failed');
   assert.equal(downloads,1);
   assert.equal(commands,0);
+});
+test('cancelled voice setup can be removed without taking personal data',async t=>{
+  const o=fixture(t),c=new AbortController();
+  o.signal=c.signal;
+  o.inventory.paths['python.exe']={version:'3.12.0',path:__filename};
+  o.run=async()=>{
+    file(path.join(o.stateDir,'voice/Scripts/python.exe'));
+    c.abort();
+    return {code:0};
+  };
+  assert.deepEqual((await api.install(['voice','git'],o)).map(r=>r.status),['skipped','skipped']);
+  assert.deepEqual(api.ours(o),['voice']);
+  const user=file(path.join(o.stateDir,'voice/new-user-file.txt'));
+  delete o.signal;
+  assert.equal((await api.uninstall(['voice'],o))[0].status,'removed');
+  assert.equal(fs.readFileSync(user,'utf8'),'fixture');
+  assert.deepEqual(api.ours(o),[]);
 });

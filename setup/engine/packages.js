@@ -23,8 +23,13 @@ async function nodeMsi(pc,o,remove,progress){
   if(!msi[arch])fail('Open the official page for this computer.');
   const [bytes,sha256]=msi[arch],to='node-v22.24.0-'+arch+'.msi',url='https://nodejs.org/dist/v22.24.0/'+to;
   const root=directory(path.join(folder(o),'cache'));
-  await download({bytes,sha256,to,url},root,o,n=>progress(n,bytes));
-  await invoke(pc,o,system(pc,'msiexec.exe'),[remove?'/x':'/i',path.join(root,to),'/passive','/norestart'],{},[0,3010]);
+  const fresh=await download({bytes,sha256,to,url},root,o,n=>progress(n,bytes));
+  const msiFile=path.join(root,to);
+  try{
+    await invoke(pc,o,system(pc,'msiexec.exe'),[remove?'/x':'/i',msiFile,'/passive','/norestart'],{},[0,3010]);
+  }finally{
+    if(fresh&&await require('./downloads').checkedFile(msiFile,bytes,sha256))fs.unlinkSync(msiFile);
+  }
 }
 function npmPath(pc){return path.join(pc.runtime.env.APPDATA,'npm')}
 async function change(id,pc,o,remove,progress,method){

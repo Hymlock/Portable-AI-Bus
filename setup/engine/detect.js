@@ -140,4 +140,3 @@ async function detect(o={}) {
   return result;
 }
 module.exports={detect,run,isFile,json};
-
