@@ -81,7 +81,7 @@ const P = [
       const done = new Map((S.report?.items ?? []).map((r) => [r.name.toLowerCase(), r]));
       const st = (id) => done.get(nameOf(id).toLowerCase());
       const some = done.size > 0;
-      return `<h1>${some ? 'Your assistant is installing' : 'Waiting for your assistant'}</h1><p>${some ? 'Setup follows along here. When the last tool is done, it checks each one and shows you how to start the bus.' : 'Paste the text into your assistant and say yes to its plan. This page moves on by itself.'}</p><ul class="jobs">${S.jobs.map((x) => { const r = st(x); return `<li class="${r ? '' : 'wait'}"><span class="ok">${r?.status === 'installed' ? '✓' : ''}</span><span>${esc(nameOf(x))}</span><span class="${r?.status === 'failed' ? 'warn' : 'dim'}">${r ? { installed: 'Installed', skipped: 'Skipped', failed: 'Failed' }[r.status] : 'Waiting'}</span></li>`; }).join('')}</ul><div class="note" style="margin-top:18px"><b>How setup knows</b><br>The text asks your assistant to write each result into a small file that setup reads. Setup then looks for each tool itself, so it doesn't only take the assistant's word for it.</div><div class="note" style="margin-top:12px"><b>Lost the text?</b><br>Show it again here, or open the copy that setup saved in your Documents folder: <b>Portable AI Bus instructions.txt</b>. Pasting it a second time is safe, because your assistant keeps what is already installed.<p style="margin:10px 0 0">${btn('text', 'Show the text again')}</p></div><p class="dim">You can close this window. Your assistant carries on, and setup continues here when you open it again.</p>`;
+      return `<h1>${some ? 'Your assistant is installing' : 'Waiting for your assistant'}</h1><p>${some ? 'Setup follows along here. When the last tool is done, it checks each one and shows you how to start the bus.' : 'Paste the text into your assistant and say yes to its plan. This page moves on by itself.'}</p><ul class="jobs">${S.jobs.map((x) => { const r = st(x); return `<li class="${r ? '' : 'wait'}"><span class="ok">${r?.status === 'installed' ? '✓' : ''}</span><span>${esc(nameOf(x))}</span><span class="${r?.status === 'failed' ? 'warn' : 'dim'}">${r ? { installed: 'Installed', skipped: 'Skipped', failed: 'Failed' }[r.status] : x === 'bus' ? 'Setup adds it at the end' : 'Waiting'}</span></li>`; }).join('')}</ul><div class="note" style="margin-top:18px"><b>How setup knows</b><br>The text asks your assistant to write each result into a small file that setup reads. Setup then looks for each tool itself, so it doesn't only take the assistant's word for it.</div><div class="note" style="margin-top:12px"><b>Lost the text?</b><br>Show it again here, or open the copy that setup saved in your Documents folder: <b>Portable AI Bus instructions.txt</b>. Pasting it a second time is safe, because your assistant keeps what is already installed.<p style="margin:10px 0 0">${btn('text', 'Show the text again')}</p></div><p class="dim">You can close this window. Your assistant carries on, and setup continues here when you open it again.</p>`;
     }
     if (S.results) {
       const bad = S.results.filter((r) => r.status !== 'installed' && r.status !== 'already');
@@ -210,17 +210,18 @@ async function check() {
   S.by = true; S.asst = false; await call('handBack');
   await finish(seen.map((r) => ({ ...r, status: r.status === 'installed' || r.status === 'already' ? 'installed' : 'failed', reason: r.reason ?? 'Your assistant didn\'t install it, or setup can\'t find it.' })));
 }
+const tools = () => picks().filter((i) => !i.own && !i.use && i.id !== 'bus');
 const brief = () => {
-  const l = picks().filter((i) => !i.own && !i.use), uses = ['pic', 'vid', 'snd'].filter(on);
-  return `Please set up the Portable AI Bus on this computer for me.
+  const l = tools(), uses = ['pic', 'vid', 'snd'].filter(on);
+  return `Please install the tools below on this computer for me. I want to use them with the Portable AI Bus.
 
 Before you install anything:
-1. Read the install guide: ${HOMEPAGE}
+1. If you want to know what the bus is, read ${HOMEPAGE}. Don't install the bus itself and don't open its setup program: the setup window is already open and adds the bus when you are finished.
 2. Look at how this computer is organized: the system, graphics card, free space on each drive, and which of the tools below are already here. Keep what works. Don't install a second copy.
 3. Show me a short plan with the folders you will use and the space it needs. Wait for my yes.
 
 What I want:
-${l.map((i) => `- ${i.n}${i.id === 'bus' ? ` (from ${HOMEPAGE}), in ${S.bus} unless another folder fits better` : i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}
+${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}
 
 Rules:
 - Use only official download pages.
@@ -232,7 +233,10 @@ Rules:
 - At the end, check that each tool starts, write "finished" as the last line of that file, and tell me to go back to the setup window.`;
 };
 function textDialog() {
-  const again = S.asst, text = again ? S.text : brief();
+  const again = S.asst;
+  // Nothing left for an assistant to do: the next page installs the bus.
+  if (!again && !tools().length && !on('other')) { S.step = 3; draw(1); return; }
+  const text = again ? S.text : brief();
   $('#dlg').innerHTML = `<h2 id="dh">Text for your own assistant</h2><p style="margin-top:8px">Paste this into the AI assistant on your computer. It lists what you ticked and tells the assistant to wait for your yes before it installs. After you copy it and close this text, setup shows each install and its status. Setup also saves a copy in your Documents folder.</p><textarea id="txt" readonly aria-label="Text for your assistant"></textarea><div class="acts"><span id="cp" role="status" class="ok"></span><button id="dno">Close</button><button id="dyes" class="go">Copy text</button><button id="dnext" class="go" hidden>Close and continue</button></div>`;
   $('#txt').value = text;
   const onward = async () => {

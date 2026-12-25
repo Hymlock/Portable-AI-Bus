@@ -154,18 +154,16 @@ const ACTIONS = {
     return copy;
   },
   report: () => engine.readReport(fs.existsSync(REPORT) ? fs.readFileSync(REPORT, 'utf8').slice(0, 200_000) : ''),
-  async verify(ids) {
-    const list = [...await engine.verify(ids.filter((id) => id !== 'bus'), { modelDir: read().waiting?.modelDir, busDir: read().waiting?.bus })], { waiting } = read();
-    if (ids.includes('bus')) {
-      // The report only says where to look. The bus counts when its programs are really there.
-      const said = ACTIONS.report().items.filter((item) => /portable ai bus/i.test(item.name)).map((item) => item.path);
-      const at = [...said, waiting?.bus].find((dir) => dir && ['scripts/bus-up.js', 'dist/harness.js', 'node_modules'].every((f) => fs.existsSync(path.join(dir, f))));
-      if (at) save({ bus: path.resolve(at) });
-      list.push({ id: 'bus', status: at ? 'installed' : 'missing', path: at });
-    }
+  /** Looks for each tool itself. The bus is always placed by setup, so that its window, Start menu entry and uninstaller are there too. */
+  verify: (ids) => alone(async () => {
+    const { waiting } = read(), list = await engine.verify(ids.filter((id) => id !== 'bus'), { modelDir: waiting?.modelDir, busDir: waiting?.bus });
     found = await engine.detect();
+    if (ids.includes('bus')) {
+      if (!found.have.node) list.push({ id: 'bus', status: 'skipped', reason: 'The bus needs Node.js, which is missing. Install Node.js, then try again.' });
+      else try { await placeBus(waiting.bus, waiting.icon); list.push({ id: 'bus', status: 'installed' }); } catch (error) { list.push({ id: 'bus', status: 'failed', reason: error.message }); }
+    }
     return list;
-  },
+  }),
   handBack: () => { save({ waiting: null }); },
 
   // ---------- the small window and the projects ----------
