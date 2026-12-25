@@ -17,6 +17,7 @@ const BASE = 'd5b7d54';
 const SCRIPTS = ['bus-up.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js'];
 const FILES = [
   ['bin/tool-catalog.js', 'tool-catalog.js'],
+  ['bin/joint-voice.js', 'joint-voice.js'],
   ['templates/tool-catalog.json', 'tool-catalog.defaults.json'],
   ['dist/mailbox.js', 'mailbox.js'],
   ['dist/evidence.js', 'evidence.js'],

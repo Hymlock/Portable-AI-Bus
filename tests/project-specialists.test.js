@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const hash=x=>require('node:crypto').createHash('sha256').update(x).digest('hex');
+require('./helpers/require-fresh-dist')();
 const {ProjectSpecialists}=require('../dist/project-specialists');
 const {EvidenceStore}=require('../dist/evidence');
 function fixture(t){

@@ -137,6 +137,7 @@ function bootstrapCoordinationRoot(repo, root) {
   // providers, templates, docs and guides, which are installation assets rather than runtime.
   const sources = [
     [path.join(repo, 'bin', 'tool-catalog.js'), path.join(busDir, 'bin', 'tool-catalog.js')],
+    [path.join(repo, 'bin', 'joint-voice.js'), path.join(busDir, 'bin', 'joint-voice.js')],
     [path.join(repo, 'templates', 'tool-catalog.json'), path.join(busDir, 'bin', 'tool-catalog.defaults.json')],
     [capabilitySource, capabilityDestination],
       [path.join(repo, 'dist', 'mailbox.js'), path.join(busDir, 'bin', 'mailbox.js')],

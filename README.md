@@ -328,6 +328,9 @@ Allowlist: workspace `.ai-bus/capabilities.json` (templated from `templates/capa
 - Default template grants every registered seat `bus.doctor`, `git.status`, and the complete
   Dev Kit workflow: `skse.doctor`, `skse.configure`, `skse.build`, `skse.test`,
   `skse.validate-artifacts`, and the bounded `skse.search.plugin-entrypoint`.
+- Optional **joint voice** (Windows): hear several voice assistants one at a time, each in its
+  own voice. Off by default, and `joint-voice.on` is granted to no seat. See
+  `docs/JOINT-VOICE.md`.
 
 ```bash
 node .ai-bus/bin/capabilities.js list --root <workspace>

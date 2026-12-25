@@ -1,4 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+require('./helpers/require-fresh-dist')();
 const {RewardAccounts}=require('../dist/reward-accounts');
 const {MailboxStore}=require('../dist/mailbox');
 const {ProjectSpecialists}=require('../dist/project-specialists');

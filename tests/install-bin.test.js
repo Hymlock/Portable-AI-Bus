@@ -19,6 +19,7 @@ function fixture(t) {
   fs.chmodSync(path.join(root, 'scripts', 'install-bin.js'), 0o755);
   const files = [
     ['bin/tool-catalog.js', 'tool-catalog.js'],
+    ['bin/joint-voice.js', 'joint-voice.js'],
     ['templates/tool-catalog.json', 'tool-catalog.defaults.json'],
     ['dist/mailbox.js', 'mailbox.js'],
     ['dist/evidence.js', 'evidence.js'],
@@ -133,7 +134,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 24);
+  assert.equal(Object.keys(manifest.files).length, 25);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.equal(Object.keys(manifest.scripts).length, 7);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));

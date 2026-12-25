@@ -65,6 +65,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.mkdir(root);
   await fsp.writeFile(path.join(repo, 'templates', 'capabilities.json'), '{"version":1,"capabilities":[]}');
   await fsp.writeFile(path.join(repo, 'bin', 'tool-catalog.js'), 'catalog');
+  await fsp.writeFile(path.join(repo, 'bin', 'joint-voice.js'), 'joint-voice');
   await fsp.writeFile(path.join(repo, 'templates', 'tool-catalog.json'), '{"tools":[]}');
   await fsp.writeFile(path.join(repo, 'dist', 'mailbox.js'), 'mailbox');
   await fsp.writeFile(path.join(repo, 'dist', 'evidence.js'), 'evidence');
@@ -72,6 +73,15 @@ test('coordination bootstrap installs missing config and bins without overwritin
   await fsp.writeFile(path.join(repo, 'dist', 'capabilities.js'), 'capabilities');
   await fsp.writeFile(path.join(repo, 'dist', 'jobs.js'), 'jobs');
   await fsp.writeFile(path.join(repo, 'dist', 'outcome-eval.js'), 'outcome-eval');
+  await fsp.writeFile(path.join(repo, 'dist', 'relay-dispatch.js'), 'relay-dispatch');
+  await fsp.writeFile(path.join(repo, 'dist', 'remote-host-controller.js'), 'remote-host-controller');
+  await fsp.writeFile(path.join(repo, 'dist', 'remote-host-cli.js'), 'remote-host-cli');
+  await fsp.writeFile(path.join(repo, 'dist', 'shared-relay-results.js'), 'shared-relay-results');
+  await fsp.writeFile(path.join(repo, 'dist', 'relay-activate.js'), 'relay-activate');
+  await fsp.writeFile(path.join(repo, 'dist', 'project-specialists.js'), 'project-specialists');
+  await fsp.writeFile(path.join(repo, 'dist', 'reward-accounts.js'), 'reward-accounts');
+  await fsp.writeFile(path.join(repo, 'dist', 'talent-directory.js'), 'talent-directory');
+  await fsp.writeFile(path.join(repo, 'dist', 'talent-playbooks.js'), 'talent-playbooks');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-relay.js'), 'remote-relay');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-relay-token.js'), 'remote-relay-token');
   await fsp.writeFile(path.join(repo, 'dist', 'remote-connection.js'), 'remote-connection');
@@ -93,12 +103,22 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/evidence.js',
     '.ai-bus/bin/harness.js',
     '.ai-bus/bin/jobs.js',
+    '.ai-bus/bin/joint-voice.js',
     '.ai-bus/bin/mailbox.js',
     '.ai-bus/bin/outcome-eval.js',
+    '.ai-bus/bin/project-specialists.js',
+    '.ai-bus/bin/relay-activate.js',
+    '.ai-bus/bin/relay-dispatch.js',
     '.ai-bus/bin/remote-connection.js',
+    '.ai-bus/bin/remote-host-cli.js',
+    '.ai-bus/bin/remote-host-controller.js',
     '.ai-bus/bin/remote-relay-token.js',
     '.ai-bus/bin/remote-relay.js',
+    '.ai-bus/bin/reward-accounts.js',
+    '.ai-bus/bin/shared-relay-results.js',
     '.ai-bus/bin/skse-devkit.js',
+    '.ai-bus/bin/talent-directory.js',
+    '.ai-bus/bin/talent-playbooks.js',
     '.ai-bus/bin/tool-catalog.defaults.json',
     '.ai-bus/bin/tool-catalog.js',
     '.ai-bus/bin/worker-client.js',

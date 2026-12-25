@@ -22,6 +22,36 @@
       "allowedSeats": ["*"]
     },
     {
+      "id": "joint-voice.on",
+      "description": "Start joint voice. Only when the owner has asked for it in their own words; granted to no seat until the owner names one.",
+      "category": "voice",
+      "command": "node",
+      "args": ["${bus}/.ai-bus/bin/joint-voice.js", "on", "--root", "${bus}"],
+      "cwd": "${workspace}",
+      "timeoutMs": 240000,
+      "allowedSeats": []
+    },
+    {
+      "id": "joint-voice.off",
+      "description": "Stop joint voice and put the sound back. Any seat may do this at any time.",
+      "category": "voice",
+      "command": "node",
+      "args": ["${bus}/.ai-bus/bin/joint-voice.js", "off", "--root", "${bus}"],
+      "cwd": "${workspace}",
+      "timeoutMs": 90000,
+      "allowedSeats": ["*"]
+    },
+    {
+      "id": "joint-voice.status",
+      "description": "Say whether joint voice is on and whether all sound is back. Changes nothing.",
+      "category": "voice",
+      "command": "node",
+      "args": ["${bus}/.ai-bus/bin/joint-voice.js", "status", "--root", "${bus}"],
+      "cwd": "${workspace}",
+      "timeoutMs": 60000,
+      "allowedSeats": ["*"]
+    },
+    {
       "id": "git.status",
       "description": "Read the concise Git working-tree status without modifying it.",
       "category": "source-control",
