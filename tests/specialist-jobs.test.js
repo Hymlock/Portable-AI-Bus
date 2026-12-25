@@ -2,10 +2,16 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 require('./helpers/require-fresh-dist')();
 const {TalentDirectory}=require('../dist/talent-directory'),{MailboxStore}=require('../dist/mailbox'),{RewardAccounts}=require('../dist/reward-accounts'),{SpecialistJobs}=require('../dist/specialist-jobs');
 const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
-async function fixture(t,reviewers){
+async function fixture(t,reviewers,useHome=false){
  const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'specialist-job-')));t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
  const root=path.join(tmp,'project');fs.mkdirSync(root);
- const talent=new TalentDirectory(path.join(tmp,'catalog'));
+ if(useHome){
+  const originalHome=process.env.HOME,originalProfile=process.env.USERPROFILE;
+  process.env.HOME=tmp;process.env.USERPROFILE=tmp;
+  t.after(()=>{if(originalHome===undefined)delete process.env.HOME;else process.env.HOME=originalHome;if(originalProfile===undefined)delete process.env.USERPROFILE;else process.env.USERPROFILE=originalProfile;});
+ }
+ const talent=useHome?new TalentDirectory():new TalentDirectory(path.join(tmp,'catalog'));
+ if(useHome)assert.equal(talent.directory,path.join(tmp,'.portable-ai-bus','talent-v1'));
  const bytes=JSON.stringify({schemaVersion:1,id:'cinema-critic',name:'Cinema Critic',role:'cinema',skills:['continuity']});
  const file=path.join(tmp,'template.json');fs.writeFileSync(file,bytes);talent.enroll(file,hash(bytes),true);
  const bus=new MailboxStore(root);await bus.ensureInitialized(['lead','host','reviewer']);
@@ -191,4 +197,80 @@ test('specialist hire, handoff and replacement resume lost local send receipt wi
  const replacement=await f.jobs.reassign('job-a','reviewer',true);assert.equal(replacement.reviewer,'reviewer');assert.equal((await f.bus.inbox('reviewer')).length,1);
  assert.equal((await f.jobs.reassign('job-a','reviewer',true)).reviewRequest,replacement.reviewRequest);
  assert.equal((await f.jobs.review(f.report)).status,'settled');
+});
+
+
+test('authenticated host continuation requires existing completed owner hire, active link and policy; exact replay and independent review',async t=>{
+ // Use the real default catalog path under an isolated temporary home, including
+ // its normal creation and private ACL/marker; never copy a live registry.
+ const f=await fixture(t,['reviewer'],true);
+ const {HarnessServer}=require('../dist/harness'),{ProjectSpecialists}=require('../dist/project-specialists');
+ const first=await f.jobs.hire(f.hire),catalog=new TalentDirectory();
+ assert.equal(catalog.directory,f.talent.directory);
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const server=new HarnessServer(f.root,{token:'owner-test',seatTokens:{lead:'lead-test',host:'host-test',reviewer:'reviewer-test'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);let n=0;
+ const call=async(token,input,name='specialist_job_continue')=>{
+  const response=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({requestId:'continuation-'+(++n),name,input})});
+  return {status:response.status,...await response.json()};
+ };
+ const job={id:'job-b',talentId:f.hire.talentId,profileId:f.hire.profileId,role:'Check the next scene timing.'};
+ try{
+  const before=await f.bus.snapshot(),policy=f.rewards.policyStatus(),specialists=new ProjectSpecialists(f.root);
+  assert.equal((await call('owner-test',job)).status,403);
+  assert.equal((await call('lead-test',job)).result.status,'owner-action-required');
+  assert.equal((await call('reviewer-test',job)).result.status,'owner-action-required');
+  assert.equal((await call('host-test',{...job,host:'host'})).status,400);
+  assert.equal((await call('host-test',{...job,issuer:'reviewer'})).status,400);
+  assert.equal((await call('host-test',{...job,localReviewers:['host']})).status,400);
+  assert.equal((await call('host-test',{...job,confirm:true})).status,400);
+  assert.equal((await call('host-test',{...job,authority:'publish'})).status,400);
+  assert.equal((await call('host-test',{...job,role:'a'.repeat(2001)})).status,400);
+  assert.equal((await call('host-test',{...job,profileId:'new-critic'})).result.status,'owner-action-required');
+  assert.equal(specialists.show('critic').sha256,first.revision);
+  const both=await Promise.all([call('host-test',job),call('host-test',job)]);
+  assert.ok(both.every(r=>r.status===200),JSON.stringify(both));
+  assert.deepEqual(both.map(r=>r.result.status).sort(),['already-hired','hired']);
+  const b=both[0].result;
+  assert.equal(both[1].result.workId,b.workId);
+  assert.equal(b.continuedFrom,'job-a');assert.equal(b.issuer,'lead');assert.equal(b.host,'host');
+  assert.deepEqual(b.localReviewers,['lead','reviewer']);assert.notEqual(b.revision,first.revision);
+  assert.equal(specialists.show('critic').record.profile.authority,'review-recommendation');
+  assert.deepEqual(await f.rewards.policyStatus(),policy);
+  assert.deepEqual((await f.bus.snapshot()).baton,before.baton);
+  const mail=await f.bus.show(b.workId);assert.equal(mail.from,'lead');assert.equal(mail.to,'host');
+  const clash=await call('host-test',{...job,role:'Different task.'});assert.notEqual(clash.status,200);
+  const hand=await call('host-test',{id:job.id,artifactPath:'clip.txt',artifactSha256:f.artifactSha},'specialist_job_handoff');
+  assert.equal(hand.result.reviewer,'reviewer');
+  const {reviewer,...report}=f.report;
+  assert.notEqual((await call('host-test',{...report,id:job.id},'specialist_job_review')).status,200);
+  assert.equal((await call('reviewer-test',{...report,id:job.id},'specialist_job_review')).result.status,'settled');
+  assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+  const next={...job,id:'job-c'};
+  await f.rewards.configure({active:false,confirm:true,expectedPolicySha256:policy.sha256});
+  const off=await call('host-test',next);assert.equal(off.result.status,'owner-action-required');assert.match(off.result.message,/turn on specialist credit/);
+  assert.equal(f.rewards.policyStatus().policy.active,false);
+  await f.rewards.configure({active:true,reviewers:['reviewer'],confirm:true,expectedPolicySha256:f.rewards.policyStatus().sha256});
+  catalog.revokeProjectLink(f.root,'critic',true);
+  const revoked=await call('host-test',next);assert.equal(revoked.result.status,'owner-action-required');assert.match(revoked.result.message,/activate the existing specialist link/);
+  assert.equal(catalog.projectLinkMatches(job.talentId,f.root,job.profileId,true),false);
+  assert.equal(specialists.show('critic').sha256,b.revision);
+  assert.equal(fs.existsSync(path.join(f.root,'.ai-bus','runtime','specialist-jobs','job-c.job.json')),false);
+ }finally{await server.stop();}
+});
+
+test('most recent explicit owner hire controls continuation; globally serialized role revisions & no new authorization',async t=>{
+ const f=await fixture(t);
+ const {ProjectSpecialists}=require('../dist/project-specialists'),profiles=new ProjectSpecialists(f.root);
+ const input={id:'job-b',talentId:f.hire.talentId,profileId:f.hire.profileId,role:'Next approved specialist job'};
+ assert.equal((await f.jobs.continueJob('host',input)).status,'owner-action-required');
+ await f.jobs.hire(f.hire);
+ const results=await Promise.all([f.jobs.continueJob('host',input),f.jobs.continueJob('host',{...input,id:'job-c',role:'Other independent job'})]);
+ assert.ok(results.every(r=>r.status==='hired'));assert.notEqual(results[0].revision,results[1].revision);
+ assert.equal(profiles.show('critic').record.revision,3);
+ await f.bus.registerAgents(['new-host']);
+ const owner=await f.jobs.hire({...f.hire,id:'job-d',host:'new-host',localReviewers:['reviewer'],role:'New owner-approved host'});
+ assert.equal((await f.jobs.continueJob('host',{...input,id:'job-e'})).status,'owner-action-required');
+ const e=await f.jobs.continueJob('new-host',{...input,id:'job-e',role:'Follow-up'});
+ assert.equal(e.continuedFrom,owner.id);assert.deepEqual(e.localReviewers,['reviewer']);
 });

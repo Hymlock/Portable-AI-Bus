@@ -296,7 +296,7 @@ export class TalentDirectory{
   return{value:value as ProjectLink,sha:hash(bytes)};
  }
  /** Read-only identity check; revoked links retain the original account binding. */
- projectLinkMatches(talentId:string,projectRoot:string,profileId:string):boolean{
+ projectLinkMatches(talentId:string,projectRoot:string,profileId:string,requireActive=false):boolean{
   need(path.isAbsolute(projectRoot)&&slug(profileId)&&slug(talentId),'talent_link_invalid_profile');
   const root=realDir(projectRoot),key=this.accountKey(root,profileId);
   return this.transact(db=>{
@@ -304,7 +304,7 @@ export class TalentDirectory{
    const pin=db.links?.find(x=>x.key===key),local=this.readLink(root,profileId);
    if(!pin&&!local)return false;
    need(pin&&local&&local.sha===pin.policySha256&&local.value.talentId===pin.talentId,'talent_link_policy_conflict');
-   return pin.talentId===talentId;
+   return pin.talentId===talentId&&(!requireActive||pin.active);
   });
  }
  /** Owner approves a single exact project/account link; later verified payouts reuse it. */

@@ -129,3 +129,19 @@ context makes that exact-match exception inapplicable. Only role text changes. T
 and stored content) and restart template are copied exactly, without re-reading
 the live memory file or placing either in job mail. Existing authority remains
 unchanged; advisory-only profiles cannot become reviewers through a job hire. Job IDs work-<number> are reserved for work index receipts.
+
+
+Once an explicit owner-approved hire has been dispatched, the same
+authenticated host can book further work for that specialist with the
+harness tool `specialist_job_continue` and just `id` (a new job ID),
+`talentId`, `profileId`, and `role` (task text, up to 2,000 characters).
+The latest dispatched explicit hire supplies the issuer and pinned local
+reviewers, never the host itself; a continuation never grants new rights.
+The existing linked profile must still have review-recommendation authority,
+its exact talent link must be active, and specialist credit booking must be
+on. If not, the response tells the host what the owner must enable or approve.
+An explicit demerits-off policy stays off. The profile's verified memory,
+account, and authority stay intact; the task role gets its own revision.
+The same ID and exact task safely replay without another message or award;
+changed input is refused. No new profile, link, policy or worker starts, and
+the baton is unchanged. Hand off and review exactly as before.

@@ -454,6 +454,7 @@ export class HarnessServer {
       {name:'specialist_propose',description:'Read-only: checks a new specialist (talent, origin, optional job) and returns the exact proposal to show the owner, with its hash. Changes nothing.',inputSchema:object({talent:{type:'object'},origin:{type:'object'},job:{type:'object'}},['talent','origin'])},
       {name:'specialist_create',description:'Operator-only: after the owner said yes to the shown proposal, creates the specialist and hires it for the job. approved is the proposalSha256.',inputSchema:object({talent:{type:'object'},origin:{type:'object'},job:{type:'object'},approved:{type:'string'},confirm:{type:'boolean'}},['talent','origin','approved','confirm'])},
       {name:'specialist_job_hire',description:'Operator-only explicit owner-approved named specialist job; no execution or paid calls.',inputSchema:object({id:{type:'string'},talentId:{type:'string'},profileId:{type:'string'},issuer:{type:'string'},host:{type:'string'},role:{type:'string'},localReviewers:{type:'array',items:{type:'string'}},confirm:{type:'boolean'}},['id','talentId','profileId','issuer','host','role','confirm'])},
+      {name:'specialist_job_continue',description:'Authenticated existing host books a further task for the same owner-approved active linked specialist; no new specialist, rights or policy changes.',inputSchema:object({id:{type:'string'},talentId:{type:'string'},profileId:{type:'string'},role:{type:'string'}},['id','talentId','profileId','role'])},
       {name:'specialist_job_handoff',description:'Authenticated host hands off exact artifact and requests independent review.',inputSchema:object({id:{type:'string'},artifactPath:{type:'string'},artifactSha256:{type:'string'}},['id','artifactPath','artifactSha256'])},
       {name:'specialist_job_reassign',description:'Operator-only reassign an unanswered review to another eligible local reviewer.',inputSchema:object({id:{type:'string'},reviewer:{type:'string'},confirm:{type:'boolean'}},['id','reviewer','confirm'])},
       {name:'specialist_job_review',description:'Selected independent reviewer submits one evidence-backed assessment and constructive lesson.',inputSchema:object({id:{type:'string'},disposition:{type:'string',enum:['accepted','valid-rejection','valid-hold','needs-improvement']},demeritPoints:{type:'integer',minimum:1,maximum:25},rubric:object({outcome:{type:'integer'},evidence:{type:'integer'},quality:{type:'integer'},efficiency:{type:'integer'}},['outcome','evidence','quality','efficiency']),reason:{type:'string'},lesson:{type:'string'}},['id','disposition','rubric','reason','lesson'])},
@@ -771,7 +772,7 @@ export class HarnessServer {
     const input = request.input ?? {};
     // The microphone can be switched off at any time, also during a pause and beside long checks.
     const alwaysAllowed = request.name === 'capability_run' && ALWAYS_ALLOWED.has(String(input.id));
-    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'reward_demerit', 'specialist_propose', 'specialist_create', 'specialist_job_hire','specialist_job_handoff','specialist_job_reassign','specialist_job_review','capability_run'].includes(request.name)) {
+    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'reward_demerit', 'specialist_propose', 'specialist_create', 'specialist_job_hire','specialist_job_continue','specialist_job_handoff','specialist_job_reassign','specialist_job_review','capability_run'].includes(request.name)) {
       // Guard: one state.json read. No inbox scan, no git. Rounds are not a limit; only a halt
       // refuses here. Queue depth is enforced inside send under the lock.
       const state = await this.mailbox.snapshot();
@@ -930,6 +931,11 @@ export class HarnessServer {
       case 'specialist_job_hire': {
         if(principal.kind!=='operator')throw new HarnessHttpError(403,'operator_required','Only operator may hire a named specialist.');
         return new SpecialistJobs(this.workspaceRoot).hire({id:requireString(input.id,'id',48),talentId:requireString(input.talentId,'talentId',48),profileId:requireString(input.profileId,'profileId',48),issuer:requireAgent(input.issuer),host:requireAgent(input.host),role:requireString(input.role,'role',2000),localReviewers:input.localReviewers===undefined?undefined:requireStringArray(input.localReviewers,'localReviewers'),confirm:input.confirm===true});
+      }
+      case 'specialist_job_continue': {
+        if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','Only the authenticated approved host can continue a specialist job.');
+        if(Object.keys(input).some(k=>!['id','talentId','profileId','role'].includes(k)))throw new InputValidationError('Only job id, talent id, profile id and role are accepted.');
+        return new SpecialistJobs(this.workspaceRoot).continueJob(principal.id,{id:requireString(input.id,'id',48),talentId:requireString(input.talentId,'talentId',48),profileId:requireString(input.profileId,'profileId',48),role:requireString(input.role,'role',2000)});
       }
       case 'specialist_job_handoff': {
         if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','Host seat required.');

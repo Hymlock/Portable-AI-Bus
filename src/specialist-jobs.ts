@@ -10,7 +10,7 @@ import {RewardAccounts,Disposition} from './reward-accounts';
 import {EvidenceStore,hashProjectArtifact} from './evidence';
 import {takeLock,writeWhole} from './lock-owner';
 
-type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string};
+type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string;continuedFrom?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
 export type NewSpecialist={talent:unknown;origin:unknown;job?:{id:string;profileId?:string;issuer:string;host:string;role:string;localReviewers?:string[]}};
 /** The steps for the assistant in the owner's chat window. It works for any mix of assistants and names none. */
@@ -156,6 +156,12 @@ export class SpecialistJobs{
  private async locked<T>(id:string,fn:(dir:string)=>Promise<T>){requireJob(jobKey(id),'invalid_job_id');const dir=directory(this.root,true)!;
   const release=await takeLock(path.join(dir,id+'.lock'),'specialist_job_locked');try{return await fn(dir);}finally{release();}
  }
+ // A distinct lock per profile serializes role revisions and owner-approved binding changes
+ // across different job IDs. Always acquire the job lock first.
+ private async profileLocked<T>(dir:string,profileId:string,fn:()=>Promise<T>){
+  const release=await takeLock(path.join(dir,'profile-'+profileId+'.role.lock'),'specialist_profile_locked');
+  try{return await fn();}finally{release();}
+ }
  /** Read only: checks the whole input and returns the exact text to show, with the hash that create needs. */
  async propose(i:NewSpecialist){
   requireJob(i&&typeof i==='object'&&Object.keys(i).every(k=>['talent','origin','job','approved','confirm'].includes(k)),'specialist_proposal_invalid');
@@ -206,7 +212,7 @@ export class SpecialistJobs{
  }
  async hire(i:{id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];confirm:boolean}){
   requireJob(i.confirm===true&&key(i.talentId)&&key(i.profileId)&&seat(i.issuer)&&seat(i.host)&&i.issuer!==i.host&&typeof i.role==='string'&&i.role.trim()&&i.role.length<=2000,'owner_hire_scope_required');
-  return this.locked(i.id,async dir=>{
+  return this.locked(i.id,async dir=>this.profileLocked(dir,i.profileId,async()=>{
    const state=await this.bus.snapshot();const locals=i.localReviewers===undefined?builtinLocal.filter(s=>state.agents.includes(s)):i.localReviewers;
    requireJob(Array.isArray(locals)&&locals.length<=64&&locals.every(s=>seat(s)&&state.agents.includes(s))&&new Set(locals).size===locals.length,'invalid_local_reviewer_allowlist');
    requireJob(state.agents.includes(i.issuer)&&state.agents.includes(i.host)&&!state.halted,'registered_running_job_required');
@@ -249,8 +255,76 @@ export class SpecialistJobs{
    const index=path.join(dir,'work-'+work.seq+'.job.json'),priorIndex=read(index);
    if(priorIndex)requireJob(same(priorIndex,{id:i.id}),'job_work_index_conflict');else write(index,{id:i.id});
    write(taskFile,{workId:work.seq,talentLinkStatus:reserve.talentLinkStatus});return {...job,workId:work.seq,talentLinkStatus:reserve.talentLinkStatus,status:'hired'};
-  });
+  }));
  }
+ /** Seat-only continuation of a completed explicit owner hire, never a new hire.
+  * The caller cannot supply issuer, host, local reviewers, authority or confirmation. */
+ async continueJob(actor:string,i:{id:string;talentId:string;profileId:string;role:string}){
+  requireJob(seat(actor)&&i&&Object.keys(i).length===4&&Object.keys(i).every(k=>['id','talentId','profileId','role'].includes(k))&&key(i.talentId)&&key(i.profileId)&&typeof i.role==='string'&&i.role.trim()&&i.role.length<=2000,'invalid_specialist_continuation');
+  return this.locked(i.id,async dir=>this.profileLocked(dir,i.profileId,async()=>{
+   const denied=(message:string)=>({status:'owner-action-required' as const,message});
+   const active=()=>this.talent.projectLinkMatches(i.talentId,this.root,i.profileId,true);
+   const accounts=new RewardAccounts(this.root);
+   const policyOn=()=>{const p=accounts.policyStatus();return p.policy.active&&p.policy.accountKinds.includes('specialist')?p:null;};
+   const names=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.job\.json$/.test(n)&&!/^work-\d+\.job\.json$/.test(n));
+   requireJob(names.length<=10000,'job_history_limit');
+   const prior:{job:Job;workId:number}[]=[];
+   for(const name of names){
+    const j=read<Job>(path.join(dir,name));if(!j||j.profileId!==i.profileId||j.continuedFrom!==undefined)continue;
+    requireJob(jobKey(j.id)&&name===j.id+'.job.json','invalid_owner_hire_receipt');
+    const task=read<{workId:number}>(path.join(dir,j.id+'.task.json'));
+    if(!task)continue;
+    requireJob(Number.isSafeInteger(task.workId)&&task.workId>0&&same(read(path.join(dir,'work-'+task.workId+'.job.json')),{id:j.id}),'invalid_owner_hire_receipt');
+    prior.push({job:j,workId:task.workId});
+   }
+   // The latest explicit, dispatched owner hire controls the binding, not a
+   // continuation or a caller-selected older approval.
+   const approved=prior.sort((a,b)=>b.workId-a.workId)[0]?.job;
+   if(!approved||approved.talentId!==i.talentId||approved.host!==actor)return denied('The owner must approve a hire for this specialist and host before another job can be booked.');
+   requireJob(seat(approved.issuer)&&approved.issuer!==actor&&Array.isArray(approved.localReviewers)&&approved.localReviewers.length<=64&&approved.localReviewers.every(seat)&&new Set(approved.localReviewers).size===approved.localReviewers.length,'invalid_owner_hire_receipt');
+   if(!active())return denied('The owner must activate the existing specialist link before another job can be booked.');
+   let policy=policyOn();if(!policy)return denied('The owner must turn on specialist credit booking before another job can be booked.');
+   const state=await this.bus.snapshot();
+   requireJob(state.agents.includes(actor)&&state.agents.includes(approved.issuer)&&!state.halted,'registered_running_job_required');
+   // Removing a seat from the roster never expands the pinned reviewer list.
+   const locals=approved.localReviewers.filter(s=>s!==actor);
+   const specialists=new ProjectSpecialists(this.root);
+   const current=specialists.list().find(p=>p.id===i.profileId);
+   if(!current||current.authority!=='review-recommendation')return denied('The owner must approve an existing review-recommendation profile before another job can be booked.');
+   const pinned=specialists.rehydrate(i.profileId,approved.revision);
+   requireJob(pinned.authority==='review-recommendation','review_authority_not_approved');
+   const jobFile=path.join(dir,i.id+'.job.json'),taskFile=path.join(dir,i.id+'.task.json');
+   let job=read<Job>(jobFile);
+   if(job)requireJob(job.continuedFrom===approved.id&&job.talentId===i.talentId&&job.profileId===i.profileId&&job.host===actor&&job.issuer===approved.issuer&&job.role===i.role&&same(job.localReviewers,locals),'job_hire_conflict');
+   const existing=read<{workId:number;talentLinkStatus?:string}>(taskFile);
+   if(existing){requireJob(job&&same(read(path.join(dir,'work-'+existing.workId+'.job.json')),{id:i.id}),'invalid_specialist_job_receipt');return {...job,...existing,status:'already-hired'};}
+   if(!job){
+    // Task description only. Preserve the approved profile's authority and
+    // memory without treating any task text as a permission grant.
+    const talent=this.talent.exportTemplate(i.talentId);
+    let role=i.role+'\nTask description only. Talent skills: '+talent.skills.join(', ')+'. Owner-curated guidance only; existing review-recommendation authority, no added privileges.';
+    for(const lesson of (talent.skills.length?new TalentPlaybooks(this.talent).search(i.talentId,talent.skills.slice(0,8)).slice(0,3):[])){
+     const b='\nLesson '+lesson.lesson.title+' (pin '+lesson.sha256+'): '+lesson.lesson.applicability+'; '+lesson.lesson.procedure.join(' ')+' Limits: '+lesson.lesson.limitations;
+     if(Buffer.byteLength(role+b)<=4096)role+=b;
+    }
+    const revision=specialists.reviseJobRole(i.profileId,current.sha256,role,true);
+    job={id:i.id,talentId:i.talentId,profileId:i.profileId,issuer:approved.issuer,host:actor,role:i.role,localReviewers:locals,revision:revision.sha256,continuedFrom:approved.id,policySha256:policy.sha256!,bookingStatus:policy.policy.demeritsEnabled?'active':'explicit-demerits-off-preserved'};
+    write(jobFile,job);
+   }
+   // Recheck before dispatch; never repair a revoked link or change its policy.
+   if(!active())return denied('The owner must activate the existing specialist link before another job can be booked.');
+   policy=policyOn();if(!policy)return denied('The owner must turn on specialist credit booking before another job can be booked.');
+   const reserveFile=path.join(dir,i.id+'.task-reserved.json'),op='specialist-job:'+i.id+':hire';
+   const reserve=read<{jobId:string;operationId?:string;talentLinkStatus?:string}>(reserveFile);
+   if(reserve)requireJob(reserve.jobId===i.id&&reserve.operationId===op&&reserve.talentLinkStatus==='existing-active-link','hire_send_indeterminate_reconcile');
+   else write(reserveFile,{jobId:i.id,operationId:op,talentLinkStatus:'existing-active-link'});
+   const work=await this.bus.send({from:job.issuer,to:actor,kind:'task',preserveBaton:true,operationId:op,subject:'Specialist job '+i.id,body:'Named specialist '+job.profileId+' revision '+job.revision+'. '+specialists.rehydrate(job.profileId,job.revision).role+' Finish and hand off an exact project-relative artifact. No added privileges.'});
+   const index=path.join(dir,'work-'+work.seq+'.job.json'),priorIndex=read(index);
+   if(priorIndex)requireJob(same(priorIndex,{id:i.id}),'job_work_index_conflict');else write(index,{id:i.id});
+   const task={workId:work.seq,talentLinkStatus:'existing-active-link'};write(taskFile,task);return {...job,...task,status:'hired'};
+  }));
+ }
+
  async handoff(id:string,actor:string,artifactPath:string,artifactSha256:string,liveSeats:readonly string[]=[]){
   return this.locked(id,async dir=>{
    const job=read<Job>(path.join(dir,id+'.job.json')),task=read<{workId:number}>(path.join(dir,id+'.task.json'));
