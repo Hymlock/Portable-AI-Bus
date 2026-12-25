@@ -5,12 +5,28 @@ import {createHash} from 'node:crypto';
 import {MailboxStore} from './mailbox';
 import {ProjectSpecialists} from './project-specialists';
 import {TalentPlaybooks} from './talent-playbooks';
-import {TalentDirectory} from './talent-directory';
+import {TalentDirectory,normalizeOrigin,normalizeTemplate,Origin} from './talent-directory';
 import {RewardAccounts,Disposition} from './reward-accounts';
 import {EvidenceStore,hashProjectArtifact} from './evidence';
 
 type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
+export type NewSpecialist={talent:unknown;origin:unknown;job?:{id:string;profileId?:string;issuer:string;host:string;role:string;localReviewers?:string[]}};
+/** The steps for the assistant in the owner's chat window. It works for any mix of assistants and names none. */
+export const CREATE_GUIDE={
+ purpose:'Lead the owner through creating a specialist. Ask one short question at a time. Nothing is saved before the owner says yes to the whole proposal.',
+ steps:[
+  'Ask what the job is, and for one to five things the specialist should be good at.',
+  'Look for somebody who already fits: talent-directory search --skills or --query. If one fits, suggest that one and hire it with the command hire.',
+  'Recommend searching online for a ready-made role, and say why: a good one often names checks that nobody here would think of. Search with general words only and send nothing from the project. If the owner says no, write the role from the owner\'s own words.',
+  'If you found one, tell the owner where it comes from, who made it, which licence it has and which ideas you would use. Take over ideas, not text. Note title, address, author, licence and ideas as the origin; if no licence is stated, write "not stated". Then ask for a name.',
+  'Choose who does the work from the assistants registered in this project, by what each can do and whether it is running. Say the reason. It must not be the one who gives the job.',
+  'Run propose with the whole input and show the owner the proposal word for word. Ask for one yes.',
+  'After the yes, run create with the same input, approved set to the proposalSha256 and confirm set to true. Changed anything? Propose again.',
+  'Report the message that create returns. Hired means that the job has been delivered, not that it is finished.'],
+ input:{talent:{schemaVersion:1,id:'menu-sound-checker',name:'Echo',role:'sound-review',skills:['loudness','menu-sounds']},origin:{kind:'online',title:'Example role',address:'https://example.com/role',author:'Example author',licence:'MIT',ideas:['compare the loudness of every sound with the loudest one'],sourceFile:'optional absolute path of the saved page; only its hash is kept'},job:{id:'menu-sounds-1',issuer:'seat that gives the job',host:'seat that does the work',role:'Check that no menu sound is too loud.'}},
+ ownRole:{kind:'own'},
+ commands:['specialist-jobs.js propose PROJECT_ROOT INPUT','specialist-jobs.js create PROJECT_ROOT INPUT','INPUT is the JSON itself, or - to read it from standard input']};
 const key=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
 const seat=isSeatName;
 const sha=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -33,6 +49,11 @@ function read<T>(file:string):T|undefined{
 }
 function write(file:string,val:unknown){
  const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(val)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+}
+function originText(o:Origin):string{
+ if(o.kind==='own')return 'written here from your own words.';
+ if(o.kind==='import')return 'a file from another computer. '+(o.claims?'It says: '+originText(o.claims)+' This computer has not checked that.':'It does not say where the role came from.');
+ return 'ideas from '+[o.title?'"'+o.title+'"':'a role found online',o.author?'by '+o.author:'',o.address].filter(Boolean).join(' ')+', licence: '+o.licence+'. Ideas used: '+o.ideas.join('; ')+'.';
 }
 function same(a:unknown,b:unknown){return digest(a)===digest(b);}
 const jobKey=(x:unknown):x is string=>key(x)&&!/^work-\d+$/.test(x);
@@ -120,6 +141,43 @@ export class SpecialistJobs{
  constructor(root:string,private talent=new TalentDirectory()){this.root=fs.realpathSync(root);this.bus=new MailboxStore(this.root);}
  private async locked<T>(id:string,fn:(dir:string)=>Promise<T>){requireJob(jobKey(id),'invalid_job_id');const dir=directory(this.root,true)!;
   const lock=path.join(dir,id+'.lock');write(lock,{pid:process.pid});try{return await fn(dir);}finally{fs.unlinkSync(lock);}
+ }
+ /** Read only: checks the whole input and returns the exact text to show, with the hash that create needs. */
+ async propose(i:NewSpecialist){
+  requireJob(i&&typeof i==='object'&&Object.keys(i).every(k=>['talent','origin','job','approved','confirm'].includes(k)),'specialist_proposal_invalid');
+  const talent=normalizeTemplate(i.talent),origin=normalizeOrigin(i.origin),known=this.talent.has(talent.id);
+  requireJob(!known||same(known,talent),'talent_identity_template_conflict');
+  const state=await this.bus.snapshot();let job:Required<NonNullable<NewSpecialist['job']>>|null=null;
+  const text=['Specialist: '+talent.name+', for '+talent.skills.join(', ')];
+  if(i.job){
+   const j=i.job,profileId=j.profileId??talent.id;
+   requireJob(typeof j==='object'&&Object.keys(j).every(k=>['id','profileId','issuer','host','role','localReviewers'].includes(k))&&jobKey(j.id)&&key(profileId)&&seat(j.issuer)&&seat(j.host)&&j.issuer!==j.host&&typeof j.role==='string'&&j.role.trim()&&j.role.length<=2000,'owner_hire_scope_required');
+   requireJob(state.agents.includes(j.issuer)&&state.agents.includes(j.host)&&!state.halted,'registered_running_job_required');
+   const locals=j.localReviewers??builtinLocal.filter(s=>state.agents.includes(s));
+   requireJob(Array.isArray(locals)&&locals.length<=64&&locals.every(s=>seat(s)&&state.agents.includes(s))&&new Set(locals).size===locals.length,'invalid_local_reviewer_allowlist');
+   job={id:j.id,profileId,issuer:j.issuer,host:j.host,role:j.role,localReviewers:locals};
+   const p=new RewardAccounts(this.root).policyStatus(),reviewers=state.agents.filter(s=>eligibleReviewer(this.root,s,j.host,state.agents,locals,p.policy));
+   text.push('Job: '+j.role,'Does the work: '+j.host,reviewers.length?'Checks the result: '+(reviewers.length===1?reviewers[0]:'one of '+reviewers.join(', '))+', never '+j.host:'Checks the result: nobody yet. The finished work waits until another assistant is set up or you check it yourself.',
+    'May not: publish or approve anything. '+j.host+' keeps the rights it already has.');
+   if(p.sha256===null)text.push('Also: this is the first hire in this project, so it turns on credits and demerits.');
+  }else text.push('Job: none yet. The specialist is only created.');
+  text.push('Source: '+originText(origin));
+  if(known)text.push('This specialist already exists and is used as it is.');
+  const approved={talent,origin,job};
+  return {status:'proposal',proposalSha256:digest(approved),text:text.join('\n'),notice:'The bus cannot prove who typed the yes, because assistants work in the owner\'s account.',approved};
+ }
+ /** One yes for both steps. If only the second one fails, the specialist stays created and the message says so; the same call again continues. */
+ async create(i:NewSpecialist&{approved:string;confirm:boolean}){
+  requireJob(i&&i.confirm===true&&sha(i.approved),'owner_approval_required');
+  const p=await this.propose(i);requireJob(p.proposalSha256===i.approved,'approval_does_not_match_proposal');
+  const {talent,origin,job}=p.approved,created=this.talent.create(talent,origin,true);
+  if(!job)return {status:'created',message:talent.name+' is created. No job yet.',talentId:talent.id,created:created.status};
+  try{
+   const hired=await this.hire({...job,talentId:talent.id,confirm:true});
+   return {status:'hired',message:talent.name+' is created and hired. '+job.host+' has the job. That means it is delivered, not finished.',talentId:talent.id,created:created.status,hire:hired};
+  }catch(e){
+   return {status:'created-not-hired',message:talent.name+' is created. No job yet: the hiring stopped. Run the same command again to continue.',talentId:talent.id,created:created.status,reason:e instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(e.message)?e.message:'specialist_job_refused'};
+  }
  }
  async hire(i:{id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];confirm:boolean}){
   requireJob(i.confirm===true&&key(i.talentId)&&key(i.profileId)&&seat(i.issuer)&&seat(i.host)&&i.issuer!==i.host&&typeof i.role==='string'&&i.role.trim()&&i.role.length<=2000,'owner_hire_scope_required');
@@ -263,6 +321,9 @@ export class SpecialistJobs{
  }
 }
 if(require.main===module){(async()=>{
- const [command,root,raw]=process.argv.slice(2);requireJob(['hire','reassign'].includes(command)&&root&&raw,'usage: specialist-jobs hire ROOT JSON (owner explicit confirm=true)');
- const input=JSON.parse(raw);const jobs=new SpecialistJobs(root);console.log(JSON.stringify(command==='hire'?await jobs.hire(input):await jobs.reassign(input.id,input.reviewer,input.confirm)));
+ const [command,root,raw]=process.argv.slice(2);
+ if(command==='guide'){console.log(JSON.stringify(CREATE_GUIDE,null,2));return;}
+ requireJob(['propose','create','hire','reassign'].includes(command)&&root&&raw,'usage_guide_or_propose_create_hire_reassign_root_json');
+ const input=JSON.parse((raw==='-'?fs.readFileSync(0,'utf8'):raw).replace(/^\uFEFF/,''));const jobs=new SpecialistJobs(root);
+ console.log(JSON.stringify(command==='propose'?await jobs.propose(input):command==='create'?await jobs.create(input):command==='hire'?await jobs.hire(input):await jobs.reassign(input.id,input.reviewer,input.confirm)));
 })().catch((e)=>{console.error(e instanceof Error&&/^[a-z][a-z0-9_]{2,79}$/.test(e.message)?e.message:'specialist_job_refused');process.exitCode=1;});}

@@ -38,6 +38,33 @@ The artifact itself is hashed locally with the bus artifact-digest helper (strea
 
 Returns recorded recommendations and record SHA-256s, not evidence statement content. Even if the evidence store marks a particular observation verified, this does not prove human identity, artistic judgment or owner authorization to publish. Relayed AI and operator-recorded recommendations are distinguishable; neither is represented as verified human review. All output is recommendation-only. An independent production decision remains with the actual authorized owner/operator. No network calls, remote registration, publishing or automatic approval occurs.
 
+## Create and hire with one yes
+The assistant in the owner's chat runs these, for any mix of assistants:
+
+    node .ai-bus/bin/specialist-jobs.js guide
+    node .ai-bus/bin/specialist-jobs.js propose PROJECT_ROOT -
+    node .ai-bus/bin/specialist-jobs.js create PROJECT_ROOT -
+
+`guide` prints the steps to ask and an example input. `-` reads the JSON from
+standard input. `propose` is read-only and returns the exact text to show the
+owner with its proposalSha256. `create` needs the same input, approved set to
+that hash and confirm:true; any difference is refused and nothing changes.
+Over the server: specialist_propose for any registered seat, specialist_create
+for the operator only. The bus cannot prove who typed the yes, because
+assistants work in the owner's account.
+
+Creating and hiring are two steps with their own result. "Created. No job yet."
+means that only the first one worked; the same command again continues and sends
+nothing twice. Without job, only the first step runs. Hiring follows the rules
+below, so credits and demerits turn on at the first hire and an explicit "off"
+stays off.
+
+Origin is required: own (written from the owner's words), online (address,
+licence and ideas are needed; write "not stated" if no licence is given) or
+import. The bus keeps ideas and the hash of the saved page, never its text, and
+never opens the address. Addresses are https without sign-in, `?` or `#`.
+Read it with `talent-directory.js origin --id ID`. See TALENT-DIRECTORY.md.
+
 ## One-step named specialist jobs
 Owner operator: specialist-jobs hire PROJECT_ROOT JSON, with id, talentId,
 profileId, issuer, host, role and confirm:true (or authenticated operator

@@ -156,6 +156,40 @@ node .ai-bus/bin/reward-accounts.js show --root . --account specialist:critic
 
 **Hiring in one step.** Since version 0.8.0 you can say: "Hire Critic for the title picture." After your yes, one command sets up the role, its notes, its account and the job. If you have never made a choice about credits and demerits, the first hire turns both on. If you have turned them off, they stay off, and your assistant should tell you so. The work is reviewed by a different assistant from the one that made it, and it waits if nobody suitable is available.
 
+### Create and hire a specialist
+
+A specialist is a role with a name, for example "somebody who checks game sounds". One of your assistants takes on the role and does the work. A specialist isn't another program, needs no account and gets no rights of its own.
+
+Say what you need in your chat window: "I need a specialist for this job." Your assistant then leads you through these steps. This works with any assistants that you have set up, on your computer or elsewhere.
+
+1. **You describe the job.** One or two sentences are enough. Then name one to five things that the specialist should be good at.
+2. **You hear if you already have somebody.** If a specialist from an earlier job fits, your assistant suggests it, and you go on with step 5.
+3. **You decide whether to search online for a ready-made role.** We recommend it, because a good one often names things to check that you wouldn't think of. Your assistant searches with general words and sends nothing from your project. If you say no, it writes the role from your own words.
+4. **You see what was found, and choose a name.** Your assistant tells you where the role comes from, which licence it has and which ideas it would use. It takes over the ideas, not the text.
+5. **You see the whole proposal and say yes, or change it.** Until your yes, nothing is saved. After it, the rest happens by itself.
+6. **You read what happened.** "Echo is created and hired. Ben has the job." This means that the job has been delivered, not that it's finished. You hear again when the result has been checked.
+
+A proposal looks like this. Echo, Ben and Ada are made-up names:
+
+> - **Specialist:** Echo, for menu sounds and loudness
+> - **Job:** check that no menu sound is too loud or cuts off another
+> - **Does the work:** Ben, because Ben can work with sound and is running
+> - **Checks the result:** Ada
+> - **May not:** publish or approve anything. Ben keeps all the rights that Ben already has.
+> - **Source:** ideas from a public role, MIT licence
+> - **Also:** this is your first hire, so it turns on credits and demerits
+>
+> Shall I create Echo and give it this job?
+
+Good to know:
+
+- **Your yes is a matter of trust.** The bus can't prove who typed it, because your assistants work in your account on your computer. Use only assistants that you trust with that.
+- **If you have only one assistant,** it can't check its own work. The job waits until you add a second one, or you check the result yourself. Your own check earns no credits, and the work is marked "not independently verified".
+- **If the assistant for the job isn't there,** the job waits in its mail until it is back. If that takes too long, ask your chat assistant to give the job to another one.
+- **If something stops halfway,** for example because the power goes out, your assistant continues at the same place. It doesn't create or send anything twice. If it can't tell what happened, it stops and says so.
+- **You can always ask where a specialist came from.** The bus keeps a note of the source. If the specialist came from another computer, you read what its file says, which your bus can't check.
+- **Next time** you just say, for example, "Hire Echo for the sounds in level two."
+
 How to set this up: [specialists](docs/PROJECT-SPECIALISTS.md) and [credits and demerits](docs/REWARD-ACCOUNTS.md).
 
 ## Joint voice

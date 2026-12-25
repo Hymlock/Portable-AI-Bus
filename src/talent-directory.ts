@@ -14,6 +14,9 @@ type Talent={template:Template;templateSha256:string;enrolledAt:string};
 type LinkPin={key:string;talentId:string;policySha256:string;active:boolean};
 type ProjectLink={version:1;workspace:string;profileId:string;talentId:string;activationId:string};
 type Registry={version:1;talents:Talent[];sources:Source[];links?:LinkPin[]};
+/** Where a talent's role came from. A note for people: the bus never opens the address and never keeps the source text. */
+export type Origin={kind:'own'|'online'|'import';title:string|null;address:string|null;author:string|null;licence:string|null;ideas:string[];sourceSha256:string|null;claims:Origin|null};
+type OriginEntry={talentId:string;origin:Origin;recordedAt:string;previousSha256:string|null};
 type Row=Record<string,unknown>;
 const MAX_TALENTS=2000,MAX_SOURCES=10000,MAX_DB=16*1024*1024;
 const slug=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
@@ -37,6 +40,25 @@ function template(value:unknown):Template{
  need(exact(x,['schemaVersion','id','name','role','skills'])&&x.schemaVersion===1&&safeTag(x.id)&&typeof x.name==='string'&&/^[A-Za-z0-9][A-Za-z0-9 .'-]{0,63}$/.test(x.name)&&x.name.trim()===x.name&&!obviousProvider.test(x.name)&&safeTag(x.role)&&Array.isArray(x.skills)&&x.skills.length>0&&x.skills.length<=24&&x.skills.every(safeTag)&&new Set(x.skills).size===x.skills.length,'talent_template_must_be_sanitized');
  return{schemaVersion:1,id:x.id,name:x.name,role:x.role,skills:[...x.skills].sort()};
 }
+const line=(x:unknown,max:number):string|null=>{if(x===undefined||x===null)return null;need(typeof x==='string'&&x.trim()===x&&x.length>0&&x.length<=max&&!/[\x00-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(x),'talent_origin_text_invalid');return x;};
+function webAddress(x:unknown):string|null{
+ const s=line(x,500);if(s===null)return null;
+ let u:URL;try{u=new URL(s);}catch{throw new Error('talent_origin_address_invalid');}
+ need(/^https:\/\//.test(s)&&!/[?#@\s\\]/.test(s)&&u.protocol==='https:'&&!u.username&&!u.password,'talent_origin_address_invalid');return s;
+}
+/** sourceFile (the page the owner's assistant saved) is only hashed: the note shows what was read, not that nothing was copied. */
+export function normalizeOrigin(value:unknown,nested=false):Origin{
+ const x=obj(value),allowed=['kind','title','address','author','licence','ideas','sourceSha256','claims',...(nested?[]:['sourceFile'])];
+ need(Object.keys(x).every(k=>allowed.includes(k))&&(x.kind==='own'||x.kind==='online'||x.kind==='import'&&!nested),'talent_origin_invalid');
+ const ideas=x.ideas===undefined?[]:x.ideas;need(Array.isArray(ideas)&&ideas.length<=12,'talent_origin_invalid');
+ let sha=x.sourceSha256??null;need(sha===null||digest(sha),'talent_origin_invalid');
+ if(x.sourceFile!==undefined){need(typeof x.sourceFile==='string'&&path.isAbsolute(x.sourceFile),'talent_origin_source_file_invalid');const h=hash(read(x.sourceFile,65536));need(sha===null||sha===h,'talent_origin_source_changed');sha=h;}
+ const o:Origin={kind:x.kind,title:line(x.title,120),address:webAddress(x.address),author:line(x.author,120),licence:line(x.licence,80),ideas:ideas.map(i=>{const s=line(i,200);need(s,'talent_origin_invalid');return s;}),sourceSha256:sha as string|null,claims:x.claims===undefined||x.claims===null?null:normalizeOrigin(x.claims,true)};
+ need(o.kind!=='online'||o.address&&o.licence&&o.ideas.length>0,'talent_origin_online_needs_address_licence_and_ideas');
+ need(o.kind==='import'||o.claims===null,'talent_origin_invalid');
+ return o;
+}
+export const normalizeTemplate=(value:unknown)=>template(value);
 function quality(x:unknown):x is number|null{return x===null||(typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100&&Math.abs(Math.round(x*100)-x*100)<1e-7);}
 const legacyReputationFields=['specialistId','credits','assessed','accepted','qualityRate','acceptedRate','validRejections','validHolds','corrections','ledgerSha256','ledgerSequence','ledgerGenerationSha256'];
 const debitFields=['grossCredits','demerits','demeritCount','netScore'];
@@ -170,6 +192,45 @@ export class TalentDirectory{
    db.talents.push({template:t,templateSha256:expectedSha256,enrolledAt:new Date().toISOString()});
    return{status:'enrolled',id:t.id};
   },true);
+ }
+ private readOrigins(dir:string):OriginEntry[]{
+  const file=path.join(dir,'origins.json');if(!exists(file))return[];
+  const x=obj(JSON.parse(read(file,MAX_DB).toString('utf8')));need(exact(x,['version','entries'])&&x.version===1&&Array.isArray(x.entries)&&x.entries.length<=MAX_TALENTS,'talent_origins_invalid');
+  let previous:string|null=null;const seen=new Set<string>();
+  for(const raw of x.entries){const e=obj(raw);need(exact(e,['talentId','origin','recordedAt','previousSha256'])&&slug(e.talentId)&&!seen.has(e.talentId)&&date(e.recordedAt)&&e.previousSha256===previous&&same(normalizeOrigin(e.origin),e.origin),'talent_origins_invalid');seen.add(e.talentId);previous=hash(canonical(e));}
+  return x.entries as OriginEntry[];
+ }
+ /** Creates a talent together with the note of where it came from. The note is written first, so a crash never leaves a
+  * new talent without one; repeating the same call finishes it. A talent enrolled earlier without a note can get one here. */
+ create(templateValue:unknown,originValue:unknown,confirmed:boolean){
+  need(confirmed===true,'talent_enrollment_confirmation_required');
+  const t=template(templateValue),origin=normalizeOrigin(originValue);
+  return this.transact(db=>{
+   const prior=db.talents.find(x=>x.template.id===t.id);need(!prior||same(prior.template,t),'talent_identity_template_conflict');
+   need(prior||db.talents.length<MAX_TALENTS,'talent_registry_limit');
+   const entries=this.readOrigins(this.directory),known=entries.find(e=>e.talentId===t.id);
+   need(!known||same(known.origin,origin),'talent_origin_conflict');
+   if(!known){
+    entries.push({talentId:t.id,origin,recordedAt:new Date().toISOString(),previousSha256:entries.length?hash(canonical(entries[entries.length-1])):null});
+    const tmp=path.join(this.directory,'origins-'+randomUUID()+'.tmp'),data=JSON.stringify({version:1,entries})+'\n';need(Buffer.byteLength(data)<=MAX_DB,'talent_registry_size_limit');
+    writeNew(tmp,data);try{fs.renameSync(tmp,path.join(this.directory,'origins.json'));fsyncDir(this.directory);}finally{if(exists(tmp))fs.unlinkSync(tmp);}
+   }
+   if(!prior)db.talents.push({template:t,templateSha256:hash(canonical(t)),enrolledAt:new Date().toISOString()});
+   return{status:prior?(known?'already-created':'origin-added'):'created',id:t.id};
+  },true);
+ }
+ /** Undefined talent refuses; a talent without a note says so instead of guessing. */
+ origin(id:string){return this.transact(db=>{this.find(db,id);const e=this.readOrigins(this.directory).find(e=>e.talentId===id);return e?{talentId:id,status:'recorded',recordedAt:e.recordedAt,origin:e.origin}:{talentId:id,status:'unknown',notice:'Nothing was noted when this specialist was added.'};});}
+ has(id:string):Template|undefined{return this.transact(db=>db.talents.find(t=>t.template.id===id)?.template);}
+ /** Role and origin for another computer. What the file says about its origin stays a claim there. */
+ exportCard(id:string){const o=this.origin(id);return{format:'specialist-card-1',template:this.exportTemplate(id),origin:o.status==='recorded'?(o as {origin:Origin}).origin:null};}
+ importCard(file:string,expectedSha256:string,confirmed:boolean){
+  need(confirmed===true&&digest(expectedSha256)&&path.isAbsolute(file),'talent_enrollment_confirmation_required');
+  const bytes=read(file,32768);need(hash(bytes)===expectedSha256,'talent_template_pin_mismatch');
+  const x=obj(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')));need(exact(x,['format','template','origin'])&&x.format==='specialist-card-1','talent_card_invalid');
+  // A card that was itself imported passes on the claim it carries, never a chain of them.
+  const c=x.origin===null?null:normalizeOrigin(x.origin),claims=c?.kind==='import'?c.claims:c;
+  return this.create(x.template,{kind:'import',sourceSha256:expectedSha256,...(claims?{claims}:{})},true);
  }
  exportTemplate(id:string){return this.transact(db=>this.find(db,id).template);}
  async sync(talentId:string,projectRoot:string,profileId:string,confirmed:boolean){
@@ -329,6 +390,11 @@ async function cli(){
   result=directory.enroll(x['--template'],x['--template-sha256'],x['--confirm']===true);
  }else if(cmd==='export-template'){
   const x=args(rest,['--id']);need(typeof x['--id']==='string','talent_cli_id_required');result=directory.exportTemplate(x['--id']);
+ }else if(cmd==='origin'||cmd==='export-card'){
+  const x=args(rest,['--id']);need(typeof x['--id']==='string','talent_cli_id_required');result=cmd==='origin'?directory.origin(x['--id']):directory.exportCard(x['--id']);
+ }else if(cmd==='import-card'){
+  const x=args(rest,['--card','--card-sha256','--confirm'],['--confirm']);need(typeof x['--card']==='string'&&typeof x['--card-sha256']==='string','talent_cli_template_required');
+  result=directory.importCard(x['--card'],x['--card-sha256'],x['--confirm']===true);
  }else if(cmd==='sync'){
   const x=args(rest,['--id','--root','--profile-id','--confirm'],['--confirm']);
   need(typeof x['--id']==='string'&&typeof x['--root']==='string'&&typeof x['--profile-id']==='string','talent_cli_sync_required');
@@ -345,7 +411,7 @@ async function cli(){
   const x=args(rest,['--id','--root','--profile-id']);
   need(typeof x['--id']==='string'&&typeof x['--root']==='string'&&typeof x['--profile-id']==='string','talent_cli_target_required');
   result=directory.select(x['--id'],x['--root'],x['--profile-id']);
- }else throw new Error('talent-directory.js enroll|import-template|export-template|sync|link|revoke-link|sync-linked|search|select (see docs/TALENT-DIRECTORY.md)');
+ }else throw new Error('talent-directory.js enroll|import-template|export-template|origin|export-card|import-card|sync|link|revoke-link|sync-linked|search|select (see docs/TALENT-DIRECTORY.md)');
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if(require.main===module)cli().catch(e=>{process.stderr.write((e instanceof Error&&/^talent_[a-z_]+$/.test(e.message)?e.message:'talent_directory_refused')+'\n');process.exitCode=1;});

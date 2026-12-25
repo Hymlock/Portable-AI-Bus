@@ -60,3 +60,13 @@ The host can call the exported async `syncLinkedProject(root, profileId?)` after
 ### Verified demerits and ranking
 
 A linked project may report independently verified specialist demerits only through its reward ledger under that project's explicit demerit policy. There is no import path for caller-supplied ratings, negative claims, feedback reasons or coaching text. Gross awards and active demerits are cumulative across approved source accounts. Directory credits and netScore both equal max(0, sum(grossCredits) minus sum(demerits)); this means a demerit in a project with zero earnings still affects cross-project standing. Each individual project reports its own net floor separately. Demerit count and rate (count divided by active assessments, as a percentage) are shown; qualityRate includes each active demerit as zero quality. Corrected/reversed demerits are excluded when the validated ledger snapshot is refreshed, and the correction count remains. A source snapshot prior to this version is normalized to zero demerits and its original credits as gross and net; exact ledger-generation/head checks continue to apply. Old catalogs remain usable without resetting reputation. Existing positive playbook fingerprints keep their historical identity when there are no demerits, while current negative metrics invalidate a stale match.
+
+## Where a talent came from
+
+`origins.json` beside the registry holds one entry for each talent that was created with `specialist-jobs create`: kind, title, address, author, licence, the ideas used, the hash of the page that was read, and the date. Each entry carries the hash of the one before it. That finds accidents, not somebody who can rewrite the whole file. Talents added earlier with `enroll` show `unknown` until the same talent is created again with an origin.
+
+    node .ai-bus/bin/talent-directory.js origin --id ID
+    node .ai-bus/bin/talent-directory.js export-card --id ID
+    node .ai-bus/bin/talent-directory.js import-card --card FILE --card-sha256 SHA256 --confirm
+
+A card holds the role and its origin for another computer. There the origin is shown as what the file says, never as checked.
