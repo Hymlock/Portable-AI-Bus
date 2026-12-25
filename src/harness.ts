@@ -99,6 +99,7 @@ export class HarnessServer {
   readonly instanceId: string;
   readonly workdir: string;
   readonly claimRepo: string;
+  private readonly releaseRepo?: string;
   private readonly maxBodyBytes: number;
   private readonly maxConcurrentRuns: number;
   private readonly leaseStaleMs: number;
@@ -129,6 +130,7 @@ export class HarnessServer {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.workdir = path.resolve(options.workdir ?? this.workspaceRoot);
     this.claimRepo = path.resolve(options.claimRepo ?? this.workspaceRoot);
+    this.releaseRepo = options.claimRepo === undefined ? undefined : this.claimRepo;
     this.mailbox = new MailboxStore(this.workspaceRoot);
     this.capabilities = new CapabilityRunner(this.workdir, { configRoot: this.workspaceRoot });
     this.runtimeDir = path.join(this.workspaceRoot, '.ai-bus', 'runtime', 'harness');
@@ -862,7 +864,8 @@ export class HarnessServer {
       case 'mailbox_release':
         return this.mailbox.release(
           this.authorizedAgent(principal, input.agent),
-          input.paths === undefined ? undefined : requireStringArray(input.paths, 'paths')
+          input.paths === undefined ? undefined : requireStringArray(input.paths, 'paths'),
+          this.releaseRepo
         );
       case 'mailbox_record_evidence':
         return this.mailbox.recordEvidence({
@@ -1475,7 +1478,8 @@ async function runCli(argv = process.argv.slice(2)) {
   }
   const root = option(argv, '--root') ?? path.resolve(__dirname, '..', '..');
   const workdir = option(argv, '--workdir') ?? root;
-  const claimRepo = path.resolve(uniqueOption(argv, '--claim-repo') ?? root);
+  const requestedClaimRepo = uniqueOption(argv, '--claim-repo');
+  const claimRepo = path.resolve(requestedClaimRepo ?? root);
   const port = Number(option(argv, '--port') ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw new Error('port must be an integer from 0 through 65535.');
@@ -1484,7 +1488,7 @@ async function runCli(argv = process.argv.slice(2)) {
   if (!claimRepoStat?.isDirectory()) {
     throw new Error(`--claim-repo is not a directory: ${claimRepo}`);
   }
-  const server = new HarnessServer(root, { workdir, claimRepo });
+  const server = new HarnessServer(root, { workdir, ...(requestedClaimRepo===undefined?{}:{claimRepo}) });
   const endpoint = await server.start(port);
   process.stdout.write(`Portable AI Bus harness listening at http://${endpoint.host}:${endpoint.port}\n`);
   process.stdout.write(`Bearer token: ${endpoint.tokenPath}\n`);
