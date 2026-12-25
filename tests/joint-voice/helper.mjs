@@ -84,7 +84,7 @@ test('voices in the room that nobody answers do not keep it on, a name does', wi
 test('off and on: a helper from another place is seen, and an off during the start counts once', windows, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-off-')), pipe = net.createServer(); t.after(() => { pipe.close(); fs.rmSync(dir, { recursive: true, force: true }); }); await new Promise(ok => pipe.listen('\\\\.\\pipe\\voice-bridge-test-' + process.pid, ok));
   const code = `
-import ast, ctypes, msvcrt, os, pathlib, sys, time
+import ast, ctypes, msvcrt, os, pathlib, sys, time, uuid
 from ctypes import wintypes as W
 from types import SimpleNamespace
 tree = ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); K = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -93,21 +93,22 @@ D = pathlib.Path(sys.argv[2]); CANCEL, STOP, STATUS, LAST, LOCK = (D / x for x i
 mine = f'voice-bridge-test-{sys.argv[3]}'; assert mine in others(); PIPE = mine; assert mine not in others(); PIPE = 'mine'
 assert off() == (1, ANOTHER) and status() == (1, ANOTHER)
 others = lambda: []; assert off() == (0, 'Joint voice was already off, and all sound is back.'), off()
-T = time.time() * 1000; args = SimpleNamespace(began=T - 5000)
-assert cancelled() and cancelled() and CANCEL.exists() # it stays, and counts for every part of that start
-args = SimpleNamespace(began=T + 60000); assert not cancelled(); touch(CANCEL); assert cancelled() # the clock was set back: a new one still counts
-for at in (-60, 3600): os.utime(CANCEL, (time.time() + at,) * 2); args = SimpleNamespace(began=T); assert not cancelled(), at
-args = SimpleNamespace(began=None); touch(CANCEL); assert cancelled() and abs(args.began - T) < 60000
+def look(seen=None): global args; args = SimpleNamespace(seen=seen); return cancelled()
+old = CANCEL.read_text(); assert old and not look() and args.seen == old and not look(old) # an older one is over
+for at in (-7200, 7200): touch(CANCEL); os.utime(CANCEL, (time.time() + at,) * 2); assert cancelled() and cancelled() and look(old) and not look(CANCEL.read_text()), at # a new word counts, whatever the clock says
+CANCEL.write_text(''); assert cancelled(); assert not look(); time.sleep(.05); CANCEL.write_text(''); assert cancelled() # from an older version, without a word
+CANCEL.unlink(); assert not cancelled() and not look(); touch(CANCEL); assert cancelled() and look('')
 born = process(os.getpid()); held = helper = lambda: True
 for x, want in (({'until': 1, 'pid': os.getpid(), 'born': '1'}, 1), ({'until': None, 'pid': os.getpid(), 'born': born}, 1), ({'until': (time.time() + 60) * 1000, 'pid': os.getpid(), 'born': born}, 0)):
     read = lambda _: x; assert status()[0] == want, x # an old status next to a new helper is not "on"
 print('ok')
 `, p = spawn(process.env.PAB_TEST_PYTHON || 'python', ['-c', code, path.join(here, '../../bin/joint-voice/voice/voice.py'), dir, String(process.pid)], { windowsHide: true }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); await new Promise(ok => p.once('close', ok)); assert.equal(out.trim(), 'ok');
 });
-test('a stop from before the helper came up still ends it, an older one does not', windows, async t => {
-  const ear = say([0, { n: 0, ev: 'ready' }]), put = (dir, ago) => { const f = path.join(dir, 'stop'), at = (Date.now() - ago) / 1000; fs.writeFileSync(f, ''); fs.utimesSync(f, at, at); return ['--began', String(Date.now() - 5000)]; };
-  const [now, old] = await Promise.all([start(t, ear, 1e9, {}, 60, d => put(d, 2000)), start(t, ear, 1e9, {}, 60, d => put(d, 9000))]);
-  assert.equal(await now.ended, 0); assert.doesNotMatch(now.out(), /On\. Listening/); assert.ok(await until(() => old.state()?.until), old.out());
+test('a stop from before the helper came up still ends it, whatever the clock says, and an older one does not', windows, async t => {
+  const ear = say([0, { n: 0, ev: 'ready' }]), put = (dir, word, hours = 0) => ['cancel', 'stop'].forEach(n => { const f = path.join(dir, n), at = Date.now() / 1000 + hours * 3600; fs.writeFileSync(f, word); fs.utimesSync(f, at, at); }), dirs = [];
+  const [missed, old] = await Promise.all([start(t, ear, 1e9, {}, 60, d => { put(d, 'new', -2); return ['--seen', 'old']; }), start(t, ear, 1e9, {}, 60, d => { dirs.push(d); put(d, 'old', 2); return ['--seen', 'old']; })]);
+  assert.equal(await missed.ended, 0); assert.doesNotMatch(missed.out(), /On\. Listening/); assert.ok(await until(() => old.state()?.until), old.out());
+  put(dirs[0], 'newer', -2); assert.equal(await old.ended, 0);
 });
 test('the real listener: a long line keeps its two ends apart and gives every part of the middle in two pieces', windows, async t => {
   // Each word is one second of a tone with its own loudness, after a gap too short to be a pause, which the stand-in for the recognizer reads back.

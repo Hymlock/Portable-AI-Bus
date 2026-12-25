@@ -20,8 +20,13 @@ test('the words that turn it off, with a thank-you or after other sentences', ()
   for (const x of ['End joint voice, thank you.', 'End joint voice. Thank you, guys.', 'That was all. End joint voice.', 'That was all. Claude, end joint voice. Thanks!', 'And joint voice, thanks.', 'Thanks, please end joint voice', 'Thank you, end joint voice.', 'Thank you very much. End joint voice.', 'End joint voice. [Music]', '(coughs) End joint voice.', 'End joint voice?']) assert.equal(offPhrase(x, P, A), true, x);
   for (const x of ['We fix the bus. And joint voice.', 'End joint voice. Actually, wait.', 'It is off. End joint voice is the next topic.', 'You end joint voice.', 'Thank you.', "That was all. Don't end joint voice.", 'What do I say? End joint voice?', 'Do not. End joint voice.', 'Do not. Claude, end joint voice.', '[Music]', '']) assert.equal(offPhrase(x, P, A), false, x);
 });
-test('in a line that is too long, the phrase counts as a sentence of its own that two pieces in a row have', () => {
-  const run = (...texts) => { const l = new LongLine(['end joint voice', 'in joint voice'], [{ name: 'Claude' }]); return texts.map((x, i) => l.piece(typeof x === 'string' ? { line: 1, k: i, text: x } : x)); }, yes = 'We are done. End joint voice. And now the weather.';
-  assert.deepEqual(run('We are done.', yes, yes, 'The weather.'), [false, false, true, false]); assert.deepEqual(run('End joint voice.', 'End joint voice.'), [false, true]);
-  for (const x of [["We don't end joint voice. No.", 'End joint voice. No.'], ['We say end joint voice.', 'We say end joint voice in ten minutes.'], [yes, 'And now.', yes], [{ line: 1, k: 0, text: yes }, { line: 2, k: 1, text: yes }], ...['End joint voice. Actually, wait.', 'What do I say? End joint voice? Yes.', 'Do not. End joint voice. Good.', 'We fix it in joint voice. Good.'].map(t => [t, t])]) assert.ok(!run(...x).includes(true), JSON.stringify(x));
+test('in the middle of a line that is too long, the phrase counts when it is said twice', () => {
+  // What is said, one sentence every 2.5 seconds, and what the pieces of ear.py show of it: 15 seconds, every 5 seconds.
+  const pieces = said => [[0, 4], [0, 6], ...Array.from({ length: Math.max(0, said.length / 2 - 3) }, (_, i) => [2 * i + 2, 2 * i + 8])].map(([a, b], k) => ({ line: 1, k, text: said.slice(a, b).join(' ') }));
+  const talk = (n, at) => Array.from({ length: n }, (_, i) => at[i] ?? 'The weather is mild.'), run = p => { const l = new LongLine(['end joint voice', 'and joint voice'], [{ name: 'Claude' }]); return p.some(x => l.piece(x)); }, P = 'End joint voice.';
+  for (let i = 0; i < 24; i++) for (let j = i; j <= i + 24 && j < 32; j++) assert.equal(run(pieces(talk(40, { [i]: P, [j]: P }))), j > i, `${i} ${j}`);
+  assert.equal(run(pieces(talk(80, { 10: P, 60: P }))), false, 'more than a minute apart');
+  assert.equal(run(pieces(talk(24, { 9: 'We discussed the command.', 10: P, 11: 'That was the example.' }))), false);
+  for (const x of ['End joint voice. Actually, wait.', 'What do I say? End joint voice?', 'Do not. End joint voice.', "Don't end joint voice.", 'We fix it in joint voice.']) assert.equal(run(pieces(talk(40, { 8: x, 9: x, 20: x }))), false, x);
+  assert.equal(run([0, 1, 4, 5].map((k, i) => ({ line: i < 2 ? 1 : 2, k, text: P }))), false, 'two different lines');
 });
