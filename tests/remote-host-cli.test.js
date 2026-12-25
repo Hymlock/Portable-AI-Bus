@@ -78,3 +78,25 @@ test('host preflight defers exact recipient and accepts only exact verified defe
    comment=71;reason='raw failure';await assert.rejects(a.import(r,71,signal),/invalid_deferred_receipt/);
  }})});
 });
+
+test('attention adapter routes exact metadata and only one scoped informational notice when allowed',async()=>{
+ let halted=true,unread=0,missing=false;const calls=[];
+ const original={seq:7,from:'alice',createdAt:new Date(now).toISOString()};
+ const dispatcher={readActivationRouting:()=>({activationId:'activation',project:'p',root:'fixture',remoteSeat:'duet',approvedAt:new Date(now).toISOString(),repoId:10,issueId:20,senders:['alice']}),validateDispatchTask:()=>({assignmentSha256:assignment,seq:7,project:'p',from:'alice'}),dispatchRelay:async()=>({status:'discovered',assignment,candidates:[],heldCommentIds:[71],rejected:[{commentId:72,reason:'edited'}],truncated:false})};
+ await runRemoteHost(args,{dispatcher,now:()=>now,call:async(_o,name,input,id)=>{
+   if(name==='mailbox_inbox')return {result:{messages:missing?[]:[original]}};
+   if(name==='mailbox_status')return {result:{brief:true,halted,agents:['duet','alice'],unread:{alice:unread},queue:{unread:{alice:unread},maxUnreadPerSeat:1}}};
+   assert.equal(name,'mailbox_send');calls.push({input,id});return {result:{seq:8}};
+ },controller:(_m,a)=>({run:async()=>{
+   const r=await a.select(7),signal=new AbortController().signal;assert.equal(await a.current(r),true);
+   const d=await a.discover(r,signal);assert.deepEqual(d.attention,[{commentId:71,reason:'import_held'},{commentId:72,reason:'edited'}]);
+   const n={key:'f'.repeat(64),sender:'alice',seq:7,reason:'edited',commentId:72};
+   assert.equal(await a.canNotify(n),false);await a.notify(n);assert.equal(calls.length,0);
+   halted=false;unread=1;assert.equal(await a.canNotify(n),false);await a.notify(n);assert.equal(calls.length,0);
+   unread=0;assert.equal(await a.canNotify(n),true);await a.notify(n);
+   assert.equal(calls.length,1);assert.deepEqual(calls[0].input,{from:'duet',to:'alice',kind:'note',preserveBaton:true,subject:'REMOTE-HELD task 7',body:'Local remote attention: edited comment 72. Inspect the local receipt; no external content attached.'});
+   assert.equal(calls[0].id,'remote-attention:'+n.key);
+   await assert.rejects(a.notify({...n,sender:'other'}),/attention_outside_scope/);
+   missing=true;assert.equal(await a.current(r),false);
+ }})});
+});

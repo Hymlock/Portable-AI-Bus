@@ -221,3 +221,13 @@ test('deferred import receipt permits only exact bounded reason and comment ID',
    f.state.childReceipt=invalid;await assert.rejects(f.execute(),/failed_token_revoked/);
  }
 });
+
+test('discovery wrapper rejects unbounded arbitrary or overlapping refusal metadata',async t=>{
+ const f=makeFixture(t);f.input.operation='discover';
+ const base={status:'discovered',assignment:'a'.repeat(64),candidates:[],heldCommentIds:[71],truncated:false};
+ f.state.childReceipt={...base,rejected:[{commentId:72,reason:'edited'}]};
+ assert.deepEqual((await f.execute()).rejected,[{commentId:72,reason:'edited'}]);
+ for(const rejected of [[{commentId:71,reason:'edited'}],[{commentId:73,reason:'private raw content'}],[{commentId:73,reason:'edited',body:'raw'}],Array.from({length:51},(_,i)=>({commentId:i+100,reason:'edited'}))]){
+   f.state.childReceipt={...base,rejected};await assert.rejects(f.execute(),/failed_token_revoked/);
+ }
+});

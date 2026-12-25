@@ -137,6 +137,15 @@ function noticeLines(coordinationRoot, live = liveBrains()) {
     );
   }
 
+  const attentionRuntime=path.join(coordinationRoot,'.ai-bus','runtime');
+  if(fs.existsSync(path.join(attentionRuntime,'remote-host'))||fs.existsSync(path.join(attentionRuntime,'remote-attention.json'))||fs.existsSync(path.join(attentionRuntime,'remote-host.initialized.json'))){
+    try{
+      const source=path.join(REPO,'dist','remote-host-controller.js');
+      const installed=path.join(REPO,'bin','remote-host-controller.js');
+      const {remoteAttentionLines}=require(fs.existsSync(source)?source:installed);
+      lines.push(...remoteAttentionLines(coordinationRoot));
+    }catch{lines.push('REMOTE-HELD attention records unavailable; inspect local state');}
+  }
   return lines;
 }
 

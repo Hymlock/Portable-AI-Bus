@@ -216,3 +216,32 @@ test('legacy terminal receipt without response window is not reopened',async t=>
  c=f.open();await c.tick();await c.onComment({repoId:1,issueId:2,commentId:12,assignmentId:'assignment-1'});
  assert.equal(await c.onMailbox(1),'result-received');assert.deepEqual(f.calls,[['export',1,'local']]);
 });
+
+test('attention deduplicates exact verified notices, defers local wake, clears only accepted task and stopped operator key',async t=>{
+ const {remoteAttentionLines,clearRemoteAttention}=require('../dist/remote-host-controller');
+ const f=fixture(t);f.health(false);f.add(1,'alice');f.add(2,'bob');
+ let permitted=false,answer=false;const notifications=[];
+ f.adapter.current=async r=>r.seq!==3;
+ f.adapter.discover=async r=>({candidates:answer&&r.seq===1?[{repoId:1,issueId:2,commentId:19}]:[],attention:[{commentId:r.seq+20,reason:r.seq===1?'edited':'import_held'}]});
+ f.adapter.canNotify=async()=>permitted;
+ f.adapter.notify=async n=>{notifications.push(n);if(n.seq===2)throw Error('unknown local outcome');};
+ f.adapter.import=async()=> 'result-shared';
+ const c=f.open();await c.onMailbox(1);await c.onMailbox(2);await c.tick();
+ let lines=remoteAttentionLines(f.membership.root);assert.ok(lines.some(l=>l.includes('task 1 for alice - edited')));
+ assert.ok(lines.some(l=>l.includes('task 2 for bob - import_held')));assert.equal(notifications.length,0);
+ const file=path.join(f.membership.root,'.ai-bus','runtime','remote-attention.json');
+ let d=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(d.rows.length,2);
+ assert.throws(()=>clearRemoteAttention(f.membership.root,d.rows[0].key),/EEXIST/);
+ permitted=true;f.advance(60000);await c.tick();assert.equal(notifications.length,2);
+ await c.tick();assert.equal(notifications.filter(n=>n.reason==='edited'||n.reason==='import_held').length,2);
+ answer=true;await c.onComment({repoId:1,issueId:2,commentId:19,assignmentId:'assignment-1'});
+ lines=remoteAttentionLines(f.membership.root);assert.ok(!lines.some(l=>l.includes('alice - edited')));assert.ok(lines.some(l=>l.includes('bob - import_held')));
+ f.add(3,'carol');await c.onMailbox(3);await c.tick();
+ assert.ok(remoteAttentionLines(f.membership.root).some(l=>l.includes('carol - assignment_not_current')));
+ f.advance(300001);await c.tick();
+ assert.ok(remoteAttentionLines(f.membership.root).some(l=>l.includes('bob - expired')));
+ d=JSON.parse(fs.readFileSync(file,'utf8'));const key=d.rows.find(n=>n.sender==='bob'&&n.reason==='import_held').key;
+ await f.close();assert.equal(clearRemoteAttention(f.membership.root,key).status,'cleared');
+ assert.ok(!remoteAttentionLines(f.membership.root).some(l=>l.includes('bob - import_held')));
+ assert.ok(remoteAttentionLines(f.membership.root).some(l=>l.includes('bob - expired')));
+});

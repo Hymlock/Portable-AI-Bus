@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { watchMailbox, WorkerClientOptions } from './worker-client';
 
 export type Membership = {
@@ -11,6 +12,11 @@ export type Membership = {
 };
 export type Assignment = { id: string; seq: number; digest: string; sender: string; createdAt: number };
 export type CommentSignal = { repoId: number; issueId: number; commentId: number; assignmentId?: string };
+const ATTENTION_REASONS=['edited','too_long','invalid_form','unsafe_content','import_held','expired','poll_exhausted','assignment_not_current','discovery_held','share_pending'] as const;
+type AttentionReason=typeof ATTENTION_REASONS[number];
+export type RemoteAttention={key:string;pin:string;taskId:string;seq:number;sender:string;reason:AttentionReason;commentId?:number;at:number;state:'open'|'cleared';attempted:boolean};
+type AttentionDocument={schemaVersion:1;generation:string;overflow:boolean;rows:RemoteAttention[]};
+type DiscoveryReport={candidates:CommentSignal[];attention?:{commentId:number;reason:AttentionReason}[]};
 type Receipt = Assignment & { acceptedAt: number; polls: number; lastPollAt: number; state: 'reserved'|'outstanding'|'held'|'completed'|'result-received'; commentIds: number[]; matchedCommentIds: number[]; deferredCommentIds?:number[]; pendingCommentId?: number; responseWindowUntil?:number; resultCommentId?:number; sharedResultCommentId?:number; lastResponse?:'blocked'|'result'|'progress-or-ack'; importHoldReason?:'import_refused_or_indeterminate'|'comment_budget_exhausted'; completionAck?:'pending'|'acknowledged'; discoveryFailures?: number; nextDiscoveryAt?: number; discoveryHoldReason?: 'transient_exhausted'|'refused_or_unverified' };
 export type HostAdapters = {
   /** Local trusted operator configuration. Never supplied by remote messages. */
@@ -24,7 +30,10 @@ export type HostAdapters = {
   /** Local acknowledgement only after the bounded response window closes and a result was shared. */
   complete?: (receipt:Readonly<Receipt>,signal:AbortSignal)=>Promise<'acknowledged'|'pending'>;
   /** This observer must be read-only, bounded, and return metadata, not message content. */
-  discover?: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<CommentSignal[]>;
+  discover?: (receipt: Readonly<Receipt>, signal: AbortSignal) => Promise<CommentSignal[]|DiscoveryReport>;
+  current?: (receipt:Readonly<Receipt>)=>Promise<boolean>;
+  canNotify?: (notice:Readonly<RemoteAttention>)=>Promise<boolean>;
+  notify?: (notice:Readonly<RemoteAttention>)=>Promise<void>;
   /** True only when verified provider event delivery is currently available. */
   eventHealthy: () => boolean;
   now?: () => number;
@@ -47,9 +56,16 @@ export function transientDiscoveryFailure(error:unknown):boolean{
 function validateAssignment(a:Assignment) {
   requireValue(id(a.id)&&positive(a.seq)&&hex(a.digest)&&id(a.sender)&&positive(a.createdAt),'invalid_assignment');
 }
-function readFile(p:string):unknown {
-  const st=fs.lstatSync(p); requireValue(st.isFile()&&!st.isSymbolicLink()&&st.size<=1024*1024,'invalid_host_record');
-  return JSON.parse(fs.readFileSync(p,'utf8'));
+function readFile(p:string,max=1024*1024):unknown {
+  const st=fs.lstatSync(p);requireValue(st.isFile()&&!st.isSymbolicLink()&&st.size>0&&st.size<=max,'invalid_host_record');
+  const fd=fs.openSync(p,'r');
+  try{
+    const actual=fs.fstatSync(fd);requireValue(actual.dev===st.dev&&actual.ino===st.ino&&actual.size===st.size&&actual.isFile(),'invalid_host_record');
+    const data=Buffer.alloc(st.size);let read=0;
+    while(read<data.length){const n=fs.readSync(fd,data,read,data.length-read,read);requireValue(n>0,'invalid_host_record');read+=n;}
+    requireValue(fs.fstatSync(fd).size===st.size,'invalid_host_record');
+    return JSON.parse(data.toString('utf8'));
+  }finally{fs.closeSync(fd);}
 }
 function write(p:string,x:unknown,replace=false) {
   const target=replace?p+'.'+randomUUID()+'.tmp':p;
@@ -62,6 +78,103 @@ function directory(parent:string,name:string):string {
   try { fs.mkdirSync(p); } catch(e) { if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e; }
   requireValue(fs.lstatSync(p).isDirectory()&&!fs.lstatSync(p).isSymbolicLink()&&path.dirname(fs.realpathSync(p))===parent,'unsafe_host_path');
   return fs.realpathSync(p);
+}
+const ATTENTION_MAX=256;
+const ATTENTION_FILE='remote-attention.json';
+const attentionKey=(n:Pick<RemoteAttention,'pin'|'taskId'|'seq'|'sender'|'reason'|'commentId'>)=>
+  createHash('sha256').update(JSON.stringify([n.pin,n.taskId,n.seq,n.sender,n.reason,n.commentId??null])).digest('hex');
+const attentionReason=(x:unknown):x is AttentionReason=>typeof x==='string'&&(ATTENTION_REASONS as readonly string[]).includes(x);
+const existsStrict=(p:string)=>{try{fs.lstatSync(p);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e;}};
+function checkedHost(root:string):{runtime:string;host:string;generation:string}|undefined{
+  let parent=fs.realpathSync(root);
+  for(const name of ['.ai-bus','runtime']){
+    const p=path.join(parent,name);if(!existsStrict(p))return;
+    requireValue(fs.lstatSync(p).isDirectory()&&!fs.lstatSync(p).isSymbolicLink()&&fs.realpathSync(p)===p,'invalid_attention_path');parent=p;
+  }
+  const host=path.join(parent,'remote-host'),marker=path.join(parent,'remote-host.initialized.json');
+  if(!existsStrict(host)&&!existsStrict(marker)){requireValue(!existsStrict(path.join(parent,ATTENTION_FILE)),'orphan_attention');return;}
+  requireValue(fs.lstatSync(host).isDirectory()&&!fs.lstatSync(host).isSymbolicLink()&&fs.realpathSync(host)===host,'invalid_attention_host');
+  const inner=readFile(path.join(host,'initialized.json')) as {generation?:unknown},outer=readFile(marker) as {generation?:unknown};
+  requireValue(typeof inner.generation==='string'&&/^[a-f0-9-]{36}$/.test(inner.generation)&&Object.keys(inner).length===1&&JSON.stringify(inner)===JSON.stringify(outer),'invalid_attention_generation');
+  return {runtime:parent,host,generation:inner.generation};
+}
+function attentionDoc(h:NonNullable<ReturnType<typeof checkedHost>>):AttentionDocument{
+  const file=path.join(h.runtime,ATTENTION_FILE),marker=path.join(h.host,'attention.initialized.json');
+  if(!existsStrict(file)&&!existsStrict(marker))return {schemaVersion:1,generation:h.generation,overflow:false,rows:[]};
+  const g=readFile(marker,256) as {schemaVersion?:unknown;generation?:unknown};
+  requireValue(g.schemaVersion===1&&g.generation===h.generation&&Object.keys(g).length===2,'attention_generation_mismatch');
+  const d=readFile(file,256*1024) as AttentionDocument;
+  requireValue(d?.schemaVersion===1&&d.generation===h.generation&&typeof d.overflow==='boolean'&&Object.keys(d).sort().join('|')==='generation|overflow|rows|schemaVersion'&&Array.isArray(d.rows)&&d.rows.length<=ATTENTION_MAX,'invalid_attention_document');
+  const keys=new Set<string>();
+  for(const n of d.rows){
+    requireValue(n&&Object.keys(n).sort().join('|')===(n.commentId===undefined?'at|attempted|key|pin|reason|sender|seq|state|taskId':'at|attempted|commentId|key|pin|reason|sender|seq|state|taskId')&&hex(n.pin)&&id(n.taskId)&&positive(n.seq)&&id(n.sender)&&attentionReason(n.reason)&&positive(n.at)&&
+      (n.commentId===undefined||positive(n.commentId))&&['open','cleared'].includes(n.state)&&typeof n.attempted==='boolean'&&n.key===attentionKey(n)&&!keys.has(n.key),'invalid_attention_entry');
+    keys.add(n.key);
+  }return d;
+}
+function saveAttention(h:NonNullable<ReturnType<typeof checkedHost>>,d:AttentionDocument){
+  const file=path.join(h.runtime,ATTENTION_FILE),marker=path.join(h.host,'attention.initialized.json');
+  if(!existsStrict(file)&&!existsStrict(marker))write(marker,{schemaVersion:1,generation:h.generation});
+  else{attentionDoc(h);} // lost/changed generation must not recreate or resend
+  write(file,d,true);
+}
+function birth(pid:number):string|'absent'|'unknown'{
+  if(!positive(pid))return 'unknown';
+  try{process.kill(pid,0);}catch(e){return (e as NodeJS.ErrnoException).code==='ESRCH'?'absent':'unknown';}
+  try{
+    if(process.platform==='win32'){
+      const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$ErrorActionPreference='Stop';$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}';if($p){$p.CreationDate.ToUniversalTime().Ticks}`],{encoding:'utf8',windowsHide:true,timeout:4000,maxBuffer:4096});
+      const out=result.stdout?.trim();return !result.error&&result.status===0&&/^\d{15,20}$/.test(out)?'win:'+out:'unknown';
+    }
+    if(process.platform==='linux'){
+      const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8'),start=stat.slice(stat.lastIndexOf(')')+2).split(' ')[19],boot=fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
+      if(/^\d+$/.test(start)&&/^[a-f0-9-]{36}$/.test(boot))return 'linux:'+boot+':'+start;
+    }
+  }catch{}return 'unknown';
+}
+let selfBirth:string|undefined;
+function controllerBirth(){return selfBirth??=birth(process.pid);}
+function hostReceipts(h:NonNullable<ReturnType<typeof checkedHost>>){
+  const rows:{pin:string;receipt:Receipt}[]=[];const dir=fs.opendirSync(h.host);let seen=0;
+  try{for(let e;(e=dir.readSync())!==null;){
+    requireValue(++seen<=2048,'attention_scan_limit');
+    const m=/^([a-f0-9]{64})-([a-f0-9]{64})\.json$/.exec(e.name);if(!m)continue;
+    const r=readFile(path.join(h.host,e.name),64*1024) as Receipt;validateAssignment(r);
+    requireValue(createHash('sha256').update(r.id).digest('hex')===m[2]&&['reserved','outstanding','held','completed','result-received'].includes(r.state),'invalid_attention_task');
+    rows.push({pin:m[1],receipt:r});
+  }}finally{dir.closeSync();}return rows;
+}
+function hostStatus(h:NonNullable<ReturnType<typeof checkedHost>>):{state:'running'|'absent'|'unknown';pin?:string}{
+  const lock=path.join(h.host,'controller.lock');if(!existsStrict(lock))return {state:'absent'};
+  const l=readFile(lock) as {pid?:unknown;pin?:unknown;born?:unknown};
+  if(!positive(l.pid)||!hex(l.pin)||typeof l.born!=='string'||! /^(?:win:\d{15,20}|linux:[a-f0-9-]{36}:\d+)$/.test(l.born))return {state:'unknown'};
+  const current=birth(l.pid);return {state:current==='unknown'?'unknown':current===l.born?'running':'absent',pin:l.pin};
+}
+/** Read-only heartbeat, never exposes errors or process command lines. */
+export function remoteAttentionLines(root:string):string[]{
+  try{
+    const h=checkedHost(root);if(!h)return [];
+    const d=attentionDoc(h),catalog=hostReceipts(h),lines:string[]=[];
+    for(const n of d.rows){
+      requireValue(catalog.some(x=>x.pin===n.pin&&x.receipt.id===n.taskId&&x.receipt.seq===n.seq&&x.receipt.sender===n.sender),'attention_task_mismatch');
+      if(n.state==='open')lines.push(`REMOTE-HELD task ${n.seq} for ${n.sender} - ${n.reason}${n.commentId===undefined?'':' comment '+n.commentId} [${n.key}]`);
+    }
+    const pending=catalog.filter(x=>['outstanding','result-received'].includes(x.receipt.state));
+    if(pending.length){const status=hostStatus(h);for(const x of pending)if(status.state!=='running'||status.pin!==x.pin)
+      lines.push(`REMOTE-HELD task ${x.receipt.seq} for ${x.receipt.sender} - ${status.state==='unknown'?'host_unverified':'host_not_observed'}`);}
+    return [...lines.slice(0,32),...(d.overflow||lines.length>32?['REMOTE-HELD additional notices unavailable or bounded; inspect local records']:[])];
+  }catch{return ['REMOTE-HELD attention records unavailable; inspect local state'];}
+}
+/** Explicit local clear under the same exclusive controller lock. */
+export function clearRemoteAttention(root:string,key:string){
+  requireValue(hex(key),'invalid_attention_key');
+  const h=checkedHost(root);requireValue(h,'attention_host_missing');const lock=path.join(h.host,'controller.lock');
+  write(lock,{pid:process.pid,pin:'operator-clear',born:controllerBirth()});
+  try{
+    const d=attentionDoc(h),n=d.rows.find(x=>x.key===key);requireValue(n,'attention_key_missing');
+    requireValue(hostReceipts(h).some(x=>x.pin===n.pin&&x.receipt.id===n.taskId&&x.receipt.seq===n.seq&&x.receipt.sender===n.sender),'attention_task_mismatch');
+    if(n.state!=='cleared'){n.state='cleared';saveAttention(h,d);}return {status:'cleared',key};
+  }finally{fs.unlinkSync(lock);}
 }
 const HINT_NAME=/^hint-([1-9]\d*)\.json$/;
 function hintDirectory(m:Membership){
@@ -131,13 +244,45 @@ export class RemoteHostController {
     this.dir=directory(runtime,'remote-host');
     requireValue(JSON.stringify(readFile(marker))===JSON.stringify(readFile(path.join(this.dir,'initialized.json'))),'host_generation_missing_or_changed');
     this.lock=path.join(this.dir,'controller.lock');
-    write(this.lock,{pid:process.pid,pin:this.pin});
+    write(this.lock,{pid:process.pid,pin:this.pin,born:controllerBirth()});
     // A hard stop between reserving an import and recording its outcome
     // is not a confirmed ignored message. Hold it for exact receipt
     // reconciliation after the operator has cleared the stale lock.
     for(const receipt of this.receipts())if(receipt.pendingCommentId!==undefined&&this.receiving(receipt)){
       receipt.state='held';receipt.importHoldReason='import_refused_or_indeterminate';write(this.file(receipt.id),receipt,true);
+      this.attend(receipt,'import_held',receipt.pendingCommentId);
     }
+  }
+  private attentionHost(){const h=checkedHost(this.approved.root);requireValue(h&&h.host===this.dir,'invalid_attention_host');return h;}
+  private attend(r:Receipt,reason:AttentionReason,commentId?:number){
+    const h=this.attentionHost(),d=attentionDoc(h);
+    const base={pin:this.pin,taskId:r.id,seq:r.seq,sender:r.sender,reason,...(commentId===undefined?{}:{commentId})},key=attentionKey(base);
+    if(d.rows.some(n=>n.key===key))return;
+    if(d.rows.length>=ATTENTION_MAX){if(!d.overflow){d.overflow=true;saveAttention(h,d);}return;}
+    d.rows.push({...base,key,at:this.now(),state:'open',attempted:false});saveAttention(h,d);
+  }
+  private clearAccepted(r:Receipt,commentId:number,terminal:boolean){
+    const h=this.attentionHost(),d=attentionDoc(h);let changed=false;
+    for(const n of d.rows)if(n.pin===this.pin&&n.taskId===r.id&&n.state==='open'&&(terminal||n.commentId===commentId)){n.state='cleared';changed=true;}
+    if(changed)saveAttention(h,d);
+  }
+  private async notifyAttention(){
+    if(!this.adapters.canNotify||!this.adapters.notify||!await this.active())return;
+    const h=this.attentionHost(),d=attentionDoc(h);
+    for(const n of d.rows.filter(n=>n.pin===this.pin&&n.state==='open'&&!n.attempted).slice(0,8)){
+      const r=this.read(this.file(n.taskId));requireValue(r.seq===n.seq&&r.sender===n.sender,'attention_task_mismatch');
+      if(!await this.active())return;
+      let allowed=false;try{allowed=await this.adapters.canNotify(n);}catch{continue;}
+      if(!allowed)continue;
+      n.attempted=true;saveAttention(h,d);
+      try{await this.adapters.notify(n);}catch{}
+    }
+  }
+  private async current(r:Receipt):Promise<boolean>{
+    if(!this.adapters.current)return true;
+    let confirmed:boolean;try{confirmed=await this.adapters.current(r);}catch{return false;}
+    if(confirmed)return true;
+    r.state='held';write(this.file(r.id),r,true);this.attend(r,'assignment_not_current');return false;
   }
   private async active() {
     if(this.closed||this.stop.signal.aborted)return false;
@@ -200,7 +345,7 @@ export class RemoteHostController {
   private deadline(r:Receipt){return r.responseWindowUntil??r.acceptedAt+this.approved.windowMs;}
   private async closeWindow(r:Receipt){
     if(!this.receiving(r)||this.now()<this.deadline(r))return;
-    if(r.state!=='result-received'){r.state='held';write(this.file(r.id),r,true);return;}
+    if(r.state!=='result-received'){r.state='held';write(this.file(r.id),r,true);this.attend(r,'expired');return;}
     r.state='completed';
     if(r.sharedResultCommentId&&this.adapters.complete)r.completionAck='pending';
     write(this.file(r.id),r,true);
@@ -220,6 +365,7 @@ export class RemoteHostController {
       if(!this.receiving(r)||r.commentIds.includes(c.commentId)||c.assignmentId!==r.id)continue;
       if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
       // Persist attempt before import; ambiguous delivery cannot be repeated automatically.
+      if(!await this.current(r))continue;
       const priorDeferred=r.deferredCommentIds?.includes(c.commentId);
       if(priorDeferred&&!retryDeferred)return false;
       if(!priorDeferred&&r.commentIds.length+(r.deferredCommentIds?.length??0)>=1000){r.state='held';r.importHoldReason='comment_budget_exhausted';write(this.file(r.id),r,true);continue;}
@@ -233,9 +379,9 @@ export class RemoteHostController {
       }catch{
         // Only this assignment is uncertain. Preserve its exact pending
         // comment; allow the controller to process other approved receipts.
-        r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);return;
+        r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);this.attend(r,'import_held',c.commentId);return;
       }
-      if(result==='held'){r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);return;}
+      if(result==='held'){r.state='held';r.importHoldReason='import_refused_or_indeterminate';write(this.file(r.id),r,true);this.attend(r,'import_held',c.commentId);return;}
       delete r.pendingCommentId;
       if(result==='deferred'){
         r.commentIds=r.commentIds.filter(id=>id!==c.commentId);
@@ -251,7 +397,9 @@ export class RemoteHostController {
         }else if(result==='completed'){r.state='completed';}
         else r.lastResponse=result==='blocked'?'blocked':'progress-or-ack';
         // A later blocked/progress/ack must not erase an already verified result.
-        write(this.file(r.id),r,true);return;
+        write(this.file(r.id),r,true);this.clearAccepted(r,c.commentId,result==='result-received'||result==='result-shared'||result==='completed');
+        if(result==='result-received')this.attend(r,'share_pending',c.commentId);
+        return;
       }
       write(this.file(r.id),r,true);
     }
@@ -261,9 +409,18 @@ export class RemoteHostController {
    * attempt first; never swallow a local journal failure. Import and export effects have
    * separate exact durable reservations. Unknown, policy and authentication failures hold without retry. */
   private async discoverReceipt(r:Receipt):Promise<CommentSignal[]|undefined>{
-    let candidates:CommentSignal[];
+    let candidates:CommentSignal[],attention:DiscoveryReport['attention'];
+    if(!await this.current(r))return;
     try{
-      candidates=await this.adapters.discover!(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
+      const report=await this.adapters.discover!(Object.freeze({...r,commentIds:[...r.commentIds],matchedCommentIds:[...r.matchedCommentIds]}),this.stop.signal);
+      candidates=Array.isArray(report)?report:report.candidates;
+      if(!Array.isArray(report)&&report.attention!==undefined){
+        requireValue(Array.isArray(report.attention)&&report.attention.length<=50,'invalid_discovery_attention');
+        for(const n of report.attention){
+          requireValue(positive(n.commentId)&&['edited','too_long','invalid_form','unsafe_content','import_held'].includes(n.reason),'invalid_discovery_attention');
+        }
+        attention=report.attention;
+      }
       requireValue(Array.isArray(candidates)&&candidates.length<=50,'discovery_page_exceeds_bound');
     }catch(error){
       if(!await this.active())return;
@@ -272,12 +429,13 @@ export class RemoteHostController {
       if(transient&&r.polls<this.approved.maxPolls&&this.now()<this.deadline(r)){
         r.nextDiscoveryAt=Math.min(this.deadline(r),this.now()+Math.min(30*60000,this.approved.pollMs*2**Math.min(r.discoveryFailures-1,5)));
       }else{
-        r.state='held';r.discoveryHoldReason=transient?'transient_exhausted':'refused_or_unverified';delete r.nextDiscoveryAt;
+        r.state='held';r.discoveryHoldReason=transient?'transient_exhausted':'refused_or_unverified';delete r.nextDiscoveryAt;this.attend(r,'discovery_held');
       }
       write(this.file(r.id),r,true);
       return;
     }
     if(r.discoveryFailures||r.nextDiscoveryAt){delete r.discoveryFailures;delete r.nextDiscoveryAt;write(this.file(r.id),r,true);}
+    for(const n of attention??[])this.attend(r,n.reason,n.commentId);
     return candidates;
   }
   /** Untrusted local event metadata is not direct import authority. Discover exact
@@ -291,7 +449,7 @@ export class RemoteHostController {
     for(const r of receipts){
       if(!this.receiving(r)||r.commentIds.includes(c.commentId))continue;
       if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
-      if(r.polls>=this.approved.maxPolls)continue;
+      if(r.polls>=this.approved.maxPolls){if(r.state!=='result-received')this.attend(r,'poll_exhausted');continue;}
       if(this.now()-r.lastPollAt<10000||this.now()<(r.nextDiscoveryAt??0)){deferred=true;continue;}
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
       if(!await this.active())return true;
@@ -319,6 +477,7 @@ export class RemoteHostController {
     for(const r of this.receipts()) {
       if(!this.receiving(r))continue;
       if(this.now()>=this.deadline(r)){await this.closeWindow(r);continue;}
+      if(r.polls>=this.approved.maxPolls&&r.state!=='result-received')this.attend(r,'poll_exhausted');
       const deferred=r.deferredCommentIds??[];
       if((this.adapters.eventHealthy()||!this.adapters.discover)&&!deferred.length||r.polls>=this.approved.maxPolls||this.now()-r.lastPollAt<this.approved.pollMs||this.now()<(r.nextDiscoveryAt??0))continue;
       r.polls++;r.lastPollAt=this.now();write(this.file(r.id),r,true);
@@ -331,6 +490,7 @@ export class RemoteHostController {
       const comments=await this.discoverReceipt(latest);if(!comments)continue;
       for(const comment of comments)if(!deferred.includes(comment.commentId))await this.acceptComment({...comment,assignmentId:r.id});
     }
+    await this.notifyAttention();
   });}
   /** Real authenticated local bus watch, with UNREAD reconciliation on restart. */
   async watch(options:WorkerClientOptions) {

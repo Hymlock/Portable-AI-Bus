@@ -129,7 +129,8 @@ function safeChildDiscoveryTransient(stderr:unknown):boolean{
   const keys=Object.keys(r).sort().join('|');
   const replyKinds=['ack','progress','result','blocked'];
   if(operation==='discover'){
-    invariant((keys==='assignment|candidates|heldCommentIds|status|truncated'||keys==='assignment|candidates|heldCommentIds|nextPage|status|truncated')&&
+    const baseKeys=keys.split('|').filter(k=>k!=='rejected').join('|');
+    invariant((baseKeys==='assignment|candidates|heldCommentIds|status|truncated'||baseKeys==='assignment|candidates|heldCommentIds|nextPage|status|truncated')&&
       r.status==='discovered'&&typeof r.assignment==='string'&&/^[a-f0-9]{64}$/.test(r.assignment)&&typeof r.truncated==='boolean'&&
       (r.nextPage===undefined||r.truncated===true&&positive(r.nextPage)&&r.nextPage<=1000)&&Array.isArray(r.candidates)&&r.candidates.length<=8&&
       Array.isArray(r.heldCommentIds)&&r.heldCommentIds.length<=50&&r.heldCommentIds.every(positive),'invalid_discovery_receipt');
@@ -138,8 +139,14 @@ function safeChildDiscoveryTransient(stderr:unknown):boolean{
       invariant(c&&Object.keys(c).sort().join('|')==='commentId|kind'&&positive(c.commentId)&&replyKinds.includes(String(c.kind)),'invalid_discovery_candidate');
       return {commentId:c.commentId,kind:c.kind};
     });
-    invariant(new Set([...candidates.map(c=>c.commentId),...r.heldCommentIds]).size===candidates.length+r.heldCommentIds.length,'duplicate_discovery_candidate');
-    return {status:r.status,assignment:r.assignment,candidates,heldCommentIds:r.heldCommentIds,truncated:r.truncated,...(r.nextPage===undefined?{}:{nextPage:r.nextPage})};
+    invariant(r.rejected===undefined||Array.isArray(r.rejected)&&r.rejected.length<=50,'invalid_discovery_rejections');
+    const rejected=(r.rejected as unknown[]|undefined)?.map(x=>{
+      const c=object(x);
+      invariant(c&&Object.keys(c).sort().join('|')==='commentId|reason'&&positive(c.commentId)&&['edited','too_long','invalid_form','unsafe_content'].includes(String(c.reason)),'invalid_discovery_rejection');
+      return {commentId:c.commentId,reason:c.reason};
+    })??[];
+    invariant(candidates.length+r.heldCommentIds.length+rejected.length<=50&&new Set([...candidates.map(c=>c.commentId),...r.heldCommentIds,...rejected.map(c=>c.commentId)]).size===candidates.length+r.heldCommentIds.length+rejected.length,'duplicate_discovery_candidate');
+    return {status:r.status,assignment:r.assignment,candidates,heldCommentIds:r.heldCommentIds,...(r.rejected===undefined?{}:{rejected}),truncated:r.truncated,...(r.nextPage===undefined?{}:{nextPage:r.nextPage})};
   }
   invariant(positive(r.commentId),'invalid_child_receipt');
   if(operation==='export'||operation==='adopt-export'){

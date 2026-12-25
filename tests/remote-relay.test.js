@@ -505,12 +505,26 @@ test('read-only discover checks exact exported response, skip done and hold reco
  const before=fs.readdirSync(dir).map(n=>[n,fs.readFileSync(path.join(dir,n),'utf8')]);
  const sends=f.state.sends.length,mutations=f.state.mutations;
  const r=await f.relay.discover(123,true);
- assert.deepEqual(r,{status:'discovered',assignment:a.assignment,candidates:[{commentId:result,kind:'result'}],heldCommentIds:[progress],truncated:false});
+ assert.deepEqual(r,{status:'discovered',assignment:a.assignment,candidates:[{commentId:result,kind:'result'}],heldCommentIds:[progress],rejected:[{commentId:66,reason:'edited'}],truncated:false});
  assert.deepEqual(fs.readdirSync(dir).map(n=>[n,fs.readFileSync(path.join(dir,n),'utf8')]),before);
  assert.equal(f.state.sends.length,sends);assert.equal(f.state.mutations,mutations);
  assert.equal(JSON.stringify(r).includes('Synthetic review'),false);
 });
 
+test('discovery refusal metadata requires fresh exact actor and assignment and never passes raw text',async t=>{
+ const f=fixture(t),a=await f.relay.export(123,true);
+ f.reply(a.assignment,61,{envelope:{kind:'invalid',body:'private example text'}});
+ f.reply(a.assignment,62,{envelope:{body:'x'.repeat(16500)}});
+ f.reply(a.assignment,63,{envelope:{body:'password: synthetic-private-value'}});
+ f.reply(a.assignment,64,{user:99,envelope:{kind:'invalid'}});
+ f.reply('different-assignment',65,{envelope:{kind:'invalid'}});
+ f.reply(a.assignment,66,{comment:{issue_url:base+'/issues/8'},envelope:{kind:'invalid'}});
+ f.reply(a.assignment,67,{comment:{updated_at:'2026-12-24T20:01:00Z'}});
+ const r=await f.relay.discover(123,true);
+ assert.deepEqual(r.rejected,[{commentId:61,reason:'invalid_form'},{commentId:62,reason:'too_long'},{commentId:63,reason:'unsafe_content'},{commentId:67,reason:'edited'}]);
+ assert.deepEqual(r.candidates,[]);assert.ok(!JSON.stringify(r).includes('private example'));assert.equal(f.state.sends.length,0);
+ assert.ok(!f.state.requests.some(([url])=>url.endsWith('/comments/64')||url.endsWith('/comments/65')||url.endsWith('/comments/66')));
+});
 test('discover bounded continuation preserves unprocessed rows across pages',async t=>{
  const f=fixture(t),a=await f.relay.export(123,true);
  for(let i=61;i<=72;i++)f.reply(a.assignment,i);
