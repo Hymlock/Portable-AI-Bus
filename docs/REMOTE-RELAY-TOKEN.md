@@ -10,6 +10,10 @@ Generate/download the GitHub App PEM key through the authorized GitHub App opera
 
 The wrapper does not accept credentials inline, query a password manager, write a token, or install a service. It refuses keys physically inside the selected workspace and symlink/nonregular key files, and bounds file size. It signs RS256 in memory, backdates `iat` 60 seconds and limits JWT lifetime to ten minutes. The installation access token is created for exactly one repository and only Metadata read/Issues write (plus Pull requests read for an explicitly configured PR mailbox, or Pull requests write only when that PR config explicitly opts in). Returned permission keys and values must exactly match the requested minimal scope. It is injected into the fixed child relay's private environment, never set globally, passed in argv, printed, or written to a file. The child config digest is pinned to the validated snapshot and rechecked before using its credentials. The process attempts to revoke the installation token on completion or error; an unconfirmed revoke means the token expires automatically (the wrapper accepts only a short validity window). No child output is forwarded except validated success metadata; failure is deliberately reported generically to prevent accidental credential logging.
 
+**Who can read the key.** Every program under your account can, and that includes background workers. So install the App only on the one private repository that carries the messages, and give it only the rights named above. If you can, run the connection and keep the key under a second account of the computer.
+
+The wrapper and the relay refuse to start when `NODE_TLS_REJECT_UNAUTHORIZED=0` is set, because then nobody checks who is on the other side.
+
 ## Run one explicitly approved operation
 
 From compiled base source:

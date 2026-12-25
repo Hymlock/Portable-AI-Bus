@@ -164,6 +164,8 @@ export async function runAppRelay(input:Input,runtime:Runtime={}):Promise<Row>{
   invariant(input.confirm===true&&positive(input.appId)&&positive(input.installationId)&&positive(input.seq)&&['export','import','adopt-export','adopt-import','discover'].includes(input.operation),'explicit_confirmation_and_pinned_ids_required');
   invariant((input.operation==='export'||input.operation==='discover')?input.commentId===undefined:positive(input.commentId),'invalid_comment_id');
   invariant(input.operation==='discover'?(input.page===undefined||positive(input.page)&&input.page<=1000):input.page===undefined,'invalid_discovery_page');
+  // Without a check of the other side, somebody in between could read the token.
+  invariant(process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0','tls_check_is_turned_off');
   const root=fs.realpathSync(input.root),cfgPath=fs.realpathSync(input.relayConfigPath);
   assertActivationGuard(input.activationGuard);
   const c=cfgRead(cfgPath);

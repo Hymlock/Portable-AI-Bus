@@ -104,10 +104,9 @@ test('exact task activation intent required even with verified local import',asy
   const f=await fixture(t,{taskBody:'Plain task without standing activation intent'});
   await f.activate();await assert.rejects(f.share(),/task_outside_activation/);
 });
-test('direct legacy relay import cannot bypass the shared board decoded disclosure gate',async t=>{
+test('the direct relay way refuses a task with a local reference',async t=>{
   const body='PAB-REMOTE-TASK/1\n'+JSON.stringify({schemaVersion:1,activationId,contentCategory:'approved-nonsensitive-project',workKind:'task',capabilities:['analysis'],body:['file:','//','local','/private'].join('')});
-  const f=await fixture(t,{taskBody:body});await f.activate();
-  await assert.rejects(f.share(),/local_or_sensitive_reference_held/);
+  await assert.rejects(fixture(t,{taskBody:body}),/local_or_sensitive_reference_held/);   // it is refused before it goes out
 });
 test('ack/progress are not shared result reports',async t=>{
   const f=await fixture(t,{kind:'progress'});

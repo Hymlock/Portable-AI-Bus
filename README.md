@@ -8,13 +8,14 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 
 ## Try it in a few minutes, without an assistant
 
-You need only Git and Node.js 22 or newer. You play both assistants yourself, in a folder of its own, `bus-demo`. Nothing is sent to an AI company.
+You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
 ```bash
 git clone https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
 npm ci --ignore-scripts
 npm run compile
+mkdir ../bus-demo
 node dist/mailbox.js init --root ../bus-demo --agents claude,codex
 node dist/mailbox.js send --root ../bus-demo --from claude --to codex --kind task --subject "Login page" --body "Please check login.txt."
 node dist/mailbox.js inbox --root ../bus-demo --for codex
@@ -28,14 +29,14 @@ node dist/mailbox.js claim --root ../bus-demo --agent codex --paths login.txt --
 node dist/mailbox.js claim --root ../bus-demo --agent claude --paths login.txt --why "editing it"
 ```
 
-The bus refuses the second request, because "codex already holds login.txt". This is how two assistants keep out of each other's files. Delete the folder `bus-demo` when you are done. `--ignore-scripts` leaves out a part that real workers on Windows need, so run `npm ci` once more, without it, before you go on.
+The bus refuses the second request with an error, because "codex already holds login.txt". This is what should happen, and it is how two assistants keep out of each other's files. Delete the folder `bus-demo` when you are done. `--ignore-scripts` leaves out a part that real workers on Windows need, so run `npm ci` once more, without it, before you go on.
 
 ## What has been tried
 
 | System | Automatic tests | Real use with assistants |
 |---|---|---|
 | Windows | Yes | Yes, the bus is made and used on it |
-| Linux (Ubuntu) | Yes, but many worker tests run only on Windows | Nobody has told us yet |
+| Linux (Ubuntu) | Set up, but many worker tests run only on Windows | Nobody has told us yet |
 | Mac | The same | Nobody has told us yet |
 
 **Do you have a Mac or Linux?** [This test](docs/TEST-MAC-LINUX.md) takes about 15 minutes, costs nothing and needs no assistant. "Everything worked" helps as much as a fault.

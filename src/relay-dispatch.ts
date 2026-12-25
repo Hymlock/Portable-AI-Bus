@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { parseRelayConfig, relayConfigDigest, relayAssignmentDigest, RelayConfig } from './remote-relay';
+import { noLocalDisclosure, parseRelayConfig, relayConfigDigest, relayAssignmentDigest, RelayConfig } from './remote-relay';
 import { runAppRelay } from './remote-relay-token';
 import { callSeatTool } from './worker-client';
 
@@ -108,11 +108,7 @@ function resolved(activation:Activation,manifestPath:string){
   });
   return {...p,root,pemPath:pem,senders};
 }
-// Declared owner-approved categories are not permission to disclose secrets.
-// These checks are defense in depth, not an assertion that arbitrary prose is safe.
-export function noLocalDisclosure(text:string):boolean{
-  return !/(?:\bfile:\/\/|\b[A-Za-z]:[\\/]+|\\\\[^\s\\/]+[\\/]|(?:^|\s)\/(?:home|Users|tmp|mnt|var|etc|private)\/|\bdata:[^;\s]+;base64,|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9+/=]{512,})/i.test(text);
-}
+export {noLocalDisclosure};
 function checkTask(msg:unknown,c:RelayConfig,a:Activation,policy:Policy,maxBytes:number):string {
   // Existing immutable addressed task contract and secret-shape checks.
   const sha=relayAssignmentDigest(c,msg),m=object(msg)!;
