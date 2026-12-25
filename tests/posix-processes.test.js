@@ -34,6 +34,7 @@ test('a program that only mentions the bus is not a bus program', () => {
   assert.equal(identifyNodeProcess({ pid: 123, commandLine: '"C:/Program Files/node.exe" "C:/work/note.js" "C:/kit/dist/harness.js serve --root C:/work/Game"' }), undefined);
   assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '-e', 'x', ...tail] }), undefined);
   assert.equal(fromPs(123, `node /work/other.js ${tail.join(' ')}`), undefined);
+  assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '--eval=setInterval(()=>{},1000)', ...tail] }), undefined);
   assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '--require', ...tail] }), undefined, 'here the script is "serve"');
   assert.equal(fromPs(123, `node /work/other ${tail.join(' ')}`), undefined);
   assert.equal(fromPs(123, `node ${tail.join(' ')} --foo bar`), undefined);

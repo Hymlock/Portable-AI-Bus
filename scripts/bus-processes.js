@@ -71,9 +71,8 @@ function identifyNodeProcess(processInfo) {
   const pid = Number(processInfo.pid ?? processInfo.ProcessId);
   if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
   let at = 1;
-  // Node's own flags. One without `=` may take the next word as its value, so that nobody can tell
-  // which word is the script. The bus never starts its programs that way.
-  while (at < argv.length && /^--[\w-]+=/.test(argv[at])) at += 1;
+  // The script must come first. The bus never gives Node flags of its own, and after one, such as
+  // --eval, nobody can tell from outside which word is the script.
   const script = String(argv[at] ?? '').replace(/\\/g, '/');
   const args = argv.slice(at + 1);
   const option = (name) => {
