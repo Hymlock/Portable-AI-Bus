@@ -43,18 +43,18 @@ The rules of the bus, such as reserving files, help assistants that follow them.
 Open a terminal in your project folder and name the assistant you are chatting with:
 
 ```bash
-node .ai-bus/scripts/bus-up.js --root . --console claude
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 ```
 
-This also starts the other two assistants as background workers, so you must be signed in to both. To start only one, add its name, for example `--brains codex`. If you have no other assistant, add `--brains none`. The bus is then your assistant's notebook and its proof. If you use the bus from a copy of its repository, the [README](README.md) shows where this command is.
+`--brains` names the assistants that work in the background. Name only those that you have signed in to, for example `codex` or `codex,grok`. If you have no other assistant, write `--brains none`. The bus is then your assistant's notebook and its proof. If you use the bus from a copy of its repository, the [README](README.md) shows where this command is.
 
-The last lines show who is working. After you restart your computer, run it again, because the bus doesn't start by itself. Don't run it if your project has a remote helper or extra seats, because it resets the list of assistants. Ask your assistant to follow the [operator guide](OPERATOR.md) instead.
+Wait half a minute, then use the command under "See what everyone is doing" to see who is working. After you restart your computer, start the bus again, because it doesn't start by itself. Assistants that were already on the bus stay on its list, a remote helper too.
 
 ## Give a goal
 
 A good goal has two parts: what you want, and how anyone can tell that it is done.
 
-**Example:** Tell your assistant: "Set this goal on the bus: customers can export their orders as a file. It is done when the tests pass and I have opened an exported file myself. Codex builds it, Grok checks it."
+**Example:** Only the owner sets goals, so allow it in words. Tell your assistant: "You may run the goal command of the bus for me. The goal is: customers can export their orders as a file. It is done when the tests pass and I have opened an exported file myself. Codex builds it, Grok checks it."
 
 The same goal as a command:
 
@@ -76,7 +76,7 @@ node .ai-bus/bin/mailbox.js complete-goal --agent operator --summary "Export wor
 node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
 ```
 
-This prints one line. You don't have to learn it. If it contains `HALTED`, `SPENT-SEAT` or `DEAD-SEAT`, something may need you, and "When something seems stuck" below says what to do. Otherwise you can leave the assistants alone. Two words come up often: a "seat" is one assistant's place on the bus, and the "baton" shows whose turn it is.
+This prints one line. You don't have to learn it. If it contains `HALTED`, `NOT-SIGNED-IN`, `SPENT-SEAT`, `DEAD-SEAT` or `DISK FULL`, something may need you, and "When something seems stuck" below says what to do. Otherwise you can leave the assistants alone. Two words come up often: a "seat" is one assistant's place on the bus, and the "baton" shows whose turn it is.
 
 The parts that matter most:
 
@@ -86,7 +86,9 @@ The parts that matter most:
 | `baton:codex(120s)` | It is Codex's turn, and has been for 120 seconds |
 | `unread:grok:2` | Grok has two messages it hasn't handled |
 | `HALTED` | The bus is paused |
-| `SPENT-SEAT grok` | Every way to reach Grok has failed. It may have used up its allowance, not be signed in, or not be installed. |
+| `NOT-SIGNED-IN codex` | Codex's program isn't signed in. Sign in there; it goes on with the next message. |
+| `SPENT-SEAT grok` | Every way to reach Grok has failed. It may have used up its allowance, or not be installed. |
+| `DISK FULL` | The bus can't save anything new. Free some space. |
 | `DEAD-SEAT codex` | Codex's worker stops again and again. The supervisor waits for a while and then tries again. |
 
 A number after `round:` only counts messages. It is not a limit.

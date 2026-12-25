@@ -12,7 +12,7 @@ test('codex is found in the VS Code extension directory, not just on PATH', () =
   // on PATH. A PATH-only search reports "not installed" for a CLI that is present AND logged
   // in - which is exactly how `claude` was misdiagnosed as missing once already.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
-  const arch = process.platform === 'win32' ? 'windows-x86_64' : '';
+  const arch = process.platform === 'win32' ? 'windows-x86_64' : process.platform === 'darwin' ? 'macos-x86_64' : 'linux-x86_64';
   const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
   const binDir = path.join(home, '.vscode', 'extensions', 'openai.chatgpt-26.803.41515-win32-x64', 'bin', arch);
   fs.mkdirSync(binDir, { recursive: true });
@@ -20,6 +20,8 @@ test('codex is found in the VS Code extension directory, not just on PATH', () =
 
   const savedHome = process.env.USERPROFILE;
   const savedPath = process.env.PATH;
+  const savedData = process.env.APPDATA;
+  delete process.env.APPDATA;
   const savedExplicit = process.env.CODEX_CLI_PATH;
   process.env.USERPROFILE = home;
   process.env.PATH = '';
@@ -29,8 +31,25 @@ test('codex is found in the VS Code extension directory, not just on PATH', () =
   } finally {
     if (savedHome === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedHome;
     process.env.PATH = savedPath;
+    if (savedData !== undefined) process.env.APPDATA = savedData;
     if (savedExplicit) process.env.CODEX_CLI_PATH = savedExplicit;
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('on Windows, codex is found inside the npm package too', { skip: process.platform !== 'win32' }, () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-npm-'));
+  const real = path.join(base, 'npm', 'node_modules', '@openai', 'codex', 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe');
+  fs.mkdirSync(path.dirname(real), { recursive: true });
+  fs.writeFileSync(real, '');
+  const names = ['APPDATA', 'USERPROFILE', 'PATH', 'CODEX_CLI_PATH'], saved = names.map((name) => process.env[name]);
+  Object.assign(process.env, { APPDATA: base, USERPROFILE: base, PATH: '' });
+  delete process.env.CODEX_CLI_PATH;
+  try {
+    assert.equal(resolveCodexCommand(), real);
+  } finally {
+    names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 

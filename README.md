@@ -11,30 +11,36 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 - **Node.js 22 or newer** to build or run the bus from a copy of this repository. The automatic tests use version 24. On Linux you also need Python, `make` and a C++ compiler.
 - **At least one signed-in assistant.** With two or three, they can share the work and check each other. With one, see [only one assistant](#only-one-assistant). Sign in to every assistant that you start: the bus doesn't look for the ones that are signed in.
 - **VS Code 1.101 or newer**, only if you want the extension.
+- **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. The assistants' websites can't take part.
 
 | Assistant | Install | Sign in | Check |
 |---|---|---|---|
-| Claude | `npm install -g @anthropic-ai/claude-code` | `claude auth login` | `claude --version` |
+| Claude | `npm install -g @anthropic-ai/claude-code` | `claude auth login` | `claude auth status --text` |
 | Codex | The Codex extension for VS Code, or `npm install -g @openai/codex` | `codex login` | `codex login status` |
 | Grok | `npm install -g @xai-official/grok` | `grok login` | `grok --version` (this shows only that it is installed) |
 
-On Windows, the bus looks for `codex.exe`. If you installed Codex with npm and its worker isn't found, set the environment variable `CODEX_CLI_PATH` to the full path of that program. `GROK_CLI_PATH` does the same for Grok.
+The bus finds Codex in both places. After installing only the extension, sign in inside the extension, because `codex login` works only with the npm version. If a program is somewhere else, set the environment variable `CODEX_CLI_PATH` or `GROK_CLI_PATH` to its full path.
+
+If Windows PowerShell says that running scripts is disabled on this system, use the Command Prompt for the `npm` commands.
 
 You don't need an API key. Claude can also use one from Anthropic. Codex and Grok work only through their own command-line programs. See [provider sign-in](docs/AUTH.md).
 
 ## Install
 
+If you have VS Code, take the first way, even if you chat in another window. It also gives your assistants their instructions.
+
 ### With VS Code
 
-Look on this project's GitHub page under "Releases" for a file whose name ends in `.vsix`. That file is the extension. Download it, open the Extensions view in VS Code, choose "Install from VSIX" in the menu with the three dots, and pick the file.
+Look on this project's GitHub page under "Releases" for a file whose name ends in `.vsix`. That file is the extension. Its name holds its version. If that is older than the version on this page, don't use it, because this page doesn't fit it. Otherwise download it, open the Extensions view in VS Code, choose "Install from VSIX" in the menu with the three dots, and pick the file.
 
-If there is no such file, press the green "Code" button on the same page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type these three lines:
+If there is no such file, press the green "Code" button on the same page, choose "Download ZIP" and unpack it. Open a terminal in the unpacked folder and type these two lines:
 
 ```bash
 npm ci
 npm run package
-code --install-extension portable-ai-bus-0.9.0.vsix
 ```
+
+This makes the `.vsix` file in the same folder. Install it in VS Code as described above.
 
 Open your project in VS Code, trust the folder, and run **Portable AI Bus: Initialize Workspace** from the Command Palette. This creates a `.ai-bus` folder and instruction files for the assistants. Instruction files that you wrote yourself are kept. Files that the bus made, and that nobody changed, can be updated.
 
@@ -58,28 +64,32 @@ If you installed without VS Code, type the later commands in the folder where yo
 
 ## Start, restart and pause
 
+**Commit your project to Git first.** The workers change files and run programs without asking you. The [guide for people](HUMAN_GUIDE.md) says more about that.
+
 Run these in your project folder. `--console` names the assistant whose chat window you are using: `claude`, `codex` or `grok`.
-
-```bash
-node .ai-bus/scripts/bus-up.js --root . --console claude
-```
-
-This starts the local server, a background worker for each of the other two assistants, and a supervisor that starts a worker again if it stops unexpectedly. You must be signed in to both of them. Running it again keeps the programs that already run, and it adds the assistants that you name to the list on the bus. All others stay on it, a remote helper too.
-
-If you leave out `--brains`, the bus starts both of the others. So name only those that you have signed in to:
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 ```
 
-`--brains` takes at most two workers, separated by a comma. Don't list the assistant you are chatting with, because the bus refuses that.
+`--brains` names your other assistants, the ones that work in the background: one or two, separated by a comma, for example `codex,grok`. Name only those that you have signed in to. If you leave it out, the bus starts both of the others. Don't list the assistant you are chatting with, because the bus refuses that.
+
+This starts the local server, a background worker for each assistant that you named, and a supervisor that starts a worker again if it stops unexpectedly. Running it again keeps the programs that already run, and it adds the assistants that you name to the list on the bus. All others stay on it, a remote helper too.
+
+**Did it work?** Wait half a minute and type:
+
+```bash
+node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
+```
+
+If the line contains `brains:codex`, the worker is running. Whether Codex is signed in shows with its first answer.
 
 Restarting doesn't install anything. To update, first end the running parts of the bus, because they still use the old files. Then install the new version, as [distribution](docs/DISTRIBUTION.md) describes, and start the bus with the same options as before.
 
 If nothing was updated and you only want to restart it:
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --console claude
+node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex
 ```
 
 To pause the work and continue later:
@@ -95,14 +105,21 @@ While the bus is paused, it refuses the assistants' messages, reservations and c
 
 This example needs a second assistant. If you have only one, go to the next section.
 
-You can simply ask the assistant in your chat window to use the bus. These are the commands behind it, for a bus with Claude in the chat window and a Codex worker running:
+Write this to the assistant in your chat window. Here it is Claude, and Codex works in the background:
+
+> Use Portable AI Bus in this project. Ask Codex to reply with the words: ready, maple 42. Codex should change nothing. Wait for the answer and show it to me.
+
+Codex needs a minute or more. If Claude stops before the answer is there, write: "Please check the bus." A chat window can't wake up by itself. If you installed without VS Code, add to the first message: "Your seat is claude. The commands are in `node .ai-bus/bin/worker-client.js`."
+
+When you see `ready, maple 42`, everything works. Then give real work in the same way. These are the commands behind it, if you want to type them yourself:
 
 ```bash
 node .ai-bus/bin/mailbox.js goal --statement "Add a dark mode" --done-when "Tests pass and the settings page has a switch"
 node .ai-bus/bin/mailbox.js send --from claude --to codex --kind task --subject "Add the switch" --body "Reserve the settings page first. Report what you changed and tested."
-node .ai-bus/bin/mailbox.js status
 node .ai-bus/bin/mailbox.js inbox --for claude
 ```
+
+Run the last command again until it shows a message marked `codex -> claude` that answers you. A message marked `[ack]` is only a receipt.
 
 A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
@@ -114,7 +131,7 @@ Start the bus without workers:
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
 ```
 
-Then tell your assistant: "Set this goal on the bus. Write down there what you finish, with proof, and leave a note about what is still open." In a new chat, say: "Read the bus and go on."
+Then tell your assistant what you want, and add: "You may run the goal command of the bus for me. Write down there what you finish, with proof, and leave a note about what is still open." In a new chat, say: "Read the bus and go on."
 
 Nobody works in the background, and nobody else checks the result. So look at it yourself before you call a goal done. A job for a specialist waits until you have a second assistant, because nobody can review their own work.
 

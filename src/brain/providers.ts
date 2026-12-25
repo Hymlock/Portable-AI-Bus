@@ -510,18 +510,32 @@ export function resolveCodexCommand(explicit?: string): string {
     } catch { /* keep looking */ }
   }
 
+  // npm on Windows puts only a .cmd file on the PATH, which Node can't start. The real program is inside the package,
+  // in a folder whose name changes with the version.
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    try {
+      const packages = nodePath.join(process.env.APPDATA, 'npm', 'node_modules', '@openai');
+      const found = nodeFs.readdirSync(packages, { recursive: true, encoding: 'utf8' })
+        .find((file) => nodePath.basename(file).toLowerCase() === exe);
+      if (found) return nodePath.join(packages, found);
+    } catch { /* not installed with npm */ }
+  }
+
   const home = process.env.USERPROFILE || process.env.HOME;
   if (home) {
     const extensions = nodePath.join(home, '.vscode', 'extensions');
     try {
-      const arch = process.platform === 'win32' ? 'windows-x86_64' : '';
+      const system = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+      const cpu = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
       const match = nodeFs.readdirSync(extensions)
         .filter((name) => name.startsWith('openai.chatgpt'))
         .sort()
         .reverse();
       for (const name of match) {
-        const candidate = nodePath.join(extensions, name, 'bin', arch, exe);
-        if (nodeFs.existsSync(candidate)) return candidate;
+        for (const folder of [`${system}-${cpu}`, `${system}-x86_64`, '']) {
+          const candidate = nodePath.join(extensions, name, 'bin', folder, exe);
+          if (nodeFs.existsSync(candidate)) return candidate;
+        }
       }
     } catch { /* fall through */ }
   }

@@ -307,8 +307,10 @@ const holder = state?.baton?.holder ?? null;
 const heldSeconds = state?.baton?.since ? (Date.now() - Date.parse(state.baton.since)) / 1000 : Infinity;
 
 if (!holder) {
-  mailbox(['send', '--from', consoleSeat, '--to', consoleSeat, '--kind', 'note',
-           '--subject', 'bus-up: taking the baton', '--body', 'no holder', '--keep-baton']);
+  const own = Number(/sent #(\d+)/.exec(mailbox(['send', '--from', consoleSeat, '--to', consoleSeat, '--kind', 'note',
+    '--subject', 'bus-up: taking the baton', '--body', 'no holder', '--keep-baton']))?.[1]);
+  // Nobody has to read this. As unread mail, a new user takes it for the first answer.
+  if (own) new (require(path.join(DIST, 'mailbox.js')).MailboxStore)(root).acknowledge(consoleSeat, [own]).catch(() => undefined);
   log(`baton        taken by ${consoleSeat} (was unheld)`);
 } else if (holder === consoleSeat) {
   log(`baton        already ${consoleSeat}`);
