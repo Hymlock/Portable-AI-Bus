@@ -11,8 +11,7 @@ const DIST = fs.existsSync(path.join(REPO, 'dist', 'brain', 'cli.js'))
   : path.join(REPO, 'bin');
 
 function option(name, fallback) {
-  const index = process.argv.indexOf(name);
-  return index >= 0 && index + 1 < process.argv.length ? process.argv[index + 1] : fallback;
+  return uniqueOption(name) ?? fallback;
 }
 
 function uniqueOption(name) {
@@ -22,6 +21,19 @@ function uniqueOption(name) {
   const value = process.argv[indexes[0] + 1];
   if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for ${name}.`);
   return value;
+}
+
+function checkOptionSyntax(){
+  const allowed=new Set(['--root','--workdir','--claim-repo','--console','--brains','--brain','--lease-timeout-s']);
+  const seen=new Set();
+  for(let i=2;i<process.argv.length;i++){
+    const key=process.argv[i];
+    if(!allowed.has(key))throw new Error('Unknown restart option: '+key);
+    if(seen.has(key))throw new Error('Duplicate option: '+key);
+    seen.add(key);
+    if(process.argv[i+1]===undefined||process.argv[i+1].startsWith('--'))throw new Error('Missing value for '+key+'.');
+    i++;
+  }
 }
 
 /**
@@ -42,6 +54,7 @@ function unreadyBrainCodeMarkers({ root, brains, processes, distRoot = DIST }) {
 }
 
 async function main() {
+  checkOptionSyntax();
   const repo = REPO;
   const root = path.resolve(option('--root', process.cwd()));
   const workdir = path.resolve(option('--workdir', root));
@@ -51,24 +64,34 @@ async function main() {
   // seat happens to be piloting. bus-up enforces the ceiling; this must not disagree with it.
   const FUNDED_SEATS = ['claude', 'codex', 'grok'];
   const consoleSeat = option('--console', 'claude');
-  const brains = option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','))
-    .split(',').map((item) => item.trim()).filter(Boolean);
+  const rawBrains=option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
+  const brains=rawBrains===''?[]:rawBrains.split(',').map(item=>item.trim());
   const brainFile = path.resolve(option('--brain', path.join(repo, 'brains', 'agent-seat.js')));
-  const leaseTimeoutMs = Math.max(1, Number(option('--lease-timeout-s', '120'))) * 1000;
+  const timeoutSeconds=Number(option('--lease-timeout-s','120'));
+  if(!Number.isFinite(timeoutSeconds)||timeoutSeconds<=0)throw new Error('Invalid --lease-timeout-s.');
+  const leaseTimeoutMs=Math.max(1,timeoutSeconds)*1000;
   if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--root is not a directory: ${root}`);
   if (!fs.statSync(workdir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--workdir is not a directory: ${workdir}`);
   if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--claim-repo is not a directory: ${claimRepo}`);
 
+  // The exact argument vector is used for both preflight and actual startup.
+  // Validate before enumerating or stopping any running process.
+  const startupArgs=[
+    path.join(repo, 'scripts', 'bus-up.js'),'--root',root,'--workdir',workdir,'--claim-repo',claimRepo,
+    '--console',consoleSeat,'--brains',rawBrains,'--brain',brainFile
+  ];
+  const checked=spawnSync(process.execPath,[...startupArgs,'--check'],{cwd:repo,encoding:'utf8',windowsHide:true});
+  process.stdout.write(checked.stdout||'');process.stderr.write(checked.stderr||'');
+  if(checked.error||checked.status!==0)throw new Error('Startup preflight refused; no processes stopped.');
+  // A process or permission may change after preflight; runtime verification
+  // below remains authoritative, and this check makes no health guarantee.
   const exact = processesForRoot(listNodeProcesses(), root);
   const owned = exact.filter((item) =>
     item.type === 'harness' || item.type === 'brain' || item.type === 'supervisor');
   process.stdout.write(`stopping     ${owned.length} exact-root process(es): ${owned.map((item) => item.pid).join(', ') || 'none'}\n`);
   await stopExactProcesses(owned);
 
-  const result = spawnSync(process.execPath, [
-    path.join(repo, 'scripts', 'bus-up.js'), '--root', root, '--workdir', workdir, '--claim-repo', claimRepo,
-    '--console', consoleSeat, '--brains', brains.join(','), '--brain', brainFile
-  ], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const result=spawnSync(process.execPath,startupArgs,{cwd:repo,encoding:'utf8',windowsHide:true});
   process.stdout.write(result.stdout || '');
   process.stderr.write(result.stderr || '');
   if (result.status !== 0) throw new Error(`bus-up failed with exit ${result.status}`);

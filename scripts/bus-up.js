@@ -34,8 +34,7 @@ const DIST = fs.existsSync(path.join(REPO, 'dist', 'harness.js'))
   : path.join(REPO, 'bin');
 
 function option(name, fallback) {
-  const index = process.argv.indexOf(name);
-  return index >= 0 && index + 1 < process.argv.length ? process.argv[index + 1] : fallback;
+  return uniqueOption(name) ?? fallback;
 }
 
 function uniqueOption(name) {
@@ -46,6 +45,22 @@ function uniqueOption(name) {
   if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for ${name}.`);
   return value;
 }
+
+function checkOptionSyntax() {
+  const values=new Set(['--root','--workdir','--claim-repo','--console','--brains','--brain']);
+  const seen=new Set();
+  for(let i=2;i<process.argv.length;i++){
+    const key=process.argv[i];
+    if(seen.has(key))throw new Error('Duplicate option: '+key);
+    seen.add(key);
+    if(key==='--check')continue;
+    if(!values.has(key))throw new Error('Unknown startup option: '+key);
+    if(process.argv[i+1]===undefined||process.argv[i+1].startsWith('--'))throw new Error('Missing value for '+key+'.');
+    i++;
+  }
+}
+checkOptionSyntax();
+const checkOnly=process.argv.includes('--check');
 
 const defaultRoot = path.basename(REPO) === '.ai-bus' ? path.dirname(REPO) : process.cwd();
 const root = path.resolve(option('--root', defaultRoot));
@@ -63,8 +78,8 @@ if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) {
 // would only have been right while claude happens to be the pilot.
 const FUNDED_SEATS = ['claude', 'codex', 'grok'];
 const consoleSeat = option('--console', 'claude');
-const brainSeats = option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','))
-  .split(',').map((s) => s.trim()).filter(Boolean);
+const rawBrains = option('--brains', FUNDED_SEATS.filter((seat) => seat !== consoleSeat).join(','));
+const brainSeats = rawBrains === '' ? [] : rawBrains.split(',').map((s) => s.trim());
 const brainFile = path.resolve(option('--brain', path.join(REPO, 'brains', 'agent-seat.js')));
 const allSeats = [...new Set([consoleSeat, ...brainSeats])];
 
@@ -94,6 +109,19 @@ if (brainSeats.length > MAX_BRAINS) {
   process.exit(2);
 }
 
+if(new Set(brainSeats).size!==brainSeats.length)throw new Error('Duplicate brain seat.');
+const {isSeatName,uniqueSeatNames}=require(path.join(DIST,'seat-name.js'));
+if(!isSeatName(consoleSeat)||brainSeats.some(s=>!isSeatName(s)))throw new Error('Invalid console or brain seat name.');
+uniqueSeatNames([consoleSeat,...brainSeats]);
+for(const [label,dir] of [['--root',root],['--workdir',workdir],['--claim-repo',claimRepo]]){
+  if(!fs.statSync(dir,{throwIfNoEntry:false})?.isDirectory())throw new Error(label+' is not a directory: '+dir);
+}
+for(const file of [brainFile,...['mailbox.js','harness.js','worker-client.js','brain/cli.js','seat-name.js'].map(name=>path.join(DIST,name))]){
+  if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile())throw new Error('Required startup file is missing: '+file);
+}
+if(samePath(brainFile,path.join(REPO,'brains','agent-seat.js'))&&brainSeats.some(s=>!FUNDED_SEATS.includes(s))){
+  throw new Error('Default agent-seat brain requires a funded seat; custom seats need their own brain.');
+}
 const log = (line) => console.log(line);
 
 /**
@@ -132,6 +160,17 @@ function mailbox(args) {
   return (result.stdout || '') + (result.stderr || '');
 }
 
+// Read-only preflight uses the same mailbox binary and additive roster rule
+// as startup. No initialization, bootstrap, start, or stop is performed here.
+const existingStatus=JSON.parse(mailbox(['status','--json']).trim());
+const checkedRoster=uniqueSeatNames([...existingStatus.agents,...allSeats]);
+const kept=checkedRoster.filter(seat=>!allSeats.includes(seat));
+if(checkOnly){
+  log('preflight    configuration valid (read-only; startup health not tested)');
+  log('seats        '+checkedRoster.join(', '));
+  log('kept         '+(kept.join(', ')||'none'));
+  process.exit(0);
+}
 // --- 1. runtime kit and seats ----------------------------------------------------
 
 const stagedRepo = path.basename(REPO).toLowerCase() === '.ai-bus';
