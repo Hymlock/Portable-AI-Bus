@@ -229,10 +229,11 @@ test('timeout terminates descendants in the owned process tree', async (t) => {
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const beats = path.join(root, 'beats.txt');
   // The grandchild writes one letter every 50 ms. It ends by itself after 8 seconds.
+  // On Windows, Node itself ends an ordinary child with its parent, so only a detached one shows that the whole tree is ended.
   const childCode = `setTimeout(() => process.exit(), 8000);
     setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(beats)}, 'x'), 50)`;
   const parentCode = `require('node:child_process').spawn(process.execPath,
-    ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`;
+    ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' }); setInterval(() => {}, 1000)`;
   await fs.writeFile(
     path.join(root, '.ai-bus', 'capabilities.json'),
     JSON.stringify({ version: 1, capabilities: [{ id: 'tree', command: process.execPath, args: ['-e', parentCode], timeoutMs: 2000 }] }),
