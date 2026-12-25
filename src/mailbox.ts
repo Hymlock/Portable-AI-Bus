@@ -1,3 +1,4 @@
+import { isSeatName, uniqueSeatNames } from './seat-name';
 import * as fs from 'node:fs/promises';
 import { realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
@@ -3154,6 +3155,7 @@ export class MailboxStore {
       return this.defaultState();
     }
     const state = await this.readJson<MailboxState>(this.paths.statePath);
+    uniqueSeatNames(state.agents);
     state.haltPolicy = {
       onStepCompletion: state.haltPolicy?.onStepCompletion === true,
       onGoalCompletion: state.haltPolicy?.onGoalCompletion !== false,
@@ -3571,11 +3573,11 @@ export class MailboxStore {
   }
 
   private uniqueAgents(agents: string[]) {
-    return Array.from(new Set(agents.map((agent) => agent.trim()).filter(Boolean))).sort();
+    return uniqueSeatNames(agents);
   }
 
   private assertAgent(agent: string, label: string) {
-    if (!agent || !/^[a-zA-Z0-9_.-]+$/.test(agent)) {
+    if (!isSeatName(agent)) {
       throw new Error(`Invalid ${label}: ${agent || '<empty>'}`);
     }
   }

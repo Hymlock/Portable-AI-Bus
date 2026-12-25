@@ -1,3 +1,4 @@
+import { isSeatName } from './seat-name';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as http from 'node:http';
@@ -1293,8 +1294,8 @@ function stableJson(value: unknown): string {
 }
 
 function requireAgent(value: unknown) {
-  const agent = requireString(value, 'agent', 100);
-  if (!/^[a-zA-Z0-9_.-]+$/.test(agent)) {
+  const agent = requireString(value, 'agent', 64);
+  if (!isSeatName(agent)) {
     throw new InputValidationError('Invalid agent id.');
   }
   return agent;

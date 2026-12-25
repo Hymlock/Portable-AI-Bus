@@ -125,3 +125,27 @@ test('interrupted hire with exact profile but no earlier job or link reuses revi
  assert.equal(specialists.show('private-critic').sha256,privateRevision.sha256);
  assert.equal(f.talent.projectLinkMatches(f.hire.talentId,f.root,'private-critic'),false);
 });
+
+test('shared exact-case seat names: dotted authenticated reviewer actually settles; case collision atomic',async t=>{
+ const f=await fixture(t);await f.bus.registerAgents(['helper.2','Ada']);
+ const before=await f.bus.snapshot();
+ await assert.rejects(f.bus.ensureInitialized([...before.agents,'ada']),/Case-only seat collision/);
+ await assert.rejects(f.bus.registerAgents(['x'.repeat(65)]),/Invalid seat name/);
+ assert.deepEqual(await f.bus.snapshot(),before);
+ const {ProjectSpecialists}=require('../dist/project-specialists'),profiles=new ProjectSpecialists(f.root);
+ assert.throws(()=>profiles.enrollMemoryless({id:'helper.2',name:'Wrong ID',role:'Review',authority:'review-recommendation'},true));
+ const revision=profiles.enrollMemoryless({id:'critic',name:'Cinema Critic',role:'Review exact artifact',authority:'review-recommendation'},true);
+ await f.rewards.configure({active:true,reviewers:['helper.2'],confirm:true});
+ const job=await f.bus.send({from:'helper.2',to:'host',kind:'task',subject:'Fixture review',body:'Actual artifact review'});
+ const proof=await f.bus.recordEvidence({agent:'host',workId:job.seq,subject:'artifact:clip.txt',statement:'sha256:'+f.artifactSha});
+ await new Promise(r=>setTimeout(r,10));await f.bus.promoteEvidence({agent:'helper.2',id:proof.id,kind:'artifact-digest'});
+ const e=await f.bus.recordEvidence({agent:'helper.2',workId:job.seq,subject:'specialist:critic:artifact:sha256:'+f.artifactSha+':revision:'+revision.sha256,statement:'review:relayed-ai:accept'});
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const {HarnessServer}=require('../dist/harness'),server=new HarnessServer(f.root,{token:'owner-test',seatTokens:{'helper.2':'helper-test'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);
+ try{
+  const r=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer helper-test','content-type':'application/json'},body:JSON.stringify({requestId:'dotted-helper-settlement',name:'reward_assess',input:{account:'specialist:critic',workId:job.seq,evidenceId:e.id,specialistRevision:revision.sha256,artifactProofId:proof.id,disposition:'accepted',rubric:f.report.rubric,reason:f.report.reason,lesson:f.report.lesson}})});
+  const result=await r.json();assert.equal(r.status,200,JSON.stringify(result));assert.equal(result.result.entry.event.reviewer,'helper.2');
+ }finally{await server.stop();}
+ assert.equal(profiles.reviews('critic')[0].recordedBy,'helper.2');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+});

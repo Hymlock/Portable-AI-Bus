@@ -1,3 +1,4 @@
+import { isSeatName } from './seat-name';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -11,7 +12,7 @@ import {EvidenceStore,hashProjectArtifact} from './evidence';
 type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
 const key=(x:unknown):x is string=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(x);
-const seat=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(x);
+const seat=isSeatName;
 const sha=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 function requireJob(x:unknown,e:string):asserts x{if(!x)throw Error(e);}

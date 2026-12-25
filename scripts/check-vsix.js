@@ -31,6 +31,7 @@ const REQUIRED = [
   { prefix: 'extension/dist/remote-host-cli.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/shared-relay-results.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/worker-client.js', why: 'transitive project relay runtime dependency' },
+  { prefix: 'extension/dist/seat-name.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/mailbox.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/workspace-key.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/evidence.js', why: 'transitive project relay runtime dependency' },

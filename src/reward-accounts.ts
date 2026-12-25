@@ -1,3 +1,4 @@
+import { isSeatName } from './seat-name';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -27,8 +28,8 @@ const validKinds=(v:unknown):v is AccountKind[]=>Array.isArray(v)&&v.length>=1&&
 const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
-const seat=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,64}$/.test(x);
-const account=(x:unknown):x is Account=>typeof x==='string'&&/^(seat:[A-Za-z0-9_.-]{1,64}|specialist:[a-z][a-z0-9-]{0,47})$/.test(x);
+const seat=isSeatName;
+const account=(x:unknown):x is Account=>typeof x==='string'&&(x.startsWith('seat:')?isSeatName(x.slice(5)):/^specialist:[a-z][a-z0-9-]{0,47}$/.test(x));
 const pos=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0;
 const text=(x:unknown):x is string=>typeof x==='string'&&!!x.trim()&&Buffer.byteLength(x)<=1024&&!/[\x00-\x1f]/.test(x);
 const date=(x:unknown)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
