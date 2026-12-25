@@ -99,6 +99,8 @@ async function change(id,pc,o,remove,progress,method){
   const args=[remove?'uninstall':'install','--id',item.how,'-e','--source','winget','--silent','--disable-interactivity','--accept-source-agreements'];
   // The user accepted the licenses on the review page.
   if(!remove)args.push('--accept-package-agreements','--no-upgrade');
+  // Python's own tests and manual are two more packages that some computers check for minutes.
+  if(!remove&&id==='python')args.push('--custom','Include_test=0 Include_doc=0');
   if(!remove&&id==='msvc')args.push('--override','--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended');
   const code=await invoke(pc,o,winget,args,{},[0,...RESTART,...(remove?[]:PRESENT)]);
   return RESTART.includes(code)?'winget, restart':PRESENT.includes(code)?'present':'winget';

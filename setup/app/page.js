@@ -96,10 +96,10 @@ const P = [
 function progress() {
     const p = S.progress ?? {}, part = p.total ? Math.min(1, p.done / p.total) : null, count = S.jobs.filter((x) => S.state[x] === 'done').length, pct = S.jobs.length ? (count + (part ?? 0)) / S.jobs.length * 100 : 0;
     if (S.loading) return { pct: (part ?? 0) * 100, text: p.total ? `${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : 'Starting…', list: '' };
-    return { pct, text: `${p.id ? `${p.phase === 'downloading' ? 'Downloading' : 'Setting up'} ${esc(nameOf(p.id))}${p.total ? `: ${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : ''}` : 'Starting…'}`, list: S.jobs.map((x) => { const s = S.state[x]; return `<li class="${s ? '' : 'wait'}"><span class="${s === 'failed' ? 'warn' : 'ok'}">${s === 'done' ? '✓' : s === 'failed' ? '!' : ''}</span><span>${esc(nameOf(x))}</span><span class="dim">${{ done: 'Done', failed: 'Not installed', now: 'Working…' }[s] ?? 'Waiting'}</span></li>`; }).join('') };
+    return { pct, text: `${p.id ? `${p.phase === 'downloading' ? 'Downloading' : 'Setting up'} ${esc(nameOf(p.id))}${p.phase === 'downloading' && p.total ? `: ${gb(Math.max(0.01, p.done / 1e9))} of ${gb(p.total / 1e9)}` : ''}` : 'Starting…'}${p.id && p.phase !== 'downloading' && Date.now() - S.since >= 60000 ? '. This one is still working. On some computers Windows checks every part of a program first, and that can take up to 20 minutes.' : ''}`, list: S.jobs.map((x) => { const s = S.state[x]; return `<li class="${s ? '' : 'wait'}"><span class="${s === 'failed' ? 'warn' : 'ok'}">${s === 'done' ? '✓' : s === 'failed' ? '!' : ''}</span><span>${esc(nameOf(x))}</span><span class="dim">${{ done: 'Done', failed: 'Not installed', now: 'Working…' }[s] ?? 'Waiting'}</span></li>`; }).join('') };
 }
 /** Changes only the bar and the words, so that a button keeps still under the mouse. */
-let painted = 0, waitingPaint = 0;
+let painted = 0, waitingPaint = 0, slow = 0;
 function paint() {
   const late = 250 - (Date.now() - painted);
   if (late > 0) { waitingPaint ||= setTimeout(paint, late); return; }
@@ -350,6 +350,7 @@ document.addEventListener('input', (e) => {
 });
 window.setup.on((p) => {
   if (p.closing) { ask('Setup is still working', `Please wait until it is finished${S.loading ? ', or press Cancel first' : S.view === 'wizard' && S.step === 4 && !S.asst ? ', or press Stop first' : ''}. Closing now could leave something half done.`, 'OK', () => {}, 'Go back'); return; }
+  if (S.progress?.id !== p.id || S.progress?.phase !== p.phase) { S.since = Date.now(); clearTimeout(slow); slow = setTimeout(() => { if ($('#bar')) paint(); }, 60500); }
   S.progress = p;
   if (S.view === 'wizard' && S.step === 4 && S.jobs.includes(p.id)) { for (const x of S.jobs) if (S.state[x] === 'now' && x !== p.id) S.state[x] = 'done'; S.state[p.id] = ['installed', 'already', 'done'].includes(p.phase) ? 'done' : ['failed', 'skipped'].includes(p.phase) ? 'failed' : 'now'; }
   if ($('#bar')) paint(); else if (S.page === 'update' && p.root && !$('#dlg').open) draw();
