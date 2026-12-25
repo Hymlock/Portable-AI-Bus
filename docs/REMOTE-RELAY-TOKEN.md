@@ -1,5 +1,7 @@
 # Optional local GitHub App token wrapper
 
+> For assistants and developers. If you own the project, read [Connect a remote helper](REMOTE-HELPER.md) instead.
+
 The relay can use a separate GitHub App bot as the local operator, while a cloud worker acts through its own verified GitHub user identity. This prevents treating the same account's operator comment as a remote worker reply. The optional wrapper is shipped in the same Portable AI Bus source and does not provision a GitHub App, account, installation, repo or issue.
 
 ## One-time authorized operator provisioning

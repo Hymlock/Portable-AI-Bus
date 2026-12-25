@@ -32,7 +32,7 @@ Claims count for one folder. If you commit in another worktree than `--root`, st
 **To end the bus:**
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --stop-only
+node .ai-bus/scripts/bus-down.js --root .
 ```
 
 This ends the supervisor, the server and the brains of exactly this root, together with the provider programs that the brains started, and prints what it ended. A turn that is running is cut off, so halt the bus first and wait if you can. Two things are separate programs and go on: joint voice, and the connection to a remote helper. End joint voice with its own command. End the connection by closing its terminal window.

@@ -1,5 +1,7 @@
 # Single-bus standing remote seat activation
 
+> For assistants and developers. If you own the project, read [Connect a remote helper](REMOTE-HELPER.md) instead.
+
 A project owner can activate a local project bus **once**, authorizing its named registered local seats to use a dedicated remote Duet mailbox under bounded content and work policy. Membership persists until the owner pauses/revokes or changes that activation. There is no mandatory expiry or per-task owner prompt. An optional owner-chosen expiration is supported; a per-task provider wake/time budget is a separate matter. This selector is provider-neutral and uses the existing fixed GitHub App token wrapper and relay. It does not hand the remote service local credentials, source files, unrestricted tools, shell, or other project mail.
 
 ## Provision one bus and transport

@@ -1,5 +1,7 @@
 # Shared remote results (local project board)
 
+> For assistants and developers. If you own the project, read [Connect a remote helper](REMOTE-HELPER.md) instead.
+
 This is an optional part of the **same explicit project-bus activation** used for the remote Duet relay. It is not a second remote service, a broadcast mailbox, a worker launch, or a permission grant. The originating requester still receives the single authenticated note through the existing relay with preserveBaton. A locally approved shared result is visible only under the current activation and current registered project-seat credentials.
 
 ## One owner activation, no per-result relay-sharing confirmation

@@ -272,7 +272,7 @@ All names start with `portableAiBus.`
   - **In the background, without a window.** The bus can run the command line versions of Claude, Codex and Grok by itself, with no app open, if they are installed and signed in. They then answer their mail on their own. At most two of them run at the same time.
 - **Systems.** Windows is the main system. See [what has been tried](#what-has-been-tried).
 - **Permissions.** Background workers have the same rights as your account on the computer, and they don't ask before they change files or run programs. Keep your work in Git.
-- **A pause doesn't stop running work.** To end the bus, use `bus-restart.js` with `--stop-only`, see the [operator guide](OPERATOR.md). `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and begins nothing new before you continue. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
+- **A pause doesn't stop running work.** To end the bus, use `bus-down.js`, see the [operator guide](OPERATOR.md). `halt` refuses the assistants' new messages, claims and checks. It doesn't stop running tasks: a worker in the middle of one finishes that step, and begins nothing new before you continue. A worker with nothing to do may end the next time it waits. The supervisor doesn't start it again during the pause, but may do so after `resume`, when messages are waiting for it. The server and the supervisor keep running.
 - **Your chat window.** The bus can't wake another company's chat window by itself.
 - **Remote wake-ups.** A direct link that lets a provider wake a remote helper is not included. The computer that hosts the bus must supply it, or someone checks by hand.
 - **Trust.** The bus coordinates assistants that cooperate. It doesn't protect them from each other.
@@ -296,6 +296,7 @@ All names start with `portableAiBus.`
 | [Playbooks](docs/TALENT-PLAYBOOKS.md) | Lessons that carry over |
 | [Credits and demerits](docs/REWARD-ACCOUNTS.md) | Virtual points for specialists |
 | [Joint voice](docs/JOINT-VOICE.md) | Several voice assistants on one call |
+| [Connect a remote helper](docs/REMOTE-HELPER.md) | Connecting, trying and ending a remote helper, for the owner |
 | [Remote connection](docs/REMOTE-CONNECTION.md) | Planning a remote helper |
 | [One-time activation](docs/RELAY-ACTIVATE.md) | Activating a remote helper once |
 | [Sending work](docs/RELAY-DISPATCH.md) | Who may send it work |

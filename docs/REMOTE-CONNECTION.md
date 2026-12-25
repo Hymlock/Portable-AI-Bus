@@ -1,5 +1,7 @@
 # Remote-seat connection negotiation
 
+> For assistants and developers. If you own the project, read [Connect a remote helper](REMOTE-HELPER.md) instead.
+
 This is an offline, provider-neutral handshake and scheduling **planner**, not a transport, scheduler, credential manager, or provider launcher. Use it at the first assignment to a remote seat (and repeat when host or connection changes). The remote model's answer is a capability report, not proof of access or permission. Only a separately supplied local operator verification record describes observed routes. The CLI does not authenticate an external caller or independently verify that evidence; invocation belongs to the authorized operator, not the remote seat.
 
 ## Example: Duet

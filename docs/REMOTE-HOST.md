@@ -1,5 +1,7 @@
 # Remote host coordinator
 
+> For assistants and developers. If you own the project, read [Connect a remote helper](REMOTE-HELPER.md) instead.
+
 One owner-authorized project bus activation can remain active indefinitely. A local host controller is not itself a remote LLM, transport, permission prompt, or provider API. It connects existing authenticated bus watches and a verified host event adapter to the existing exact-task dispatcher and relay. A provider without a real wake/event channel remains manual/unavailable; a GitHub comment or model self-report alone is not proof of wake. No remote account credential is accepted or stored here.
 
 ## Bind the adapters

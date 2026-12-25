@@ -127,7 +127,7 @@ In VS Code, run **Portable AI Bus: Continue the Bus** instead.
 If you have a little more time, run this in your project's folder, or ask the assistant in your chat window to do it:
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --stop-only
+node .ai-bus/scripts/bus-down.js --root .
 ```
 
 It ends the bus's own programs and the workers of this project, with everything the workers started, and leaves all other programs alone. A pause is not enough for this, and **Stop This Window's Server** in VS Code ends only a server that this window started, not the workers.
@@ -166,6 +166,8 @@ These things should happen only after you have said yes, and an assistant should
 Several of these commands refuse to run without the word `--confirm`. That word is only there to prevent a command by accident. The bus can't tell whether you or an assistant typed it, so tell your assistants to ask you.
 
 ## Remote helpers
+
+To connect one, follow [Connect a remote helper](docs/REMOTE-HELPER.md) step by step. This part tells you what to expect.
 
 A remote helper is an assistant that runs somewhere else, not on your computer. It gets work through a private page on GitHub, and it answers there. You approve this once, together with the kinds of work it may get.
 
@@ -213,7 +215,7 @@ If a question does come while you are away, the work waits. A good helper writes
 1. **Take the bus's access away.** On GitHub, open **Settings**, **Applications**, **Installed GitHub Apps**. Beside the bus's app, choose **Configure**, then **Uninstall**. From then on, the bus can neither send nor fetch anything there. If another project uses the same app, don't uninstall it, because that would end the other connection too. Under **Repository access**, take out only the repository with this private page.
 2. **Close the private page,** the issue or pull request. The bus refuses a closed page, and the helper sees that it's over. Whoever can open the repository can still read it.
 3. **End the helper itself.** Stop it in its own program, so that it no longer watches the page. Then remove its account from the repository. If it uses your own GitHub account, take the repository out of the helper's program instead, and delete the rule you gave it there.
-4. **Tell your assistant:** "Revoke the remote helper's activation for this project, and end its connection program." This alone isn't enough, because the bus's app and its key would stay valid.
+4. **End it on your computer.** Stop the connection program, and type `node .ai-bus/bin/relay-activate.js revoke --root . --confirm` in the project's folder, or ask your assistant to do both. This alone isn't enough, because the bus's app and its key would stay valid.
 
 It has ended when the app can no longer open that repository, the page says **Closed**, the helper has no access any more, and your assistant has told you that the activation and the connection program are off. What you sent before stays where it is: on the page, in the notification mails, and with the helper's company. Deleting the repository removes the page, but no copies.
 
