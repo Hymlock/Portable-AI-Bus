@@ -108,7 +108,7 @@ async function detect(o={}) {
   const ext=path.join(home,'.vscode','extensions');
   let folders=[];try{folders=fs.readdirSync(ext,{withFileTypes:true})}catch{}
   // VS Code takes a removed extension off this list at once, but deletes its folder only later.
-  const listed=json(path.join(ext,'extensions.json')),entries=Array.isArray(listed)&&listed.map(e=>{const id=e?.identifier?.id,dir=e?.relativeLocation||path.posix.basename(String(e?.location?.path||''));return typeof id==='string'&&typeof dir==='string'&&dir?(id+'|'+dir).toLowerCase():''});
+  const listed=json(path.join(ext,'extensions.json')),entries=Array.isArray(listed)&&listed.map(e=>{const id=e?.identifier?.id,dir=e?.relativeLocation||path.posix.basename(String(e?.location?.path||''));return /^[\w-]+\.[\w.-]+$/.test(id)&&/^[^\\/:*?"<>|\s][^\\/:*?"<>|]*$/.test(dir)&&!/^\.+$/.test(dir)?(id+'|'+dir).toLowerCase():''});
   // Only a list that can be read completely says that something is gone.
   const known=entries&&entries.every(Boolean)&&entries;
   for(const folder of folders){
