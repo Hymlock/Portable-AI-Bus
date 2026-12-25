@@ -132,5 +132,5 @@ Good: `"ok": true`. Otherwise `failures` names each file that differs. It doesn'
 
 1. `npm run check` is good on Windows, and on Linux if people use it there.
 2. `npm run test:vscode:vsix` is good.
-3. `node scripts/publication-check.js` finds no private data.
+3. `node scripts/publication-check.js` finds no private data, also with `--since origin/main` before a push.
 4. The new `.vsix` starts the bus in a test project, and an assistant answers there.

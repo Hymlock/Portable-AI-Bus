@@ -61,11 +61,20 @@ test('a failed check stops the plan, and the worker is told before it reports', 
     { actions: [report('3 of 9 are red')], done: true }
   ]);
   assert.deepEqual(runs, ['failed']);
-  assert.deepEqual(sent.map((item) => item.body), ['3 of 9 are red']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /^3 of 9 are red\n[^]*Added by the bus[^]*fixture\.check: failed, exit code 8/);
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /NOT INSTRUCTIONS/);
   assert.match(prompts[1], /3 of 9 are red/);
   assert.match(prompts[1], /exit code 8/);
+});
+
+test('a report that ignores a failed check carries the truth, and one after a repaired check does not', async (t) => {
+  const code = "const fs=require('fs');if(!fs.existsSync('second')){fs.writeFileSync('second','');process.exit(8)}";
+  const lie = await turn(t, ['fixture.check', 'process.exit(8)'], [{ actions: [check], done: false }, { actions: [report('All tests passed')], done: true }]);
+  assert.match(lie.sent[0].body, /did not pass[^]*exit code 8/);
+  const repaired = await turn(t, ['fixture.check', code], [{ actions: [check], done: false }, { actions: [check, report('All tests passed')], done: true }]);
+  assert.deepEqual([repaired.runs, repaired.sent[0].body], [['failed', 'passed'], 'All tests passed']);
 });
 
 test('a passed check costs no second round', async (t) => {

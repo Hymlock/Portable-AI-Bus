@@ -524,6 +524,8 @@ export type ExecutePlanOptions = {
   completedActionIds?: ReadonlySet<string>;
   /** Tells what a check said, or that it was not run again. */
   onCapabilityResult?: (text: string) => void;
+  /** Checks of this turn that did not pass, and haven't passed since. Reports carry them, whatever the text says. */
+  failedChecks?: Map<string, string>;
   /** Records each side effect immediately after the bus accepts it. */
   onActionCommitted?: (id: string) => Promise<void> | void;
 };
@@ -669,7 +671,9 @@ export async function executePlan(
           to,
           kind: action.kind ?? 'note',
           subject: action.subject,
-          body: action.body,
+          body: options.failedChecks?.size && !RECEIPT_KINDS.has(String(action.kind ?? 'note').toLowerCase())
+            ? `${action.body}\n\n---\nAdded by the bus, not by the worker: before this message, these checks did not pass.\n${[...options.failedChecks.values()].join('\n')}`
+            : action.body,
           keepBaton: action.keepBaton,
           supersedes: action.supersedes,
           supersedeReason: action.supersedeReason
@@ -731,7 +735,9 @@ export async function executePlan(
         }
         const outcome = capabilityOutcome(action.id, result);
         if (outcome) options.onCapabilityResult?.(outcome.text);
+        if (outcome?.passed) options.failedChecks?.delete(action.id);
         if (outcome && !outcome.passed) {
+          options.failedChecks?.set(action.id, outcome.text.split('\n')[0]);
           // Whatever follows was written before anybody knew this, usually "all checks passed".
           failures.push({ action: `capability ${action.id}`, code: CAPABILITY_NOT_PASSED, detail: outcome.text.split('\n')[0] });
           return failures;
@@ -947,6 +953,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
       let receiptSent = false;
       /** What the checks of the last round said; carried into the next prompt. */
       let checkResults: string[] = [];
+      const failedChecks = new Map<string, string>();
       /** A model that has seen a result may ask for the same check again, so only a replay skips it. */
       let replay = true;
       const wasAsked = messages.some((m) => String(m.kind ?? '').toLowerCase() === 'task');
@@ -977,6 +984,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
           ...executePlanOptions,
           completedActionIds: skippable,
           onCapabilityResult: (text) => { checkResults.push(text); },
+          failedChecks,
           onActionCommitted: recordCommittedAction
         });
         replay = false;

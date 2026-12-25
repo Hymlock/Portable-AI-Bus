@@ -199,7 +199,7 @@ Then name the seat for each commit: `BUS_SEAT=codex git commit`, or in PowerShel
 
 ## Publication check
 
-`node scripts/publication-check.js` in a copy of this repository scans all files in Git for home folders, drive paths, e-mail addresses, the usual keys and tokens, and private keys. `--staged` scans only the files you are about to commit. Both read what Git holds, not what lies in the folder. Files without text are not scanned, and it names them. **Older commits are not scanned either**, and a push publishes them too: a key that you took out yesterday is still in them. Exit 1 means that it found something, exit 2 that something couldn't be read. A clean result is no promise.
+`node scripts/publication-check.js` in a copy of this repository scans all files in Git for home folders, drive paths, e-mail addresses, the usual keys and tokens, and private keys. `--staged` scans only the files you are about to commit. Both read what Git holds, not what lies in the folder. Files without text are not scanned, and it names them. A push also publishes older commits, and a key that you took out yesterday is still in them: `--since origin/main` scans every version of every file in the commits that aren't there yet. Exit 1 means that it found something, exit 2 that something couldn't be read. A clean result is no promise.
 
 ## Known faults
 
