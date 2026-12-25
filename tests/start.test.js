@@ -114,3 +114,64 @@ test('a server that is just starting is waited for, not doubled and not called V
   assert.doesNotMatch(result.stderr, /VS Code/);
   assert.equal(fs.existsSync(path.join(root, '.ai-bus', 'runtime', 'harness-serve.log')), false, 'no second server');
 });
+
+test('startup hints use status only, in parallel, with no account details or real providers', async () => {
+  const { signInHint, workerSummary } = require('../scripts/bus-processes');
+  const calls = [];
+  const fake = (file, args, options) => {
+    calls.push([file, args]);
+    assert.equal(options.stdio[0], 'ignore');
+    const child = new (require('node:events').EventEmitter)();
+    child.stdout = new (require('node:stream').PassThrough)();
+    child.stderr = new (require('node:stream').PassThrough)();
+    child.kill = () => { child.killed = true; };
+    child.unref = () => {};
+    if (file === 'hang') return child;
+    setImmediate(() => {
+      child.stdout.end(file === 'empty' ? '' : JSON.stringify({loggedIn:file === 'ok',email:'private@example.com'}));
+      child.stderr.end(file === 'empty' ? '' : 'secret-key\nNot logged in\n');
+      child.emit('close', ['ok','negative','empty'].includes(file) ? 0 : 1);
+    });
+    return child;
+  };
+  const checks = ['codex','cli','grok'].map(kind => signInHint(kind,kind,'.',fake));
+  assert.deepEqual(calls,[['codex',['login','status']],['cli',['auth','status']]]);
+  assert.deepEqual(await Promise.all(checks),['not signed in','not signed in','']);
+  assert.equal(await signInHint('cli','negative','.',fake),'not signed in');
+  for(const kind of ['cli','codex'])assert.equal(await signInHint(kind,'empty','.',fake),'unknown');
+  assert.equal(await signInHint('codex','hang','.',fake,15),'unknown');
+  assert.equal(await signInHint('cli','ok','.',fake),'signed in');
+  assert.equal(await signInHint('cli','bad','.',()=>{throw Error('private')}),'unknown');
+  const workers = [{type:'brain',seat:'codex'}];
+  assert.equal(workerSummary('codex',workers,()=>true,'unknown'),'codex: Started.');
+  assert.match(workerSummary('codex',workers,()=>false),/Waiting/);
+  assert.match(workerSummary('codex',undefined,()=>true),/Waiting/);
+  assert.match(workerSummary('codex',[],()=>true),/Not started.*No worker/);
+});
+
+test('bus-down uses stop-only on an empty disposable project', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'empty-bus-'));
+  t.after(()=>fs.rmdirSync(root));
+  const result=spawnSync(process.execPath,[path.join(__dirname,'../scripts/bus-down.js'),'--root',root],{encoding:'utf8',timeout:15000});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/nothing was running/);
+  assert.deepEqual(fs.readdirSync(root),[]);
+});
+
+test('standard npm shims use Node directly and a bare batch file stays unknown',async t=>{
+  const {signInHint,workerSummary}=require('../scripts/bus-processes');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'bus-sign-in-'));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  for(const [kind,name,entry,args] of [
+    ['codex','codex','@openai/codex/bin/codex.js',['login','status']],
+    ['cli','claude','@anthropic-ai/claude-code/cli.js',['auth','status']]]){
+    const shim=path.join(base,name+'.cmd'),js=path.join(base,'node_modules',entry);
+    fs.writeFileSync(shim,'exit /b 17');
+    assert.equal(await signInHint(kind,shim,base),'unknown');
+    fs.mkdirSync(path.dirname(js),{recursive:true});
+    const answer = kind === 'codex' ? 'Logged in using ChatGPT' : JSON.stringify({loggedIn:true});
+    fs.writeFileSync(js,'console.log('+JSON.stringify(answer)+');process.exitCode=JSON.stringify(process.argv.slice(2))==='+JSON.stringify(JSON.stringify(args))+'?0:17');
+    assert.equal(await signInHint(kind,shim,base),'signed in');
+    assert.match(workerSummary(name,[{type:'brain',seat:name}],()=>true,'not signed in'),/Started\. Not signed in\. Run /);
+  }
+});

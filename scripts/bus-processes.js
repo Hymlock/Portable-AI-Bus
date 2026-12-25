@@ -371,7 +371,70 @@ function onSyncedDrive(folder) {
   return [folder, real].some((item) => item.split(/[\\/]/).some((part) => SYNCED.test(part)));
 }
 
+// Status subcommands only. Never pass provider output or errors to the caller.
+function signInHint(kind, command, cwd, launch = require('node:child_process').spawn, limit = 3000) {
+  if (!['codex', 'cli'].includes(kind)) return Promise.resolve('');
+  const codex = kind === 'codex';
+  return new Promise(resolve => {
+    let child, output = '', timer;
+    const finish = value => { clearTimeout(timer); resolve(value); };
+    try {
+      const args = codex ? ['login', 'status'] : ['auth', 'status'];
+      // The worker uses cmd.exe for batch files. A status check never runs a shell.
+      // Use only known npm entry points beside a standard shim.
+      if (/\.(cmd|bat)$/i.test(command)) {
+        const folder = path.join(path.dirname(command), 'node_modules');
+        const entry = path.join(folder, codex ? '@openai/codex/bin/codex.js' : '@anthropic-ai/claude-code/cli.js');
+        if (!path.isAbsolute(command) || !fs.existsSync(entry)) return finish('unknown');
+        command = process.execPath;
+        args.unshift(entry);
+      }
+      child = launch(command, args,
+        { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      timer = setTimeout(() => {
+        finish('unknown');
+        child.stdout.destroy(); child.stderr.destroy(); child.unref();
+        try { child.kill('SIGKILL'); } catch { /* advisory only */ }
+      }, limit);
+      const collect = chunk => { if (output.length < 8192) output += String(chunk).slice(0, 8192); };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', codex ? collect : () => {});
+      child.once('error', () => finish('unknown'));
+      child.once('close', code => {
+        if (code !== 0 && code !== 1) return finish('unknown');
+        if (codex) {
+          const no = /^\s*not logged in\s*$/im.test(output);
+          const yes = /^\s*logged in(?: using .+)?\s*$/im.test(output);
+          if (yes === no) return finish('unknown');
+          return finish(no ? 'not signed in' : code === 0 ? 'signed in' : 'unknown');
+        }
+        try {
+          const { loggedIn } = JSON.parse(output);
+          if (loggedIn === false) return finish('not signed in');
+          if (loggedIn === true && code === 0) return finish('signed in');
+        } catch { /* older CLI or failed check */ }
+        finish('unknown');
+      });
+    } catch { finish('unknown'); }
+  });
+}
+
+function workerSummary(seat, processes, ready, hint) {
+  const matches = processes?.filter(p => p.type === 'brain' && p.seat === seat);
+  let state = 'Waiting. Could not verify the worker yet.';
+  if (matches?.length === 0) state = 'Not started. No worker process is running.';
+  if (matches?.length === 1) {
+    try {
+      state = ready(matches[0]) ? 'Started.' : 'Waiting for the worker to be ready. Check again in half a minute.';
+    } catch { /* keep waiting */ }
+  }
+  if (hint === 'signed in') state += ' Signed in.';
+  if (hint?.startsWith('not signed in')) state += ' Not signed in. Run ' + (seat === 'codex' ? 'codex login' : 'claude auth login') + '.';
+  return seat + ': ' + state;
+}
+
 module.exports = {
+  signInHint, workerSummary,
   FUNDED_SEATS,
   workerSeats,
   bootstrapCoordinationRoot,

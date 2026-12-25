@@ -736,6 +736,7 @@ export class WorkspaceBus {
       { from: 'dist/brain', to: path.join(paths.busDir, 'bin', 'brain') },
       { from: 'brains', to: path.join(paths.busDir, 'brains') },
       { from: 'scripts/bus-up.js', to: path.join(paths.busDir, 'scripts', 'bus-up.js') },
+      { from: 'scripts/bus-down.js', to: path.join(paths.busDir, 'scripts', 'bus-down.js') },
       { from: 'scripts/bus-restart.js', to: path.join(paths.busDir, 'scripts', 'bus-restart.js') },
       { from: 'scripts/bus-supervise.js', to: path.join(paths.busDir, 'scripts', 'bus-supervise.js') },
       { from: 'scripts/bus-processes.js', to: path.join(paths.busDir, 'scripts', 'bus-processes.js') },

@@ -14,7 +14,7 @@ const crypto = require('crypto');
 
 const repo = path.resolve(__dirname, '..');
 const BASE = 'd5b7d54';
-const SCRIPTS = ['bus-up.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js'];
+const SCRIPTS = ['bus-up.js','bus-down.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js'];
 const FILES = [
   ['bin/tool-catalog.js', 'tool-catalog.js'],
   ['bin/joint-voice.js', 'joint-voice.js'],
