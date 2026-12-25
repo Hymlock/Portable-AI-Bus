@@ -219,7 +219,7 @@ If a question does come while you are away, the work waits. A good helper writes
 
 It has ended when the app can no longer open that repository, the page says **Closed**, the helper has no access any more, and your assistant has told you that the activation and the connection program are off. What you sent before stays where it is: on the page, in the notification mails, and with the helper's company. Deleting the repository removes the page, but no copies.
 
-**Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime, but an answer to a task that is older than 24 hours is no longer fetched. Don't use "pause" for this: it can't be switched on again.
+**Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime. Answers are fetched for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use "pause" for this: it can't be switched on again.
 
 ## Specialists, credits and demerits
 
