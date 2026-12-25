@@ -33,6 +33,11 @@ foreach($n in ($env:PAB_NAMES -split ';')){
  $f=Get-Command $n -CommandType Application | Select-Object -First 1
  if($f){$paths[$n]=@{path=$f.Source;version=[string]$f.Version}}
 }
+$finder=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+if(!$paths['cl.exe'] -and (Test-Path -LiteralPath $finder)){
+ $compiler=& $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' | Select-Object -First 1
+ if($compiler){$paths['cl.exe']=@{path=$compiler;version=(Get-Item -LiteralPath $compiler).VersionInfo.FileVersion}}
+}
 $apps=@(Get-AppxPackage | Where-Object {$_.Name -match 'OpenAI|Anthropic|GrokAI|xAI\.Grok'} | Select-Object Name,InstallLocation,Version)
 $installed=@(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object {$_.DisplayName} | Select-Object DisplayName,DisplayVersion,InstallLocation)
 @{windows=[Environment]::OSVersion.Version.ToString();drives=$drives;cards=$cards;paths=$paths;apps=$apps;installed=$installed;path=$env:Path} | ConvertTo-Json -Depth 5 -Compress`;
@@ -55,8 +60,13 @@ async function detect(o={}) {
   facts ||= {};
   const put=(id,version,file,how)=>{if(!have[id])have[id]={version:String(version||''),path:file||'',how}};
   for(const t of items.values()){
-    const found=facts.paths?.[t.exe]||facts.paths?.[t.id+'.cmd'];
+    const found=facts.paths?.[t.exe];
     if(found && !(t.id==='codex'&&/cmd$/i.test(found.path)) && !(t.id==='python'&&/WindowsApps/i.test(found.path)))put(t.id,found.version,found.path,/WindowsApps/i.test(found.path)?'Store':'PATH');
+  }
+  const codeShim=facts.paths?.['code.cmd']?.path;
+  if(codeShim){
+    const exe=path.resolve(path.dirname(codeShim),'../Code.exe');
+    if(isFile(exe))put('code','',exe,'PATH');
   }
   for(const id of ['claude','codex','grok','electron','bus']){
     const name=id==='bus'?'portable-ai-bus':items.get(id).how;
@@ -92,7 +102,10 @@ async function detect(o={}) {
     }
   }
   for(const app of facts.installed||[])for(const [id,re] of Object.entries(display))
-    if(id!=='node'&&re.test(app.DisplayName))put(id,app.DisplayVersion,app.InstallLocation,'Installed apps');
+    if(id!=='node'&&re.test(app.DisplayName)){
+      const exe=app.InstallLocation&&items.get(id).exe&&path.join(app.InstallLocation,items.get(id).exe);
+      put(id,app.DisplayVersion,isFile(exe)?exe:app.InstallLocation,'Installed apps');
+    }
   for(const [id,file] of Object.entries({code:'Microsoft VS Code/Code.exe',lms:'LM Studio/LM Studio.exe',comfy:'ComfyUI/ComfyUI.exe'})){
     const f=path.join(env.LOCALAPPDATA||home,'Programs',file);
     if(isFile(f))put(id,'',f,'desktop');
@@ -103,7 +116,7 @@ async function detect(o={}) {
     if(isFile(f))put(id,'',f,'folder');
   }
   if(have.python&&/^([012]\.|3\.[0-8]\.)/.test(have.python.version))delete have.python;
-  if(have.node&&parseInt(have.node.version,10)<22)delete have.node;
+  if(have.node&&!(parseInt(have.node.version,10)>=22))delete have.node;
   const root=folder(o),voice=path.join(root,'voice'),python=path.join(voice,'Scripts/python.exe'),models=path.join(voice,'models');
   if(isFile(python)&&isFile(path.join(voice,'Lib/site-packages/faster_whisper/__init__.py'))){
     have.voice={path:voice,python,models,how:'venv',version:fs.readdirSync(path.join(voice,'Lib/site-packages')).find(n=>n.startsWith('faster_whisper-'))?.slice(15).split('.dist-info')[0]||''};
@@ -123,8 +136,7 @@ async function detect(o={}) {
   const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have};
   const fresh={...env};for(const k in fresh)if(k.toUpperCase()==='PATH')delete fresh[k];
   fresh.PATH=facts.path||env.PATH||env.Path||'';
-  Object.defineProperty(result,'runtime',{value:{env:fresh,paths:facts.paths||{}}});
+  Object.defineProperty(result,'runtime',{value:{env:fresh,existingNode:!!facts.paths?.['node.exe']||(facts.installed||[]).some(a=>display.node.test(a.DisplayName)),paths:facts.paths||{}}});
   return result;
 }
 module.exports={detect,run,isFile,json};
-

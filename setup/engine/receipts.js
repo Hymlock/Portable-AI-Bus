@@ -6,9 +6,9 @@ function folder(o={}){
 }
 function read(o){
   const file=path.join(folder(o),'installed.json');
-  if(!fs.existsSync(file))return {format:1,tools:{}};
+  if(!fs.lstatSync(file,{throwIfNoEntry:false}))return {format:1,tools:{}};
   directory(folder(o),false);
-  if(!fs.lstatSync(file).isFile())throw Error('Unsafe setup receipt.');
+  if(!fs.lstatSync(file).isFile()||fs.lstatSync(file).nlink!==1)throw Error('Unsafe setup receipt.');
   const r=JSON.parse(fs.readFileSync(file,'utf8'));
   if(r?.format!==1||!r.tools||Array.isArray(r.tools)||typeof r.tools!=='object')throw Error('Unrecognized setup receipt.');
   return r;
@@ -65,6 +65,7 @@ async function removeFiles(rec){
   const dirs=new Set([root]),remove=[];
   for(const f of rec.files){
     const target=path.resolve(root,f.name);
+    if(!f.name||path.isAbsolute(f.name)||f.name.split(/[\\/]/).includes('..'))throw Error('Invalid setup record.');
     if(!target.startsWith(root+path.sep))throw Error('Invalid setup record.');
     let parent=directory(path.dirname(target),false);
     while(parent!==root){dirs.add(parent);parent=path.dirname(parent)}
@@ -73,7 +74,7 @@ async function removeFiles(rec){
   }
   for(const file of remove)fs.unlinkSync(file);
   for(const dir of [...dirs].sort((a,b)=>b.length-a.length)){
-    if(!fs.readdirSync(dir).length)fs.rmdirSync(dir);
+    try{fs.rmdirSync(dir)}catch(e){if(!['ENOTEMPTY','EEXIST'].includes(e.code))throw e}
   }
 }
 module.exports={folder,read,ours,locked,identity,snapshot,removeFiles};

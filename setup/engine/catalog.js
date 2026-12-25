@@ -39,7 +39,19 @@ const components = [
 const kits = {cpp:['msvc','cmake','ninja','vcpkg'],apk:['jdk','sdk'],exe:['nsis','electron']};
 const items = new Map([...rows,...components].map(([id,name,how,host,licence,exe]) =>
   [id,{id,name,how,source:host?'https://'+host:'',licence,exe,size:null}]));
-items.get('comfy').size=1.9703159;
-items.get('hear').size=0.14776951;
+// Windows x64 publisher downloads from winget-pkgs installer manifests (2026-12-25).
+// Figures describe the payload, not free space after extraction or optional workloads.
+const measured={
+  node:[36802560,'26.15.1'],git:[75244576,'2.56.1.2'],gh:[15667200,'2.108.0'],
+  code:[261851472,'1.151.1'],ff:[264268459,'9.1'],aud:[49823744,'4.0.2'],
+  blend:[383569920,'5.3.1'],lms:[674773008,'0.4.32-3'],
+  comfy:[1970315900,'0.50.0'],hear:[147769510,'3d3d5dee'],
+  // npm registry dist.unpackedSize of the launcher and matching win32-x64 package.
+  claude:[328541401+212717,'2.1.358'],codex:[515129975+13706,'0.180.0'],grok:[56736117+31371,'1.0.116']
+};
+for(const [id,[bytes,version]] of Object.entries(measured)){
+  if(process.arch==='x64'||id==='hear')Object.assign(items.get(id),{size:bytes/1e9,sizeVersion:version,
+    sizeBasis:items.get(id).how.startsWith('@')?'npm unpacked':'download'});
+}
 const catalog = () => rows.map(([id]) => ({...items.get(id)}));
 module.exports = {items,kits,catalog};

@@ -46,6 +46,19 @@ test('new Node is used immediately with the roaming npm prefix',async t=>{
     return {code:0};
   };
   assert.deepEqual((await api.install(['node','claude'],o)).map(r=>r.status),['installed','installed']);
+  const removed=[];
+  o.run=async(cmd,args)=>{
+    if(cmd==='winget.exe'){
+      removed.push('node');delete paths['node.exe'];
+    }else{
+      removed.push('claude');
+      fs.unlinkSync(path.join(o.stateDir,'npm/claude.cmd'));
+    }
+    return {code:0};
+  };
+  assert.deepEqual((await api.uninstall(['node','claude'],o)).map(r=>r.status),['removed','removed']);
+  assert.deepEqual(removed,['claude','node']);
+  assert.deepEqual(api.ours(o),[]);
 });
 const sha256=crypto.createHash('sha256').update('abc').digest('hex');
 const page='https://huggingface.co/org/name',url=page+'/resolve/'+'a'.repeat(40)+'/test.safetensors';
@@ -79,4 +92,63 @@ test('a shared file survives until both selections are removed',async t=>{
   assert.equal((await api.verify(['bar'],o))[0].status,'already');
   assert.equal((await api.uninstall(['bar'],o))[0].status,'removed');
   assert.equal(fs.existsSync(path.join(o.modelDir,f.to)),false);
+});
+test('voice and hearing are independent, removal preserves new personal files',async t=>{
+  const o=fixture(t),base=path.join(o.stateDir,'voice');
+  o.inventory.paths['python.exe']={version:'3.12.0',path:__filename};
+  o.run=async(cmd,args)=>{
+    if(args.includes('venv'))file(path.join(base,'Scripts/python.exe'));
+    if(args.includes('pip'))file(path.join(base,'Lib/site-packages/faster_whisper/__init__.py'));
+    return {code:0};
+  };
+  assert.equal((await api.install(['voice'],o))[0].status,'installed');
+  const {have}=await api.detect(o);
+  assert.equal(have.voice.models,path.join(base,'models'));
+  assert.equal(have.hear,undefined);
+  const own=file(path.join(base,'me.txt'));
+  assert.equal((await api.uninstall(['voice'],o))[0].status,'removed');
+  assert.equal(fs.readFileSync(own,'utf8'),'fixture');
+  assert.equal(fs.existsSync(have.voice.python),false);
+});
+test('VS Code command shim resolves to the actual program',async t=>{
+  const o=fixture(t),exe=file(path.join(o.stateDir,'Code.exe')),vsix=file(path.join(o.stateDir,'extension.vsix'));
+  o.inventory.paths['code.cmd']={path:file(path.join(o.stateDir,'bin/code.cmd'))};
+  o.assets={vsix};
+  let launch;
+  o.run=async(cmd,args,{env})=>{
+    launch=[cmd,args,env.ELECTRON_RUN_AS_NODE];
+    fs.writeFileSync(file(path.join(o.stateDir,'.vscode/extensions/bus/package.json')),JSON.stringify({publisher:'local-dev',name:'portable-ai-bus',version:'1'}));
+    return {code:0};
+  };
+  assert.equal((await api.install(['ext'],o))[0].status,'installed');
+  assert.deepEqual(launch,[exe,[path.join(o.stateDir,'resources/app/out/cli.js'),'--install-extension',vsix,'--force'],'1']);
+});
+test('old Node is not replaced and a corrupt fallback MSI is never run',async t=>{
+  const o=fixture(t);o.inventory.paths={'node.exe':{path:__filename,version:'18.0.0'}};
+  let commands=0,downloads=0;
+  o.run=async()=>{commands++;return {code:0}};
+  o.fetch=async()=>{downloads++;return new Response('invalid')};
+  assert.equal((await api.install(['node'],o))[0].status,'failed');
+  assert.equal(downloads,0);
+  o.inventory.paths={};
+  assert.equal((await api.install(['node'],o))[0].status,'failed');
+  assert.equal(downloads,1);
+  assert.equal(commands,0);
+});
+test('cancelled voice setup can be removed without taking personal data',async t=>{
+  const o=fixture(t),c=new AbortController();
+  o.signal=c.signal;
+  o.inventory.paths['python.exe']={version:'3.12.0',path:__filename};
+  o.run=async()=>{
+    file(path.join(o.stateDir,'voice/Scripts/python.exe'));
+    c.abort();
+    return {code:0};
+  };
+  assert.deepEqual((await api.install(['voice','git'],o)).map(r=>r.status),['skipped','skipped']);
+  assert.deepEqual(api.ours(o),['voice']);
+  const user=file(path.join(o.stateDir,'voice/new-user-file.txt'));
+  delete o.signal;
+  assert.equal((await api.uninstall(['voice'],o))[0].status,'removed');
+  assert.equal(fs.readFileSync(user,'utf8'),'fixture');
+  assert.deepEqual(api.ours(o),[]);
 });
