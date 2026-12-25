@@ -36,6 +36,7 @@ const REQUIRED = [
   { prefix: 'extension/dist/evidence.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/claim-walk.js', why: 'transitive project relay runtime dependency' },
   { prefix: 'extension/dist/relay-activate.js', why: 'project relay and specialist runtime' },
+  { prefix: 'extension/dist/specialist-jobs.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/project-specialists.js', why: 'project relay and specialist runtime' },
   { prefix: 'extension/dist/reward-accounts.js', why: 'virtual reward and talent runtime' },
   { prefix: 'extension/dist/talent-directory.js', why: 'virtual reward and talent runtime' },

@@ -96,7 +96,15 @@ export class ProjectSpecialists{
  enroll(profilePath:string,profileSha256:string,previousSha256:string|null,confirm:boolean){
   requireValue(confirm===true&&digest(profileSha256)&&(previousSha256===null||digest(previousSha256)),'operator_approval_required');
   const bytes=safeProjectFile(this.root,profilePath,MAX_PROFILE);requireValue(hash(bytes)===profileSha256,'profile_digest_mismatch');
-  const p=parseProfile(JSON.parse(bytes.toString('utf8')));
+  return this.enrollValidated(parseProfile(JSON.parse(bytes.toString('utf8'))),profileSha256,previousSha256);
+ }
+ /** Owner-authorized orchestration can enroll an exact validated memoryless profile. */
+ enrollMemoryless(value:unknown,confirm:boolean){
+  requireValue(confirm===true,'operator_approval_required');const p=parseProfile(value);
+  requireValue(!p.memory&&!p.restartTemplate,'memoryless_profile_required');
+  return this.enrollValidated(p,hash(Buffer.from(JSON.stringify(p))),null);
+ }
+ private enrollValidated(p:Profile,profileSha256:string,previousSha256:string|null){
   const rows=this.revisions(p.id);requireValue((rows.at(-1)?.sha256??null)===previousSha256&&rows.length<MAX_REVISIONS,'specialist_revision_changed');
   let memory:Revision['memory'];
   if(p.memory){const content=safeProjectFile(this.root,p.memory.path,MAX_MEMORY);requireValue(hash(content)===p.memory.sha256&&safeText(content.toString('utf8'),MAX_MEMORY)&&Buffer.from(content.toString('utf8')).equals(content),'approved_memory_digest_or_encoding_invalid');memory={...p.memory,content:content.toString('utf8')};}

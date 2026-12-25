@@ -7,6 +7,7 @@ import { CapabilityRunner } from './capabilities';
 import { EvidencePromotionError } from './evidence';
 import { BusHaltedError, ClaimConflictError, ClaimPathMissingError, ClaimReasonRequiredError, WholeRepositoryClaimError, MailboxStore, QueueFullError } from './mailbox';
 import { credentialWorkspaceKey } from './workspace-key';
+import { SpecialistJobs } from './specialist-jobs';
 import { RewardAccounts, Disposition } from './reward-accounts';
 import { listSharedResults, readSharedResult } from './shared-relay-results';
 
@@ -440,6 +441,9 @@ export class HarnessServer {
       { name: 'reward_configure', description: 'Operator-only: explicitly activate or pause automatic virtual reward settlement for approved independent registered reviewers. No real money.', inputSchema: object({ active: { type: 'boolean' }, reviewers: { oneOf: [{ const: 'all-registered' }, { type: 'array', items: agent, minItems: 1, maxItems: 64 }] }, demeritsEnabled:{type:'boolean'}, accountKinds: {type:'array',items:{type:'string',enum:['specialist','seat']},minItems:1,maxItems:2}, expectedPolicySha256: { type: 'string' }, confirm: { const: true } }, ['active', 'confirm']) },
       { name: 'reward_demerit', description: 'Authenticated independent reviewer: record explicit avoidable specialist performance issue with exact artifact proof, subjective review, separate avoidable-failure evidence, bounded 1–25 points and constructive lesson. Never punish justified HOLD/rejection or reporting concerns. Standing owner demerit policy must be active.', inputSchema: object({ agent, account:{type:'string'},workId:{type:'integer',minimum:1},evidenceId:{type:'string'},specialistRevision:{type:'string'},artifactProofId:{type:'string'},negativeEvidenceId:{type:'string'},demeritPoints:{type:'integer',minimum:1,maximum:25},reason:{type:'string'},lesson:{type:'string'} }, ['account','workId','evidenceId','specialistRevision','artifactProofId','negativeEvidenceId','demeritPoints','reason','lesson']) },
       { name: 'reward_feedback', description: 'Read bounded local positive and negative feedback for a named specialist. Authorized local reviewer or operator only; named specialist is not a seat. No privacy context or cross-project sharing.', inputSchema: object({ account:{type:'string'},limit:{type:'integer',minimum:1,maximum:50} },['account']) },
+      {name:'specialist_job_hire',description:'Operator-only explicit owner-approved named specialist job; no execution or paid calls.',inputSchema:object({id:{type:'string'},talentId:{type:'string'},profileId:{type:'string'},issuer:{type:'string'},host:{type:'string'},role:{type:'string'},confirm:{type:'boolean'}},['id','talentId','profileId','issuer','host','role','confirm'])},
+      {name:'specialist_job_handoff',description:'Authenticated host hands off exact artifact and requests independent review.',inputSchema:object({id:{type:'string'},artifactPath:{type:'string'},artifactSha256:{type:'string'}},['id','artifactPath','artifactSha256'])},
+      {name:'specialist_job_review',description:'Selected independent reviewer submits one evidence-backed assessment and constructive lesson.',inputSchema:object({id:{type:'string'},disposition:{type:'string',enum:['accepted','valid-rejection','valid-hold','needs-improvement']},demeritPoints:{type:'integer',minimum:1,maximum:25},rubric:object({outcome:{type:'integer'},evidence:{type:'integer'},quality:{type:'integer'},efficiency:{type:'integer'}},['outcome','evidence','quality','efficiency']),reason:{type:'string'},lesson:{type:'string'}},['id','disposition','rubric','reason','lesson'])},
       { name: 'reward_assess', description: 'Independent authenticated reviewer: submit a scored exact work/evidence review. Under active owner-approved settlement, a valid assessment automatically records virtual points; no self-awards or unverified outcomes.', inputSchema: object({ agent, account: { type:'string' }, workId:{type:'integer',minimum:1}, evidenceId:{type:'string'}, specialistRevision:{type:'string'}, artifactProofId:{type:'string'}, disposition:{type:'string',enum:['accepted','valid-rejection','valid-hold']}, rubric:object({outcome:{type:'integer',minimum:0,maximum:40},evidence:{type:'integer',minimum:0,maximum:25},quality:{type:'integer',minimum:0,maximum:20},efficiency:{type:'integer',minimum:0,maximum:15}},['outcome','evidence','quality','efficiency']),reason:{type:'string'},lesson:{type:'string'} }, ['account','workId','evidenceId','disposition','rubric','reason']) },
       { name: 'mailbox_complete_step', description: 'Record structured step completion and apply the configured step halt policy.', inputSchema: object({ agent, summary: { type: 'string' }, evidence: paths }, ['agent', 'summary']) },
       { name: 'mailbox_complete_goal', description: 'Operator-only: record structured goal completion and apply the configured goal halt policy.', inputSchema: object({ agent, summary: { type: 'string' }, evidence: paths }, ['agent', 'summary']) },
@@ -721,7 +725,7 @@ export class HarnessServer {
 
   private async executeTool(principal: Principal, request: ToolRequest) {
     const input = request.input ?? {};
-    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'reward_demerit', 'capability_run'].includes(request.name)) {
+    if (['mailbox_read', 'mailbox_send', 'mailbox_supersede', 'mailbox_claim', 'mailbox_release', 'mailbox_record_evidence', 'mailbox_promote_evidence', 'reward_assess', 'reward_demerit', 'specialist_job_hire','specialist_job_handoff','specialist_job_review','capability_run'].includes(request.name)) {
       // Guard: one state.json read. No inbox scan, no git. Rounds are not a limit; only a halt
       // refuses here. Queue depth is enforced inside send under the lock.
       const state = await this.mailbox.snapshot();
@@ -868,6 +872,19 @@ export class HarnessServer {
         const reviewer=this.authorizedAgent(principal,input.agent);await this.assertRegisteredAgent(reviewer);
         const reward=new RewardAccounts(this.workspaceRoot);
         return reward.demerit({account:requireString(input.account,'account',100),reviewer,workId:requireInteger(input.workId,'workId'),evidenceId:requireString(input.evidenceId,'evidenceId',64),specialistRevision:requireString(input.specialistRevision,'specialistRevision',64),artifactProofId:requireString(input.artifactProofId,'artifactProofId',64),negativeEvidenceId:requireString(input.negativeEvidenceId,'negativeEvidenceId',64),demeritPoints:requireInteger(input.demeritPoints,'demeritPoints'),reason:requireString(input.reason,'reason',1024),lesson:requireString(input.lesson,'lesson',1024)});
+      }
+      case 'specialist_job_hire': {
+        if(principal.kind!=='operator')throw new HarnessHttpError(403,'operator_required','Only operator may hire a named specialist.');
+        return new SpecialistJobs(this.workspaceRoot).hire({id:requireString(input.id,'id',48),talentId:requireString(input.talentId,'talentId',48),profileId:requireString(input.profileId,'profileId',48),issuer:requireAgent(input.issuer),host:requireAgent(input.host),role:requireString(input.role,'role',2000),confirm:input.confirm===true});
+      }
+      case 'specialist_job_handoff': {
+        if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','Host seat required.');
+        return new SpecialistJobs(this.workspaceRoot).handoff(requireString(input.id,'id',48),principal.id,requireString(input.artifactPath,'artifactPath',500),requireString(input.artifactSha256,'artifactSha256',64),this.leaseSnapshot((await this.mailbox.snapshot()).agents).seats.filter(s=>s.state==='live').map(s=>s.seat));
+      }
+      case 'specialist_job_review': {
+        if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','Independent seat required.');
+        const r=requireObject(input.rubric,'rubric');
+        return new SpecialistJobs(this.workspaceRoot).review({id:requireString(input.id,'id',48),reviewer:principal.id,disposition:requireString(input.disposition,'disposition',32) as Disposition|'needs-improvement',demeritPoints:input.demeritPoints===undefined?undefined:requireInteger(input.demeritPoints,'demeritPoints'),rubric:{outcome:requireInteger(r.outcome,'outcome'),evidence:requireInteger(r.evidence,'evidence'),quality:requireInteger(r.quality,'quality'),efficiency:requireInteger(r.efficiency,'efficiency')},reason:requireString(input.reason,'reason',1024),lesson:requireString(input.lesson,'lesson',1024)});
       }
       case 'reward_assess': {
         if(principal.kind!=='seat')throw new HarnessHttpError(403,'seat_required','An independent authenticated seat must submit the assessment.');

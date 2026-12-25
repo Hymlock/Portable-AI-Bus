@@ -37,3 +37,27 @@ The artifact itself is hashed locally with the bus artifact-digest helper (strea
     node bin/project-specialists.js reviews --root PROJECT_ROOT --id critic
 
 Returns recorded recommendations and record SHA-256s, not evidence statement content. Even if the evidence store marks a particular observation verified, this does not prove human identity, artistic judgment or owner authorization to publish. Relayed AI and operator-recorded recommendations are distinguishable; neither is represented as verified human review. All output is recommendation-only. An independent production decision remains with the actual authorized owner/operator. No network calls, remote registration, publishing or automatic approval occurs.
+
+## One-step named specialist jobs
+Owner operator: specialist-jobs hire PROJECT_ROOT JSON, with id, talentId,
+profileId, issuer, host, role and confirm:true (or authenticated operator
+specialist_job_hire). The selected owner-local talent supplies its skills and
+matching approved transferable playbook; only project-local memoryless
+review-recommendation profile and credit link are provisioned. Host is the
+maker. The first hire with no recorded reward policy automatically creates
+specialist-only credits and demerits, all registered independent reviewers;
+the immutable policy records the job and talent IDs. Explicit existing
+settings remain untouched, including disabled credits or demerits.
+Neither hire nor handoff starts a model or paid service.
+
+The authenticated host calls specialist_job_handoff with id, artifactPath,
+artifactSha256. Exact bytes are checked, and an eligible independent registered
+seat receives a review request. If no reviewer is eligible, handoff remains
+pending and can be replayed. The reviewer calls specialist_job_review with id,
+disposition, rubric (outcome, evidence, quality, efficiency), reason and lesson.
+The exact delegated work and artifact claim, fresh hash verification and
+separate recommendation must satisfy existing settlement. To identify an
+avoidable failure explicitly, use needs-improvement and demeritPoints (1–25);
+justified rejection and hold do not become penalties. If a policy is off,
+the review remains recorded with no points. No additional tools or authority.
+Ambiguous mailbox send reservations hold for reconciliation, not blind retries.

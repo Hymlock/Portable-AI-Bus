@@ -11,7 +11,7 @@ export type Disposition='accepted'|'valid-rejection'|'valid-hold';
 type AssessmentInput={account:Account;reviewer:string;workId:number;evidenceId:string;specialistRevision?:string;artifactProofId?:string;disposition:Disposition;rubric:Rubric;reason:string;lesson?:string};
 type DemeritInput=Omit<AssessmentInput,'disposition'|'rubric'> & {demeritPoints:number;negativeEvidenceId:string;lesson:string};
 type AccountKind='specialist'|'seat';
-type Policy={schemaVersion:1;workspace:string;generation:string;revision:number;previous:string|null;active:boolean;reviewers:'all-registered'|string[];accountKinds?:AccountKind[];demeritsEnabled?:boolean;approvedAt:string};
+type Policy={schemaVersion:1;workspace:string;generation:string;revision:number;previous:string|null;active:boolean;reviewers:'all-registered'|string[];accountKinds?:AccountKind[];demeritsEnabled?:boolean;hireOrigin?:{jobId:string;talentId:string};approvedAt:string};
 type Award={type:'award';account:Account;reviewer:string;workerSeat:string;workId:number;evidenceId:string;evidenceRefSha256:string;specialistRevision?:string;artifactProofId?:string;artifactProofRefSha256?:string;artifactSha256?:string;disposition:Disposition;rubric:Rubric;points:number;reason:string;lesson?:string;policySha256?:string};
 type Demerit=Omit<Award,'type'|'disposition'|'rubric'> & {type:'demerit';disposition:'needs-improvement';negativeEvidenceId:string;negativeEvidenceRefSha256:string;lesson:string};
 type AssessmentEvent=Award|Demerit;
@@ -103,22 +103,24 @@ export class RewardAccounts{
   return names.map((name,i)=>{
    const bytes=read(path.join(l.dir,name)),sha256=hash(bytes),p=obj(JSON.parse(bytes.toString('utf8'))),anchor=obj(JSON.parse(read(path.join(l.dir,anchors[i])).toString('utf8')));
    exact(anchor,['sha256']);req(anchors[i]==='policy-head-'+String(i+1).padStart(5,'0')+'.json'&&anchor.sha256===sha256,'reward_policy_anchor_mismatch');
-   exact(p,['schemaVersion','workspace','generation','revision','previous','active','reviewers','approvedAt',...(p.accountKinds===undefined?[]:['accountKinds']),...(p.demeritsEnabled===undefined?[]:['demeritsEnabled'])]);
+   exact(p,['schemaVersion','workspace','generation','revision','previous','active','reviewers','approvedAt',...(p.accountKinds===undefined?[]:['accountKinds']),...(p.demeritsEnabled===undefined?[]:['demeritsEnabled']),...(p.hireOrigin===undefined?[]:['hireOrigin'])]);
+   if(p.hireOrigin!==undefined){const o=obj(p.hireOrigin);exact(o,['jobId','talentId']);req(i===0&&typeof o.jobId==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(o.jobId)&&typeof o.talentId==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(o.talentId),'invalid_hire_origin');}
    req(p.schemaVersion===1&&p.workspace===this.workspace&&p.generation===l.generation&&p.revision===i+1&&p.previous===previous&&typeof p.active==='boolean'&&(p.demeritsEnabled===undefined||typeof p.demeritsEnabled==='boolean')&&(p.accountKinds===undefined||validKinds(p.accountKinds))&&(p.reviewers==='all-registered'||(Array.isArray(p.reviewers)&&p.reviewers.length>0&&p.reviewers.length<=64&&p.reviewers.every(seat)&&new Set(p.reviewers).size===p.reviewers.length))&&date(p.approvedAt)&&name==='policy-'+String(i+1).padStart(5,'0')+'-'+sha256+'.json','reward_policy_integrity_failed');
    previous=sha256;return {sha256,policy:p as Policy};
   });
  }
  policyStatus(){const current=this.policies().at(-1);return current?{sha256:current.sha256,policy:{...current.policy,accountKinds:kinds(current.policy),demeritsEnabled:current.policy.demeritsEnabled===true}}:{sha256:null,policy:{active:false,reviewers:[],accountKinds:specialistOnly,demeritsEnabled:false}};}
- async configure(input:{active:boolean;reviewers?:'all-registered'|string[];accountKinds?:AccountKind[];demeritsEnabled?:boolean;expectedPolicySha256?:string;confirm:boolean}){
+ async configure(input:{active:boolean;reviewers?:'all-registered'|string[];accountKinds?:AccountKind[];demeritsEnabled?:boolean;expectedPolicySha256?:string;confirm:boolean;hireOrigin?:{jobId:string;talentId:string}}){
   req(input.confirm===true&&typeof input.active==='boolean'&&(input.expectedPolicySha256===undefined||hex(input.expectedPolicySha256)),'explicit_operator_policy_approval_required');
   return this.withLock(async()=>{
    const prior=this.policies().at(-1);
    req(prior?.sha256===input.expectedPolicySha256,'reward_policy_changed_or_pin_missing');
+   if(input.hireOrigin)req(!prior&&input.active&&input.demeritsEnabled===true&&input.reviewers==='all-registered'&&JSON.stringify(input.accountKinds)==='["specialist"]'&&/^[a-z][a-z0-9-]{0,47}$/.test(input.hireOrigin.jobId)&&/^[a-z][a-z0-9-]{0,47}$/.test(input.hireOrigin.talentId),'hire_policy_initial_only');
    const reviewers=input.reviewers??prior?.policy.reviewers;
    const accountKinds=input.accountKinds??specialistOnly;req(input.demeritsEnabled===undefined||typeof input.demeritsEnabled==='boolean','invalid_demerit_policy');req(validKinds(accountKinds),'invalid_reward_account_kinds');
    req(reviewers==='all-registered'||(Array.isArray(reviewers)&&reviewers.length>0&&reviewers.length<=64&&reviewers.every(seat)&&new Set(reviewers).size===reviewers.length),'approved_reviewers_required');
    if(Array.isArray(reviewers)){const r=await this.roster();req(reviewers.every(x=>r.seats.includes(x)),'reviewer_not_registered');}
-   const l=this.ledger()!,p:Policy={schemaVersion:1,workspace:this.workspace,generation:l.generation,revision:(prior?.policy.revision??0)+1,previous:prior?.sha256??null,active:input.active,reviewers,accountKinds:[...accountKinds].sort(),demeritsEnabled:input.demeritsEnabled??prior?.policy.demeritsEnabled??false,approvedAt:new Date().toISOString()};
+   const l=this.ledger()!,p:Policy={schemaVersion:1,workspace:this.workspace,generation:l.generation,revision:(prior?.policy.revision??0)+1,previous:prior?.sha256??null,active:input.active,reviewers,accountKinds:[...accountKinds].sort(),demeritsEnabled:input.demeritsEnabled??prior?.policy.demeritsEnabled??false,...(input.hireOrigin?{hireOrigin:input.hireOrigin}:{}),approvedAt:new Date().toISOString()};
    req(p.revision<=1000,'reward_policy_limit');const sha256=hash(JSON.stringify(p)+'\n');write(path.join(l.dir,'policy-head-'+String(p.revision).padStart(5,'0')+'.json'),{sha256});write(path.join(l.dir,'policy-'+String(p.revision).padStart(5,'0')+'-'+sha256+'.json'),p);
    return {sha256,policy:p};
   });
@@ -250,7 +252,7 @@ export class RewardAccounts{
     const proof=await store.get(input.artifactProofId),latestProof=await store.current(a.workId,proof.subject),v=proof.verifier;
     req(proof.workId===a.workId&&proof.recordedBy===work.to&&proof.trust==='verified'&&!proof.supersededBy&&!proof.invalidateReason&&latestProof?.id===proof.id&&v&&String(v.kind)==='artifact-digest','current_verified_artifact_proof_required');
     const observed=obj(v.observed);
-    req(observed.recordId===proof.id&&observed.workId===a.workId&&observed.reviewer===a.reviewer&&a.reviewer===work.from&&typeof observed.relativePath==='string'&&hex(observed.sha256)&&typeof observed.bytes==='number'&&Number.isSafeInteger(observed.bytes)&&observed.bytes>=0&&date(observed.observedAt)&&proof.subject==='artifact:'+observed.relativePath&&proof.statement==='sha256:'+observed.sha256,'artifact_proof_not_bound_to_work_reviewer_or_hash');
+    req(observed.recordId===proof.id&&observed.workId===a.workId&&observed.reviewer===a.reviewer&&(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.root,a.workId,a.reviewer,work.from,proof,{id,revision:a.specialistRevision!})&&typeof observed.relativePath==='string'&&hex(observed.sha256)&&typeof observed.bytes==='number'&&Number.isSafeInteger(observed.bytes)&&observed.bytes>=0&&date(observed.observedAt)&&proof.subject==='artifact:'+observed.relativePath&&proof.statement==='sha256:'+observed.sha256,'artifact_proof_not_bound_to_work_reviewer_or_hash');
     // Re-observe the exact bytes now. Stored proof is point-in-time and cannot stand in for current artifact identity.
     const freshArtifact=obj((await observeArtifactDigest(this.root,proof,a.reviewer)).observed);
     req(freshArtifact.recordId===proof.id&&freshArtifact.workId===a.workId&&freshArtifact.reviewer===a.reviewer&&freshArtifact.relativePath===observed.relativePath&&freshArtifact.sha256===observed.sha256&&freshArtifact.bytes===observed.bytes,'artifact_bytes_changed_since_proof');

@@ -171,6 +171,7 @@ function bootstrapCoordinationRoot(repo, root) {
     [path.join(repo, 'dist', 'remote-host-cli.js'), path.join(busDir, 'bin', 'remote-host-cli.js')],
     [path.join(repo, 'dist', 'shared-relay-results.js'), path.join(busDir, 'bin', 'shared-relay-results.js')],
     [path.join(repo, 'dist', 'relay-activate.js'), path.join(busDir, 'bin', 'relay-activate.js')],
+    [path.join(repo, 'dist', 'specialist-jobs.js'), path.join(busDir, 'bin', 'specialist-jobs.js')],
     [path.join(repo, 'dist', 'project-specialists.js'), path.join(busDir, 'bin', 'project-specialists.js')],
     [path.join(repo, 'dist', 'reward-accounts.js'), path.join(busDir, 'bin', 'reward-accounts.js')],
     [path.join(repo, 'dist', 'talent-directory.js'), path.join(busDir, 'bin', 'talent-directory.js')],

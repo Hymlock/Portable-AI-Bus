@@ -1157,14 +1157,14 @@ export class MailboxStore {
       const messagePath=await this.findMessagePathUnsafe(record.workId);
       const work=messagePath?await this.readTolerant(messagePath):undefined;
       if(!work || work.supersededBy || !['task','handoff'].includes(work.kind) || work.to!==record.recordedBy ||
-         work.from!==input.agent || input.agent===record.recordedBy) throw new EvidencePromotionError('artifact requires current assignment and independent issuing reviewer');
+         !(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,work.from,record) || input.agent===record.recordedBy) throw new EvidencePromotionError('artifact requires current assignment and independent issuing reviewer');
       const observation=await observeArtifactDigest(this.paths.root,record,input.agent);
       const currentState=await this.loadState();
       this.assertSeated(currentState,input.agent,'artifact reviewer');
       this.assertSeated(currentState,record.recordedBy,'artifact claimant');
       const latest=await this.findMessagePathUnsafe(record.workId);
       const current=latest?await this.readTolerant(latest):undefined;
-      if(!current||current.supersededBy||current.from!==work.from||current.to!==work.to||current.kind!==work.kind)
+      if(!current||current.supersededBy||current.from!==work.from||current.to!==work.to||current.kind!==work.kind||!(require('./specialist-jobs') as typeof import('./specialist-jobs')).artifactReviewerAuthorized(this.paths.root,record.workId,input.agent,current.from,record))
         throw new EvidencePromotionError('artifact assignment changed during observation');
       return this.evidence.promote(record.id,observation);
     }

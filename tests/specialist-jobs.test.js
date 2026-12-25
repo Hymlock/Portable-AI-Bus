@@ -1,0 +1,53 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+require('./helpers/require-fresh-dist')();
+const {TalentDirectory}=require('../dist/talent-directory'),{MailboxStore}=require('../dist/mailbox'),{RewardAccounts}=require('../dist/reward-accounts'),{SpecialistJobs}=require('../dist/specialist-jobs');
+const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
+async function fixture(t,reviewers){
+ const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'specialist-job-')));t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:30}));
+ const root=path.join(tmp,'project');fs.mkdirSync(root);
+ const talent=new TalentDirectory(path.join(tmp,'catalog'));
+ const bytes=JSON.stringify({schemaVersion:1,id:'cinema-critic',name:'Cinema Critic',role:'cinema',skills:['continuity']});
+ const file=path.join(tmp,'template.json');fs.writeFileSync(file,bytes);talent.enroll(file,hash(bytes),true);
+ const bus=new MailboxStore(root);await bus.ensureInitialized(['lead','host','reviewer']);
+ const rewards=new RewardAccounts(root);if(reviewers)await rewards.configure({active:reviewers!=='off',reviewers:reviewers==='off'?'all-registered':reviewers,confirm:true});
+ const jobs=new SpecialistJobs(root,talent),hire={id:'job-a',talentId:'cinema-critic',profileId:'critic',issuer:'lead',host:'host',role:'Check continuity against current approved scene.',confirm:true};
+ const content='fixture output';fs.writeFileSync(path.join(root,'clip.txt'),content);
+ const report={id:'job-a',reviewer:'reviewer',disposition:'accepted',rubric:{outcome:35,evidence:25,quality:18,efficiency:12},reason:'Checked actual continuity.',lesson:'Repeat frame boundary checks.'};
+ return {root,bus,rewards,jobs,hire,report,artifactSha:hash(content)};
+}
+test('hire is idempotent; selected independent reviewer not issuer settles exact artifact once',async t=>{
+ const f=await fixture(t,['reviewer']);const first=await f.jobs.hire(f.hire);assert.equal(first.status,'hired');assert.equal((await f.jobs.hire(f.hire)).workId,first.workId);
+ const hand=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);assert.equal(hand.reviewer,'reviewer');assert.equal((await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha)).reviewRequest,hand.reviewRequest);
+ await assert.rejects(f.jobs.review({...f.report,reviewer:'host'}),/independent_reviewer/);
+ const settled=await f.jobs.review(f.report);assert.equal(settled.status,'settled');assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+ assert.equal((await f.jobs.review(f.report)).status,'already-settled');
+});
+test('no approved independent reviewer: keep pending, do not reward',async t=>{
+ const f=await fixture(t,['host']);await f.jobs.hire(f.hire);const a=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);assert.equal(a.status,'pending-independent-reviewer');assert.equal((await f.rewards.show('specialist:critic')).balance,0);
+});
+test('booking remains off, owner prompt persisted, changed file refused',async t=>{
+ const f=await fixture(t,'off');const a=await f.jobs.hire(f.hire);assert.equal(a.bookingStatus,'explicit-credits-off-preserved');assert.equal(f.rewards.policyStatus().policy.active,false);
+ const hand=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);fs.writeFileSync(path.join(f.root,'clip.txt'),'changed');
+ await assert.rejects(f.jobs.review({...f.report,reviewer:hand.reviewer}),/artifact_changed/);assert.equal((await f.rewards.show('specialist:critic')).balance,0);
+ fs.writeFileSync(path.join(f.root,'clip.txt'),'fixture output');assert.equal((await f.jobs.review({...f.report,reviewer:hand.reviewer})).status,'review-recorded-booking-off');assert.equal(f.rewards.policyStatus().policy.active,false);
+});
+
+test('first owner hire provisions credits and demerits once; existing explicit demerit off preserved',async t=>{
+ const f=await fixture(t);const a=await f.jobs.hire(f.hire);const p=f.rewards.policyStatus();assert.equal(p.policy.active,true);assert.equal(p.policy.demeritsEnabled,true);assert.deepEqual(p.policy.accountKinds,['specialist']);assert.deepEqual(p.policy.hireOrigin,{jobId:'job-a',talentId:'cinema-critic'});assert.equal((await f.jobs.hire(f.hire)).policySha256,p.sha256);
+ const g=await fixture(t,['reviewer']);const prev=g.rewards.policyStatus();const b=await g.jobs.hire(g.hire);assert.equal(b.bookingStatus,'explicit-demerits-off-preserved');assert.equal(g.rewards.policyStatus().sha256,prev.sha256);
+});
+
+test('seat cannot hire or activate unset reward policy through authenticated harness',async t=>{
+ const f=await fixture(t);fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const {HarnessServer}=require('../dist/harness');const server=new HarnessServer(f.root,{token:'owner-test',seatTokens:{lead:'lead-test',host:'host-test',reviewer:'reviewer-test'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);
+ try{
+  const r=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer host-test','content-type':'application/json'},body:JSON.stringify({requestId:'hire-denied-fixture',name:'specialist_job_hire',input:f.hire})});
+  assert.equal(r.status,403);assert.equal(f.rewards.policyStatus().sha256,null);
+ }finally{await server.stop();}
+});
+test('separate explicit avoidable-failure review settles existing demerit gate, no fabricated penalty',async t=>{
+ const f=await fixture(t);await f.jobs.hire(f.hire);const d=await f.jobs.handoff('job-a','host','clip.txt',f.artifactSha);
+ const r=await f.jobs.review({...f.report,reviewer:d.reviewer,disposition:'needs-improvement',demeritPoints:5,reason:'Found an avoidable boundary error.',lesson:'Compare start and end frame.'});
+ assert.equal(r.result.entry.event.type,'demerit');assert.equal(r.result.entry.event.points,-5);
+});

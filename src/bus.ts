@@ -662,6 +662,7 @@ export class WorkspaceBus {
       { from: 'dist/remote-host-cli.js', to: path.join(paths.busDir, 'bin', 'remote-host-cli.js') },
       { from: 'dist/shared-relay-results.js', to: path.join(paths.busDir, 'bin', 'shared-relay-results.js') },
       { from: 'dist/relay-activate.js', to: path.join(paths.busDir, 'bin', 'relay-activate.js') },
+      { from: 'dist/specialist-jobs.js', to: path.join(paths.busDir, 'bin', 'specialist-jobs.js') },
       { from: 'dist/project-specialists.js', to: path.join(paths.busDir, 'bin', 'project-specialists.js') },
       { from: 'dist/reward-accounts.js', to: path.join(paths.busDir, 'bin', 'reward-accounts.js') },
       { from: 'dist/talent-directory.js', to: path.join(paths.busDir, 'bin', 'talent-directory.js') },
