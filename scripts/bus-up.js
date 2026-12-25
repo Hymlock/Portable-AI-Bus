@@ -193,7 +193,8 @@ function harnessAlive() {
     // The endpoint file OUTLIVES the process - a power cut leaves it pointing at a dead port,
     // and trusting it cost this project a stall. Check the pid, not the file.
     process.kill(pid, 0);
-  } catch {
+  } catch (error) {
+    if (error.code === 'EPERM') throw new Error('This bus is run by another user of this computer.');
     return false;
   }
   // Process enumeration failure is not evidence that the endpoint owner is dead. Fail closed;

@@ -22,7 +22,8 @@
  * failure. It also means you can watch the bus work instead of tailing a log.
  */
 
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
+const { listNodeProcesses, processesForRoot } = require('./bus-processes');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -47,15 +48,9 @@ if (seats.length === 0) {
   process.exit(2);
 }
 
-/** Same check as bus-up: never start a second brain for a seat that already has one. */
-function alreadyRunning(seat) {
-  if (process.platform !== 'win32') return false;
-  const out = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    `(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'brain[\\\\/]cli\\.js' -and $_.CommandLine -match '--seat ${seat}(\\s|$)' } | Measure-Object).Count`
-  ], { encoding: 'utf8', windowsHide: true });
-  if (out.status !== 0) return true;
-  return Number((out.stdout || '0').trim()) > 0;
-}
+/** Same check as bus-up: never start a second brain for a seat that already has one in this project. */
+const running = processesForRoot(listNodeProcesses(), root).filter((item) => item.type === 'brain').map((item) => item.seat);
+const alreadyRunning = (seat) => running.includes(seat);
 
 const children = [];
 

@@ -28,6 +28,7 @@ function checkOptionSyntax(){
   const seen=new Set();
   for(let i=2;i<process.argv.length;i++){
     const key=process.argv[i];
+    if(key==='--stop-only'&&!seen.has(key)){seen.add(key);continue;}
     if(!allowed.has(key))throw new Error('Unknown restart option: '+key);
     if(seen.has(key))throw new Error('Duplicate option: '+key);
     seen.add(key);
@@ -73,6 +74,14 @@ async function main() {
   if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--root is not a directory: ${root}`);
   if (!fs.statSync(workdir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--workdir is not a directory: ${workdir}`);
   if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`--claim-repo is not a directory: ${claimRepo}`);
+
+  if (process.argv.includes('--stop-only')) {
+    const running = processesForRoot(listNodeProcesses(), root);
+    await stopExactProcesses(running);
+    process.stdout.write(`stopped      ${running.map((item) => `${item.type}${item.seat ? ':' + item.seat : ''} ${item.pid}`).join(', ') || 'nothing was running'}\n`);
+    process.stdout.write('note         joint voice and the connection to a remote helper are separate programs; they were not ended\n');
+    return;
+  }
 
   // The exact argument vector is used for both preflight and actual startup.
   // Validate before enumerating or stopping any running process.

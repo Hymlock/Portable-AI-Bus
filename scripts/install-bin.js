@@ -134,6 +134,9 @@ function main() {
   const changedBins = plan.filter(entry => fs.existsSync(entry.to) && sha256(entry.to) !== sha256(entry.from) && prior?.files?.[entry.rel] !== sha256(entry.to));
   // Parts that only the VS Code setup installs. They keep working from the version that wrote them.
   const notUpdated = ['brains','providers','templates','docs'].filter(name => fs.existsSync(path.join(busDir,name)));
+  // Running programs keep the old code in memory until they are started again.
+  let inUse = false;
+  try { process.kill(JSON.parse(fs.readFileSync(path.join(busDir,'runtime','harness','endpoint.json'),'utf8')).pid,0); inUse = true; } catch (error) { inUse = error.code === 'EPERM'; }
   const manifest = { source: repo, base: BASE, commit, dirty: dirty.length > 0, installedAt: new Date().toISOString(), files: {}, scripts: {} };
   const backupRoot = path.join(busDir,'upgrade-backups',new Date().toISOString().replace(/[-:.TZ]/g,'')+'-'+crypto.randomUUID());
   if (!args.dryRun && changedBins.length) {
@@ -178,6 +181,7 @@ function main() {
     fs.renameSync(temporary,manifestFile);
   }
   console.log(JSON.stringify({ dryRun: args.dryRun, binDir, commit: manifest.commit, files: Object.keys(manifest.files).length, scripts: Object.keys(manifest.scripts).length, conflictScripts: conflictScripts.map(entry=>entry.rel), scriptBackup: manifest.scriptBackup, changedBins: changedBins.map(entry=>entry.rel), binBackup: manifest.binBackup, notUpdated }, null, 2));
+  if (inUse && !args.dryRun) console.error('The bus of this project is running with the older programs. Run bus-restart.js so that it uses the new ones.');
   if (notUpdated.length) console.error('Not updated: '+notUpdated.join(', ')+'. To update them too, use Initialize Workspace in VS Code with the new extension.');
 }
 

@@ -276,7 +276,7 @@ export class WorkspaceBus {
     await new MailboxStore(root).ensureInitialized(Array.from(new Set([
       ...selectedProviders.map((provider) => provider.id),
       ...assignedSeats
-    ])));
+    ])), undefined, true);   // seats that are already there stay, a remote helper's too
     await this.ensurePromptArtifacts(root);
     return manifest;
   }
@@ -698,8 +698,37 @@ export class WorkspaceBus {
       { from: 'TESTING.md', to: path.join(paths.busDir, 'TESTING.md') }
     ];
 
+    await this.backUpReplacedFiles(root, copies.filter((entry) => !entry.from.startsWith('node_modules/')));
     for (const entry of copies) {
       await this.copyFromExtension(root, entry.from, entry.to);
+    }
+  }
+
+  /** Staging replaces files and whole folders. Whatever differs from the new version is kept first. */
+  private async backUpReplacedFiles(root: string, copies: Array<{ from: string; to: string }>) {
+    const { busDir } = this.getPaths(root);
+    const incoming = new Map<string, string>();
+    const present = new Set<string>();
+    const walk = async (target: string): Promise<string[]> => {
+      const stat = await fs.lstat(target).catch(() => undefined);
+      if (stat?.isFile()) return [target];
+      if (!stat?.isDirectory()) return [];
+      return (await Promise.all((await fs.readdir(target)).map((name) => walk(path.join(target, name))))).flat();
+    };
+    for (const entry of copies) {
+      const source = path.join(this.context.extensionUri.fsPath, entry.from);
+      await this.assertContainedPath(root, entry.to, `staged bundle path ${path.relative(root, entry.to)}`);
+      for (const file of await walk(source)) incoming.set(path.join(entry.to, path.relative(source, file)), file);
+      for (const file of await walk(entry.to)) present.add(file);
+    }
+    const backupDir = path.join(busDir, 'upgrade-backups', `${new Date().toISOString().replace(/[-:.TZ]/g, '')}-vscode`);
+    for (const file of present) {
+      const next = incoming.get(file);
+      if (next && (await fs.readFile(file)).equals(await fs.readFile(next))) continue;
+      const kept = path.join(backupDir, path.relative(busDir, file));
+      await this.assertContainedPath(root, kept, 'upgrade backup');
+      await fs.mkdir(path.dirname(kept), { recursive: true });
+      await fs.copyFile(file, kept);
     }
   }
 

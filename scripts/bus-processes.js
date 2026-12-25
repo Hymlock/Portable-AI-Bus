@@ -88,6 +88,39 @@ function identifyNodeProcess(processInfo) {
  */
 const PROCESS_QUERY_TIMEOUT_MS = 10_000;
 
+// Windows quotes an argument with a space; other systems report it bare. Without the quotes a
+// root such as "/work/Game Two" was read as "/work/Game", which is another project's bus.
+const quoted = (value) => (/\s/.test(value) ? `"${value}"` : value);
+
+/** Only Node itself: a shell that was asked to start the bus has the same words on its line. */
+function isNodeProgram(program) {
+  return program === process.execPath || /^node(?:js)?$/.test(path.posix.basename(program));
+}
+
+/** One process from its exact argument list (Linux, /proc/PID/cmdline). */
+function commandLineFromArguments(args) {
+  return isNodeProgram(args[0] || '') ? args.map(quoted).join(' ') : undefined;
+}
+
+/** One process from a `ps` line (macOS). A value goes on until the next option or the end. */
+function commandLineFromPs(line) {
+  const rest = line.startsWith(`${process.execPath} `) ? line.slice(process.execPath.length) : undefined;
+  if (rest === undefined && !isNodeProgram(line.split(/\s/, 1)[0])) return undefined;
+  return `node${rest ?? line.slice(line.split(/\s/, 1)[0].length)}`
+    .replace(/(\s--[a-z][\w-]*)(?:\s+|=)(?!--)(.+?)(?=\s+--[a-z]|\s*$)/g, (_, name, value) => `${name} ${quoted(value)}`);
+}
+
+function listFromProc() {
+  return fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map((name) => {
+    try {
+      const args = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0');
+      if (args[args.length - 1] === '') args.pop();
+      const commandLine = commandLineFromArguments(args);
+      return commandLine && identifyNodeProcess({ pid: Number(name), commandLine });
+    } catch { return undefined; }   // it ended meanwhile, or belongs to somebody else
+  }).filter(Boolean);
+}
+
 function listNodeProcesses() {
   if (process.platform === 'win32') {
     const command = [
@@ -104,13 +137,16 @@ function listNodeProcesses() {
     return (Array.isArray(parsed) ? parsed : [parsed]).map(identifyNodeProcess).filter(Boolean);
   }
 
-  const result = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
+  if (process.platform === 'linux' && fs.existsSync('/proc/self/cmdline')) return listFromProc();
+
+  const result = spawnSync('ps', ['-ww', '-eo', 'pid=,args='], { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error || result.status !== 0) {
     throw new Error(`Cannot inspect Node processes safely: ${(result.error?.message || result.stderr || '').toString().trim()}`);
   }
   return (result.stdout || '').split(/\r?\n/).map((line) => {
     const match = line.trim().match(/^(\d+)\s+(.+)$/);
-    return match ? identifyNodeProcess({ pid: Number(match[1]), commandLine: match[2] }) : undefined;
+    const commandLine = match && commandLineFromPs(match[2]);
+    return commandLine ? identifyNodeProcess({ pid: Number(match[1]), commandLine }) : undefined;
   }).filter(Boolean);
 }
 
@@ -137,6 +173,8 @@ const JOINT_VOICE_FILES = [
 function bootstrapCoordinationRoot(repo, root) {
   const busDir = path.join(root, '.ai-bus');
   const created = [];
+  // A new bus folder is private: it holds messages and logs. An existing one keeps its rights.
+  if (!fs.existsSync(busDir)) fs.mkdirSync(busDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(busDir, 'bin'), { recursive: true });
   const capabilitySource = path.join(repo, 'templates', 'capabilities.json');
   const capabilityDestination = path.join(busDir, 'capabilities.json');
@@ -206,10 +244,29 @@ function bootstrapCoordinationRoot(repo, root) {
   return created;
 }
 
-async function stopExactProcesses(processes, timeoutMs = 15_000) {
-  const owned = processes.filter((item) => item.pid !== process.pid);
+async function stopExactProcesses(processes, timeoutMs = 15_000, { platform = process.platform, kill = process.kill.bind(process) } = {}) {
+  // The supervisor first, or it may start the others again.
+  const owned = processes.filter((item) => item.pid !== process.pid)
+    .sort((left, right) => (right.type === 'supervisor') - (left.type === 'supervisor'));
+  const alive = (item) => {
+    try { kill(item.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+  };
+  // The group, because a worker's provider belongs to it. A program that somebody started by hand
+  // has no group of its own, so it gets the signal itself.
+  const signal = (item, name) => {
+    try { kill(-item.pid, name); } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+      try { kill(item.pid, name); } catch (inner) { if (inner.code !== 'ESRCH') throw inner; }
+    }
+  };
+  if (platform !== 'win32') {
+    const foreign = owned.filter((item) => {
+      try { kill(item.pid, 0); return false; } catch (error) { return error.code === 'EPERM'; }
+    });
+    if (foreign.length) throw new Error(`Nothing was stopped: ${foreign.map((item) => item.pid).join(', ')} belongs to another user.`);
+  }
   for (const item of owned) {
-    if (process.platform === 'win32') {
+    if (platform === 'win32') {
       const stopped = spawnSync('taskkill', ['/PID', String(item.pid), '/T', '/F'], {
         encoding: 'utf8', windowsHide: true
       });
@@ -217,17 +274,19 @@ async function stopExactProcesses(processes, timeoutMs = 15_000) {
         throw new Error(`Failed to stop exact Bus process tree ${item.pid}: ${(stopped.stderr || stopped.stdout).trim()}`);
       }
     } else {
-      try { process.kill(-item.pid, 'SIGTERM'); } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
-      }
+      signal(item, 'SIGTERM');
     }
   }
   const deadline = Date.now() + timeoutMs;
+  // A worker that waits for mail notices the polite request only when its wait ends.
+  let forceAt = platform === 'win32' ? Infinity : Date.now() + timeoutMs / 3;
   while (Date.now() < deadline) {
-    const live = owned.filter((item) => {
-      try { process.kill(item.pid, 0); return true; } catch { return false; }
-    });
+    const live = owned.filter(alive);
     if (live.length === 0) return;
+    if (Date.now() >= forceAt) {
+      forceAt = Infinity;
+      for (const item of live) signal(item, 'SIGKILL');
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Timed out stopping exact Bus process(es): ${owned.map((item) => item.pid).join(', ')}`);
@@ -235,6 +294,8 @@ async function stopExactProcesses(processes, timeoutMs = 15_000) {
 
 module.exports = {
   bootstrapCoordinationRoot,
+  commandLineFromArguments,
+  commandLineFromPs,
   identifyNodeProcess,
   listNodeProcesses,
   optionFromCommandLine,

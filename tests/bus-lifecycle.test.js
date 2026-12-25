@@ -70,6 +70,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     recursive: true, filter: (file) => !file.includes('__pycache__')
   });
   await fsp.writeFile(path.join(repo, 'templates', 'tool-catalog.json'), '{"tools":[]}');
+  await fsp.writeFile(path.join(repo, 'dist', 'seat-name.js'), 'seat-name');
   await fsp.writeFile(path.join(repo, 'dist', 'mailbox.js'), 'mailbox');
   await fsp.writeFile(path.join(repo, 'dist', 'evidence.js'), 'evidence');
   await fsp.writeFile(path.join(repo, 'dist', 'claim-walk.js'), 'claim-walk');
@@ -131,6 +132,7 @@ test('coordination bootstrap installs missing config and bins without overwritin
     '.ai-bus/bin/remote-relay-token.js',
     '.ai-bus/bin/remote-relay.js',
     '.ai-bus/bin/reward-accounts.js',
+    '.ai-bus/bin/seat-name.js',
     '.ai-bus/bin/shared-relay-results.js',
     '.ai-bus/bin/skse-devkit.js',
     '.ai-bus/bin/specialist-jobs.js',

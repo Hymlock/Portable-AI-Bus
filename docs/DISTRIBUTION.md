@@ -61,7 +61,7 @@ The copy holds private messages, so don't publish it. A development kit in `.ai-
 
 | Replaced | Kept |
 |---|---|
-| The programs, guides and templates: `bin`, `brains`, `docs`, `providers`, `templates`, and the bus's own scripts and libraries. Your changes in them are lost. | Messages, goals, claims, evidence and receipts |
+| The programs, guides and templates: `bin`, `brains`, `docs`, `providers`, `templates`, and the bus's own scripts and libraries. Files that differ from the new version, your own ones too, are first copied to `.ai-bus/upgrade-backups` (only the libraries in `node_modules` aren't). | Messages, goals, claims, evidence and receipts |
 | Instruction files that the bus made and nobody has changed since | Instruction files that you changed |
 | | `capabilities.json`, `joint-voice.json` and `toolchains` |
 
@@ -88,7 +88,8 @@ node scripts/overlay-verify.js --root path/to/project --commit FULL_SHA --source
 
 - **Your copy must be clean.** The installer stops if you have changes that aren't committed.
 - **Changed scripts.** It also stops if a script in `.ai-bus/scripts` isn't one that it installed. `--replace-scripts` saves the old ones in `.ai-bus/upgrade-backups` and goes on.
-- **No other backup.** Files in `bin` are replaced without one, so step 1 matters.
+- **Changed files in `bin`** are saved in the same folder before they are replaced.
+- **A running bus.** The installer tells you if the bus is running with the older programs. Restart it then.
 - **What it leaves alone.** Messages, settings, and the folders `brains`, `providers`, `templates` and `docs`. For a project that was set up with VS Code, use the VS Code way, so that these are updated too.
 
 ## Go back to the version before

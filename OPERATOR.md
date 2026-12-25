@@ -27,20 +27,17 @@ Seven words are used all the time:
 
 `bus-up.js` keeps programs that already run and starts what is missing. It doesn't replace installed files. It adds the console seat and the brains to the list of seats and keeps all others, a remote helper's too. `--check` only checks the options and the list, and changes nothing. `bus-restart.js` runs that check first. Only if it passes, it ends the server, supervisor and brains of exactly this root and starts them again. It also takes `--lease-timeout-s` (120).
 
-**To end the bus,** there is no command. Halt it first. A brain that is only waiting then ends by itself, but one with unread mail may still start a turn. Then list what is left:
+**To end the bus:**
 
 ```bash
-node .ai-bus/scripts/bus-tick.js --root . --health-json
+node .ai-bus/scripts/bus-restart.js --root . --stop-only
 ```
 
-This shows each brain's `pid`. The server's is in `.ai-bus/runtime/harness/endpoint.json`. The supervisor is the `bus-supervise.js` process with your root. End the supervisor first, or it may start the brains again. Then end the brains and the provider programs they started, then the connection to a remote helper, and the server last. Check the root of every process before you end it. Never end all Node programs.
+This ends the supervisor, the server and the brains of exactly this root, together with the provider programs that the brains started, and prints what it ended. A turn that is running is cut off, so halt the bus first and wait if you can. Two things are separate programs and go on: joint voice, and the connection to a remote helper. End joint voice with its own command. End the connection by closing its terminal window.
 
-The supervisor isn't in that list. To find it and its number:
+If the command reports that a program belongs to another user, nothing was ended. Never end all Node programs, because others may belong to something else.
 
-- Windows, in PowerShell: `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*bus-supervise.js*' | Select-Object ProcessId, CommandLine`
-- macOS and Linux: `ps -eo pid,args | grep bus-supervise.js`
-
-The line must contain your project's folder. Another project may have a supervisor of its own. End it with `Stop-Process -Id NUMBER` on Windows, or `kill NUMBER` on macOS and Linux.
+On Linux, the bus may end when you log out. If it does, ask whoever looks after the computer about `loginctl enable-linger`.
 
 ## The connection to a remote helper
 

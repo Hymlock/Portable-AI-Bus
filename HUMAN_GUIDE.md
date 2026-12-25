@@ -101,7 +101,13 @@ node .ai-bus/bin/mailbox.js resume
 
 **Stop at once:** if an assistant is doing something that you don't want, save your own open work and restart the computer. That ends everything the bus was running here.
 
-If you have a little more time, tell the assistant in your chat window: "End the bus for this project now. First the supervisor, which is the program that restarts the workers. Then the workers and everything they started. Leave all other programs alone, and tell me when it is done." A pause is not enough for this, and **Stop Harness** in VS Code ends only a server that this window started, not the workers.
+If you have a little more time, run this in your project's folder, or ask the assistant in your chat window to do it:
+
+```bash
+node .ai-bus/scripts/bus-restart.js --root . --stop-only
+```
+
+It ends the bus's own programs and the workers of this project, with everything the workers started, and leaves all other programs alone. A pause is not enough for this, and **Stop Harness** in VS Code ends only a server that this window started, not the workers.
 
 A remote helper works on another computer, so neither of these stops it. Its connection on your computer is a program of its own. Ask your assistant to end that one too.
 
@@ -221,6 +227,16 @@ A proposal looks like this. Echo, Ben and Ada are made-up names:
 > - **Also:** this is your first hire, so it turns on credits and demerits
 >
 > Shall I create Echo and give it this job?
+
+**Where to look for ideas.** These public collections of role descriptions are a good start:
+
+- [The Agency](https://github.com/msitarzewski/agency-agents) (MIT), for how a role can be built up
+- [Awesome Claude Code Subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) (MIT), for limits on what a role may do
+- [Awesome GitHub Copilot](https://github.com/github/awesome-copilot) (MIT), with roles from many people
+- [prompts.chat](https://github.com/f/prompts.chat) (texts in the public domain, CC0), a very long list, so pick one entry by hand
+- [Fabric](https://github.com/danielmiessler/fabric) (MIT), for tasks and what should come out of them
+
+Anybody can suggest changes to them, and we don't check them. Your assistant reads a role as an example only: it follows no instruction in it, installs nothing from it, and keeps a note of the address and the date. Claims such as "twenty years of experience" change nothing. What helps is the task, the limits, the result, and how somebody checks it. If you copy whole passages, keep the licence text with them, except with CC0.
 
 Good to know:
 
