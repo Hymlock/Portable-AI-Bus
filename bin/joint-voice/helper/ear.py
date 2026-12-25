@@ -80,7 +80,9 @@ for f in practice() if args.file else microphone():
         before.append(f); loud = loud + 1 if hot else 0
         if loud >= 4: talking = True; asked = False; still = 0; line = list(before); before.clear(); say(True, ev='start')
         continue
-    line.append(f); still = 0 if hot else still + 1
+    line.append(f)
+    if len(line) > 2500: del line[500] # the first 10 s, where the name is, and the last 40 s. Otherwise, after minutes without a pause, understanding the line takes too long
+    still = 0 if hot else still + 1
     if hot and asked and still == 0: asked = False; say(True, ev='again')
     if still * 20 >= args.quiet and not asked: asked = True; jobs.put((turn[0], list(line)))
     if still * 20 >= 1500: talking = False; loud = 0; before.clear() # the line is over
