@@ -121,6 +121,7 @@ export class HarnessServer {
   private readonly injectedSeatTokens: Record<string, string>;
   private readonly principals = new Map<string, Principal>();
   private readonly seatTokenPaths = new Map<string, string>();
+  private seatSync?: Promise<void>;
   private readonly leases = new Map<string, WorkerLease>();
   private leaseWrite: Promise<void> = Promise.resolve();
   private leaseTimer?: NodeJS.Timeout;
@@ -221,6 +222,7 @@ export class HarnessServer {
       await this.persistLeases();
       this.leaseTimer = setInterval(() => {
         void this.auditLeaseTransitions();
+        this.refreshSeatCredentials();
         void this.maintenanceTick();
       }, this.leaseSweepMs);
       this.leaseTimer.unref();
@@ -232,25 +234,59 @@ export class HarnessServer {
     }
   }
 
+  private async writeCredential(destination: string, value: string) {
+    const handle = await fs.open(destination, 'wx', 0o600);
+    try { await handle.writeFile(`${value}\n`, 'utf8'); }
+    finally { await handle.close(); }
+    await fs.chmod(destination, 0o600).catch(() => undefined);
+  }
+
+  private async provisionSeat(agent: string) {
+    if (!isSeatName(agent)) throw new Error('Invalid registered seat.');
+    if (this.seatTokenPaths.has(agent)) return;
+    const token = Object.hasOwn(this.injectedSeatTokens, agent) ? this.injectedSeatTokens[agent] : mintToken(agent);
+    if (typeof token !== 'string' || !token || this.principals.has(token)) throw new Error('Seat credential conflict.');
+    const seatsDir = path.join(this.credentialInstanceDir, 'seats');
+    const directory = await fs.lstat(seatsDir);
+    if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error('Unsafe seat credential directory.');
+    const root = await fs.realpath(this.credentialInstanceDir);
+    if (await fs.realpath(seatsDir) !== path.join(root, 'seats')) throw new Error('Seat credential directory escapes instance.');
+    const destination = path.join(seatsDir, `${agent}.token`);
+    await this.writeCredential(destination, token);
+    this.principals.set(token, { kind: 'seat', id: agent });
+    this.seatTokenPaths.set(agent, destination);
+  }
+
   private async provisionCredentials(agents: string[]) {
     await fs.mkdir(this.credentialInstanceDir, { recursive: true, mode: 0o700 });
-    const writeToken = async (destination: string, value: string) => {
-      const handle = await fs.open(destination, 'wx', 0o600);
-      await handle.writeFile(`${value}\n`, 'utf8');
-      await handle.close();
-      await fs.chmod(destination, 0o600).catch(() => undefined);
-    };
-    await writeToken(this.tokenPath, this.token);
+    await this.writeCredential(this.tokenPath, this.token);
     this.principals.set(this.token, { kind: 'operator', id: 'operator' });
-    const seatsDir = path.join(this.credentialInstanceDir, 'seats');
-    await fs.mkdir(seatsDir, { mode: 0o700 });
-    for (const agent of agents) {
-      const token = this.injectedSeatTokens[agent] ?? mintToken(agent);
-      const destination = path.join(seatsDir, `${agent}.token`);
-      await writeToken(destination, token);
-      this.principals.set(token, { kind: 'seat', id: agent });
-      this.seatTokenPaths.set(agent, destination);
-    }
+    await fs.mkdir(path.join(this.credentialInstanceDir, 'seats'), { mode: 0o700 });
+    for (const agent of agents) await this.provisionSeat(agent);
+  }
+
+  /** The existing roster is the source of authority. Add credentials only for seats
+   * actually registered through the owner-controlled mailbox, and publish endpoints
+   * only after the new key exists. No rotation, worker launch or roster mutation. */
+  private refreshSeatCredentials() {
+    if (this.seatSync || this.stopping || !this.server || !this.ownsLock) return;
+    this.seatSync = (async () => {
+      const agents = (await this.mailbox.snapshot()).agents;
+      const endpoint = await this.readJsonFile<Record<string, unknown>>(this.endpointPath);
+      if (endpoint.instanceId !== this.instanceId || endpoint.pid !== process.pid ||
+          endpoint.coordinationRoot !== this.workspaceRoot || !Array.isArray(endpoint.seats))
+        throw new Error('Harness endpoint ownership changed.');
+      if (this.stopping) return;
+      for (const agent of agents) if (!this.seatTokenPaths.has(agent)) {
+        if (this.stopping) return;
+        await this.provisionSeat(agent);
+      }
+      if (this.stopping) return;
+      const seats = agents.filter(agent => this.seatTokenPaths.has(agent));
+      if (JSON.stringify(endpoint.seats) !== JSON.stringify(seats))
+        await this.atomicJson(this.endpointPath, { ...endpoint, seats });
+    })().catch(() => this.audit({ event: 'seat_provision_failed', instanceId: this.instanceId }).catch(() => undefined))
+      .finally(() => { this.seatSync = undefined; });
   }
 
   async stop() {
@@ -262,6 +298,8 @@ export class HarnessServer {
       clearInterval(this.leaseTimer);
       this.leaseTimer = undefined;
     }
+    // Wait for an in-flight credential sync before removing this instance's files.
+    await this.seatSync;
     if (this.server) {
       const current = this.server;
       this.server = undefined;

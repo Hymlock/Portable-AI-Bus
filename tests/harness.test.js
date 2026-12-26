@@ -766,3 +766,31 @@ test('only mail that the seat itself has read is refused as already_read', async
   await read([mail[0], mail[4]]);
   assert.ok((await store.inbox('codex')).some((message) => message.seq === mail[4]), 'a refused set leaves the open mail unread');
 });
+test('running harness provisions only newly registered seats without restart or changing old mail, tokens or baton',async t=>{
+ const {root,server,request}=await setup(['codex','claude'],20,{leaseSweepMs:50});
+ t.after(async()=>{await server.stop();await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});});
+ const first=JSON.parse(await fs.readFile(server.endpointPath,'utf8')),before=await server.mailbox.snapshot();
+ const directory=path.join(root,'.credentials',first.instanceId,'seats');
+ const orig=await fs.readFile(path.join(directory,'codex.token'),'utf8');
+ const task=await server.mailbox.send({from:'claude',to:'codex',subject:'Original task',body:'Keep this',preserveBaton:true});
+ assert.equal((await fs.readdir(directory)).includes('dot.token'),false);
+ assert.equal((await request('/v1/tools',{headers:{authorization:'Bearer unregistered-fake'}})).status,401);
+ await server.mailbox.registerAgents(['dot']);
+ let later;
+ for(let i=0;i<80;i++){later=JSON.parse(await fs.readFile(server.endpointPath,'utf8'));if(later.seats.includes('dot'))break;await new Promise(r=>setTimeout(r,50));}
+ assert.ok(later.seats.includes('dot'));assert.equal(later.instanceId,first.instanceId);assert.equal(later.port,first.port);
+ assert.equal(await fs.readFile(path.join(directory,'codex.token'),'utf8'),orig);
+ const key=(await fs.readFile(path.join(directory,'dot.token'),'utf8')).trim();assert.ok(key&&key!==orig.trim());
+ const dot=await request('/v1/tool',{method:'POST',headers:{authorization:'Bearer '+key},body:JSON.stringify({requestId:'new-dot-status',name:'mailbox_status',input:{}})});
+ assert.equal(dot.status,200);
+ const {callSeatTool}=require('../dist/worker-client.js');
+ const actual=await callSeatTool({root,seat:'dot',credentialsDir:path.join(root,'.credentials')},'mailbox_status',{});assert.ok(actual.result);
+ await assert.rejects(callSeatTool({root,seat:'not-registered',credentialsDir:path.join(root,'.credentials')},'mailbox_status',{}),/does not register this seat/);
+ const denied=await request('/v1/tool',{method:'POST',headers:{authorization:'Bearer '+key},body:JSON.stringify({requestId:'new-dot-forged',name:'mailbox_send',input:{from:'claude',to:'codex',subject:'forged',body:'no'}})});
+ assert.equal(denied.status,403);
+ assert.equal((await server.mailbox.show(task.seq)).body,'Keep this');
+ assert.deepEqual((await server.mailbox.snapshot()).baton,before.baton);
+ await server.mailbox.registerAgents(['dot']);
+ await new Promise(r=>setTimeout(r,150));assert.equal((await fs.readFile(path.join(directory,'dot.token'),'utf8')).trim(),key);
+ await server.stop();assert.equal(await fs.stat(server.endpointPath).then(()=>true,()=>false),false);
+});
