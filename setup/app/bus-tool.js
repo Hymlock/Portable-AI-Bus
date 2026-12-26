@@ -123,12 +123,15 @@ async function main() {
     case 'stop': if (has) stop(); return say(status(root));
     // Only for a project that has the spoken mute. "text" says what on or off means.
     case 'microphone': {
+      const { signIn } = require(path.join(BUS, 'bin', 'joint-voice.js')), set = option('--set');
+      // Also when the settings are gone: the entry in Windows could still be there.
+      if (set === 'forget') { const { code, text } = await signIn('forget', { root }); if (code) throw new Error(text); return say({ uses: false }); }
       let name = '';
       try { name = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'joint-voice.json'), 'utf8').replace(/^\uFEFF/, '')).virtualMicrophone || ''; } catch { /* no joint voice here */ }
       if (!has || !String(name).trim()) return say({ uses: false });
-      const answer = await require(path.join(BUS, 'bin', 'joint-voice.js')).signIn(option('--set') ?? 'status', { root });
+      const answer = await signIn(set ?? 'status', { root });
       if (answer.code) throw new Error(answer.text);
-      return say({ uses: true, on: answer.text.startsWith('On'), text: answer.text });
+      return say({ uses: true, on: answer.text.startsWith('On'), other: Boolean(answer.other), text: answer.text });
     }
     case 'backup': mustHave(); return say({ backup: backup(root, option('--to')) });
     case 'remove': {
@@ -140,9 +143,9 @@ async function main() {
       try { made = JSON.parse(fs.readFileSync(MADE, 'utf8')).filter((name) => name === 'tmp' || name === 'docs'); } catch { /* the bus found both there */ }
       // A bus that was only ever started by command has no list of its files yet. Setting it up writes that list.
       if (!fs.existsSync(path.join(root, '.ai-bus', 'install-state.json'))) await bus.installOverlay(root);
-      await bus.remove(root);
+      const notes = await bus.remove(root);
       for (const name of made) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
-      return say({ state: 'none', backup: saved });
+      return say({ state: 'none', backup: saved, notes });
     }
     default: throw new Error('usage: bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop|microphone> --root PROJECT');
   }

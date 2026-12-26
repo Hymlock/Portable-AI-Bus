@@ -338,7 +338,7 @@ const ACTIONS = {
     try {
       // What the bus saved in a project may stay, but nothing of it may go on starting with Windows.
       if (works) for (const root of roots) await busTool('microphone', root, '--set', 'forget').catch(() => kept.push(`The entry "Portable AI Bus microphone" in the Windows Task Scheduler, if joint voice made one for ${root}`));
-      if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) for(const root of roots) kept.push('What the bus saved in '+path.join(root,'.ai-bus'));
+      if (data) for (const root of roots) { const { notes = [] } = await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); for (const n of notes) if (!kept.includes(n)) kept.push(n); } else if (roots.length) for(const root of roots) kept.push('What the bus saved in '+path.join(root,'.ai-bus'));
       if (data) for (const root of away) kept.push(`what the bus saved in ${root}, because this folder can't be reached now`);
       const shelf = path.join(app.getPath('home'), '.portable-ai-bus');
       if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('Your shared specialists stay in '+path.join(shelf,'talent-v1'));

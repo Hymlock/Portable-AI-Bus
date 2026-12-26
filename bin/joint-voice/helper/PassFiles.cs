@@ -1,6 +1,6 @@
 // When Pass runs. With joint voice: always. After it, for whatever reason it ended: nobody is muted any more, and the real microphone is only open while a program still records from the virtual one.
-// "follow": programs that take the microphone Windows gives them at once. They get the virtual one with joint voice and their own back after it. "keep": programs that take it only when a call starts. They keep the virtual one, because joint voice is mostly turned on during a call.
-// So with "keep" this goes on waiting. When Windows shuts down or the user signs out, those programs get their own microphone back too, because nothing would pass it on after that. The file "microphone-release" does the same at any time and ends this.
+// "follow": programs that take the microphone Windows gives them at once. They get the virtual one with joint voice and their own back after it. "keep": programs that take it only when a call starts. If the user lets this start with Windows (file "microphone-stays"), they keep the virtual one, because joint voice is mostly turned on during a call, and this goes on waiting. Otherwise they get their own back after joint voice, and this ends once that is done.
+// Which microphone each program had is written to "microphone-before" before it is changed, so a program gets back what the user chose for it, even if that was the virtual one. When Windows shuts down or the user signs out, all of them get it back, because nothing would pass the sound on after that.
 using System; using System.Collections.Generic; using System.IO; using System.Diagnostics; using System.Runtime.InteropServices; using System.Threading;
 public static class PassFiles {
   [DllImport("kernel32.dll")] static extern bool SetProcessShutdownParameters(int level, int flags);
@@ -11,31 +11,45 @@ public static class PassFiles {
   static string NameOf(int pid) { try { using (var p = Process.GetProcessById(pid)) return p.ProcessName; } catch { return ""; } }
   static string One(string[] list, string name) { foreach (var a in list) if (string.Equals(a, name, StringComparison.OrdinalIgnoreCase)) return a; return null; }
   public static int Go(string from, string to, string folder, string[] apps, string[] follow, string[] keep) {
-    string mute = Path.Combine(folder, "microphone-muted"), state = Path.Combine(folder, "microphone-state"), who = Path.Combine(folder, "microphone-for"), release = Path.Combine(folder, "microphone-release"); string not = ""; File.Delete(release); int me = Process.GetCurrentProcess().Id;
+    string mute = Path.Combine(folder, "microphone-muted"), state = Path.Combine(folder, "microphone-state"), who = Path.Combine(folder, "microphone-for"), stays = Path.Combine(folder, "microphone-stays"); Before.Load(Path.Combine(folder, "microphone-before")); string not = ""; int me = Process.GetCurrentProcess().Id;
     Action<string> tell = delegate(string t) { try { File.WriteAllText(state + ".new", t + " " + me + " " + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + " " + not); File.Delete(state); File.Move(state + ".new", state); } catch (IOException) {} catch (UnauthorizedAccessException) {} };
     bool sound = false; Pass.Muted = delegate { return owner != null && File.Exists(mute); }; Pass.Told = delegate(bool off) { sound = true; tell(off ? "muted" : "on"); };
-    Action back = delegate { try { string cable = Mics.Of(to); foreach (var l in new[] { follow, keep }) foreach (var a in l) Back(a, cable); } catch (Exception x) { Console.WriteLine("back: " + x.Message); } };
+    Action back = delegate { try { string cable = Mics.Of(to); foreach (var l in new[] { follow, keep }) foreach (var a in l) Before.Back(a, cable); } catch (Exception x) { Console.WriteLine("back: " + x.Message); } };
     SetProcessShutdownParameters(0x3FF, 0); // asked before the programs themselves are ended
     var ask = new Thread(delegate() { Microsoft.Win32.SystemEvents.SessionEnding += delegate { quit = true; Pass.End = true; back(); }; }); ask.SetApartmentState(ApartmentState.MTA); ask.Start(); ask.Join(); // from such a thread it gets a message loop of its own; PowerShell's main thread has none
     wanted = Joint(who); var there = new ManualResetEvent(false);
     var watch = new Thread(delegate() {
       var on = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var given = new HashSet<int>(); bool before = false, first = true, had = false; int quiet = 0, n = 0; string cable = null;
       while (!quit) { try {
-        bool joint = Joint(who), all = n++ % 8 == 0 || joint != before || sound != had; had = sound; /* everything only now and then: that costs much more than one look at the virtual one */ if (all) cable = Mics.Of(to); var uses = Mics.Uses(all ? null : cable); bool listened = false;
-        if (joint && !before) { given.Clear(); quiet = 0; } if (!joint && (before || first)) { File.Delete(mute); foreach (var a in follow) on.Add(a); } /* set back below, also if an earlier run couldn't */ before = joint; first = false; if (File.Exists(release)) { back(); quit = true; Pass.End = true; break; }
-        if (all && (sound || !joint)) foreach (var a in keep) { on.Add(a); foreach (var p in Process.GetProcessesByName(a)) using (p) if (given.Add(p.Id)) Mics.Give(p.Id, cable); } string others = "";
-        foreach (var u in uses) { if (!u.Active || u.Pid == me) continue; var a = One(apps, NameOf(u.Pid)); if (u.Device == cable) { listened = true; if (a != null) on.Add(a); } else if (a != null) { if (joint && u.Device != cable && others.IndexOf(a) < 0) others += (others == "" ? "" : ",") + a; if (!(joint && One(follow, a) != null) && One(keep, a) == null) on.Remove(a); }
-          if (joint && sound && a != null && One(follow, a) != null && u.Device != cable && given.Add(u.Pid)) Mics.Give(u.Pid, cable); }
-        if (all) not = others; if (all && !joint) foreach (var a in follow) if (Back(a, cable) && !Listens(uses, cable, a)) on.Remove(a);
+        bool joint = Joint(who), stay = File.Exists(stays), all = n++ % 8 == 0 || joint != before || sound != had; had = sound; /* everything only now and then: that costs much more than one look at the virtual one */ if (all) cable = Mics.Of(to); var uses = Mics.Uses(all ? null : cable); bool listened = false;
+        if (joint && !before) { given.Clear(); quiet = 0; } if (!joint && (before || first)) { File.Delete(mute); foreach (var a in follow) on.Add(a); foreach (var a in keep) on.Add(a); } /* set back below, also if an earlier run couldn't */ before = joint; first = false;
+        if (all && (joint ? sound : stay)) foreach (var a in keep) { on.Add(a); foreach (var p in Process.GetProcessesByName(a)) using (p) if (given.Add(p.Id)) Before.Lend(a, p.Id, cable); } string others = "";
+        foreach (var u in uses) { if (!u.Active || u.Pid == me) continue; var a = One(apps, NameOf(u.Pid)); if (u.Device == cable) { listened = true; if (a != null) on.Add(a); } else if (a != null) { if (joint && u.Device != cable && others.IndexOf(a) < 0) others += (others == "" ? "" : ",") + a; if (!(joint && One(follow, a) != null) && One(keep, a) == null && !Before.Has(a)) on.Remove(a); }
+          if (joint && sound && a != null && One(follow, a) != null && u.Device != cable && given.Add(u.Pid)) Before.Lend(a, u.Pid, cable); }
+        if (all) not = others; if (all && !joint) foreach (var l in stay ? new[] { follow } : new[] { follow, keep }) foreach (var a in l) if (Before.Back(a, cable)) { if (l == keep) given.Clear(); if (!Listens(uses, cable, a)) on.Remove(a); }
         wanted = joint || listened; if (!wanted) { sound = false; Pass.End = true; }
         quiet = joint || on.Count > 0 || listened ? 0 : quiet + 1; if (quiet >= 10) { quit = true; Pass.End = true; } } catch (Exception x) { Console.WriteLine("watch: " + x.Message); } there.Set(); Thread.Sleep(400); } });
     watch.IsBackground = true; watch.Start(); there.WaitOne(5000); long said = 0;
     while (!quit) {
       if (!wanted) { if (Environment.TickCount - said > 2000 || said == 0) { tell("waiting"); said = Environment.TickCount; } Thread.Sleep(100); continue; } said = 0;
       Pass.End = false; if (!wanted || quit) continue; try { Pass.Run(from, to, null); } catch (Exception x) { sound = false; tell("failed"); Console.WriteLine(x.Message); for (int i = 0; i < 20 && !quit; i++) Thread.Sleep(100); } }
-    File.Delete(state); File.Delete(release); return 0; }
-  static bool Back(string app, string cable) { bool all = Process.GetProcessesByName(app).Length > 0; /* the choice outlives the program, and it can only be changed while it runs */ foreach (var p in Process.GetProcessesByName(app)) using (p) if (string.Equals(Mics.Given(p.Id), Mics.Full(cable), StringComparison.OrdinalIgnoreCase)) { Mics.Give(p.Id, null); all = all && Mics.Given(p.Id) == ""; } return all; }
+    File.Delete(state); return 0; }
   static bool Listens(List<MicUse> uses, string cable, string app) { foreach (var u in uses) if (u.Active && u.Device == cable && string.Equals(NameOf(u.Pid), app, StringComparison.OrdinalIgnoreCase)) return true; return false; }
+}
+// The microphone each program had before it got the virtual one, one line for each: name, then one for each of Windows' three uses (console, multimedia, communications); empty means Windows' own default.
+public static class Before {
+  static string file; static readonly Dictionary<string, string[]> had = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+  public static void Load(string path) { lock (had) { file = path; had.Clear(); if (File.Exists(path)) foreach (var l in File.ReadAllLines(path)) { var t = l.Split('\t'); if (t.Length == 4) had[t[0]] = new[] { t[1], t[2], t[3] }; } } }
+  static void Save() { var l = new List<string>(); foreach (var h in had) l.Add(h.Key + "\t" + string.Join("\t", h.Value)); File.WriteAllLines(file + ".new", l.ToArray()); if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file); }
+  public static bool Has(string app) { lock (had) return had.ContainsKey(app); }
+  /** Written down first: if that fails, nothing is changed. */
+  public static void Lend(string app, int pid, string cable) { lock (had) { if (!had.ContainsKey(app)) { had[app] = Mics.Roles(pid); try { Save(); } catch { had.Remove(app); throw; } } Mics.Give(pid, cable); } }
+  /** True when nothing is left to give back. The choice outlives the program, and it can only be changed while the program runs. What the user has changed in the meantime stays. */
+  public static bool Back(string app, string cable) { lock (had) {
+    string[] own; if (!had.TryGetValue(app, out own)) return true; string lent = Mics.Full(cable); var all = Process.GetProcessesByName(app); bool done = all.Length > 0;
+    foreach (var p in all) using (p) { var now = Mics.Roles(p.Id); for (int r = 0; r < 3; r++) if (Same(now[r], lent) && !Same(own[r], lent)) { Mics.Set(p.Id, r, own[r]); if (Same(Mics.Role(p.Id, r), lent)) { Mics.Set(p.Id, r, ""); /* that microphone is gone */ if (Same(Mics.Role(p.Id, r), lent)) done = false; } } }
+    if (done) { had.Remove(app); Save(); } return done; } }
+  static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 }
 public class MicUse { public string Device; public int Pid; public bool Active; }
 // Which program records from which microphone, and the one Windows gives to a program. That is the "volume mixer" page of the Windows settings; programs reach it as EarTrumpet does, because Windows documents no way.
@@ -62,7 +76,10 @@ public static class Mics {
   public static string Of(string speaker) { foreach (var s in All(0)) { var name = Name(s); if (!name.StartsWith(speaker, StringComparison.OrdinalIgnoreCase)) continue; foreach (var m in All(1)) if (Device(Name(m)) == Device(name)) { string id; m.GetId(out id); return id; } } throw new Exception("no microphone side found for " + speaker); }
   /** of one microphone, or null: of all */
   public static List<MicUse> Uses(string only = null) { var l = new List<MicUse>(); foreach (var d in All(1)) { string s; d.GetId(out s); if (only != null && s != only) continue; var g = typeof(IMan).GUID; object o; ISess e; int n; if (d.Activate(ref g, 23, IntPtr.Zero, out o) != 0 || ((IMan)o).GetSessionEnumerator(out e) != 0) continue; e.GetCount(out n); for (int i = 0; i < n; i++) { object x; int st; uint p; e.GetSession(i, out x); ((ICtl)x).GetState(out st); ((ICtl)x).GetProcessId(out p); l.Add(new MicUse { Device = s, Pid = (int)p, Active = st == 1 }); } } return l; }
-  public static string Given(int pid) { string s; return P().Get((uint)pid, 1, 0, out s) == 0 ? s ?? "" : ""; }
-  /** null: Windows' own default again. */
-  public static void Give(int pid, string id) { IntPtr h = IntPtr.Zero; if (id != null) { var f = Full(id); WindowsCreateString(f, (uint)f.Length, out h); } try { for (int role = 0; role < 3; role++) P().Set((uint)pid, 1, role, h); } finally { if (h != IntPtr.Zero) WindowsDeleteString(h); } }
+  public static string Role(int pid, int role) { string s; return P().Get((uint)pid, 1, role, out s) == 0 ? s ?? "" : ""; }
+  public static string[] Roles(int pid) { return new[] { Role(pid, 0), Role(pid, 1), Role(pid, 2) }; }
+  public static string Given(int pid) { return Role(pid, 0); }
+  /** full: as Roles gives it. Empty: Windows' own default again. */
+  public static void Set(int pid, int role, string full) { IntPtr h = IntPtr.Zero; if (full != "") WindowsCreateString(full, (uint)full.Length, out h); try { P().Set((uint)pid, 1, role, h); } finally { if (h != IntPtr.Zero) WindowsDeleteString(h); } }
+  public static void Give(int pid, string id) { for (int role = 0; role < 3; role++) Set(pid, role, id == null ? "" : Full(id)); }
 }

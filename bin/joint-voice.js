@@ -295,40 +295,40 @@ const EFFECT = {
   on: 'On: the microphone helper starts when you sign in to Windows. Until joint voice is on, it only passes your microphone on to the assistants\' programs during calls. It does not listen, record or mute.',
   off: 'Off: nothing starts when you sign in to Windows. After a restart, a voice call that is already running when you turn on joint voice may have to be started again before "mute microphone" reaches it.',
 };
-/** Not while joint voice is on: the helper belongs to it then. */
-function letGo(state) {
-  try {
-    if (fs.existsSync(path.join(state, 'microphone-state')) && !fs.existsSync(path.join(state, 'microphone-for'))) fs.writeFileSync(path.join(state, 'microphone-release'), '');
-  } catch { /* Windows gives the microphones back when the user signs out */ }
-}
+/** The helper gives the programs their own microphones back after joint voice, and ends. See PassFiles.cs. */
+function letGo(state) { try { fs.rmSync(path.join(state, 'microphone-stays'), { force: true }); } catch { /* the helper then stays until the user signs out */ } }
+/**
+ * One PC has one microphone helper and at most one entry that starts it. That entry belongs to one project, and only that project may change it.
+ * "forget" is for a bus that is being removed: the same as "off". An entry whose project is gone counts as nobody's.
+ */
 async function signIn(what, { root = process.cwd(), state = HOME, platform = process.platform, shell = run } = {}) {
   if (!Object.hasOwn(LIMIT_MS, what) && what !== 'forget') return say(2, 'Usage: joint-voice.js sign-in on|off|status [--root PATH]');
   if (platform !== 'win32') return say(what === 'on' ? 1 : 0, 'Off. This needs Windows.');
   const text = (value) => `'${String(value).replace(/'/g, "''")}'`;
-  const find = `$t = Get-ScheduledTask -TaskName ${text(TASK)} -ErrorAction SilentlyContinue; `;
-  let script = `${find}if ($t) { 'is on' } else { 'is off' }`;
-  if (what === 'off') script = `${find}if ($t) { $t | Unregister-ScheduledTask -Confirm:$false }; ${script}`;
-  // For a bus that is being removed: only its own entry goes, never that of another project. A helper that still runs then gives the programs their microphone back and ends.
-  if (what === 'forget') {
-    const own = text(`*"${path.join(path.resolve(root), '.ai-bus', 'joint-voice.json').replace(/[[\]`]/g, '`$&')}"*`);
-    script = `${find}if ($t -and $t.Actions[0].Arguments -like ${own}) { $t | Unregister-ScheduledTask -Confirm:$false; 'own' }; 'is off'`;
-  }
+  const file = path.join(path.resolve(root), '.ai-bus', 'joint-voice.json');
+  const look = `$t = Get-ScheduledTask -TaskName ${text(TASK)} -ErrorAction SilentlyContinue; $of = ''; if ($t -and "$($t.Actions[0].Arguments)" -match '"--config" "([^"]+)"') { $of = $Matches[1] }; `
+    + `$mine = $of -eq ${text(file)}; $other = $of -and -not $mine -and (Test-Path -LiteralPath $of); `;
+  const tell = "if ($other) { \"is other $of\" } elseif ($mine) { 'is on' } else { 'is off' }";
+  let change = '';
+  if (what === 'off' || what === 'forget') change = 'if ($mine) { $t | Unregister-ScheduledTask -Confirm:$false }; ';
   if (what === 'on') {
-    const file = path.join(path.resolve(root), '.ai-bus', 'joint-voice.json');
     const { value, missing, problem } = readSettings(file);
     if (!value) return say(1, `Not changed. ${missing ? 'There is no .ai-bus/joint-voice.json yet; see docs/JOINT-VOICE.md.' : problem}`);
     if (!String(value.virtualMicrophone || '').trim()) return say(1, 'Not changed. This is only of use with a virtual microphone, and the settings name none.');
     const args = [process.execPath, path.join(__dirname, 'joint-voice', 'helper', 'bridge.mjs'), 'microphone', '--config', file, '--dir', state];
     if (args.some((part) => /["%]/.test(part))) return say(1, 'Not changed. A folder name has a character in it that Windows can\'t pass on here.');
     // conhost --headless: without it, a window would open at every sign-in.
-    script = `$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name; $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32/conhost.exe') -Argument ${text('--headless ' + args.map((part) => `"${part}"`).join(' '))}; `
+    change = `if (-not $other) { $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name; $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32/conhost.exe') -Argument ${text('--headless ' + args.map((part) => `"${part}"`).join(' '))}; `
       + '$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5); '
-      + `$null = Register-ScheduledTask -TaskName ${text(TASK)} -Description ${text(EFFECT.on)} -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force -ErrorAction Stop; ${script}`;
+      + `$null = Register-ScheduledTask -TaskName ${text(TASK)} -Description ${text(EFFECT.on)} -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force -ErrorAction Stop }; `;
   }
-  const { code, output = '' } = await shell('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], undefined, 30_000);
-  const now = /is (on|off)$/.exec(output)?.[1];
-  if (code || !now || (['on', 'off'].includes(what) && now !== what)) return say(1, `Windows did not confirm it. Please check "${TASK}" in the Windows Task Scheduler.`);
-  if (what === 'forget' && /\bown\b/.test(output)) letGo(state);
+  const { code, output = '' } = await shell('powershell', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; ${look}${change}${change && look}${tell}`], undefined, 30_000);
+  const [, now, whose] = /is (on|off|other)(?: (.+))?$/.exec(output) ?? [];
+  const wanted = { on: ['on', 'other'], off: ['off', 'other'], forget: ['off', 'other'] }[what];
+  if (code || !now || (wanted && !wanted.includes(now))) return say(1, `Windows did not confirm it. Please check "${TASK}" in the Windows Task Scheduler.`);
+  if (now === 'other') return { ...say(what === 'on' ? 1 : 0, `${what === 'on' ? 'Not changed' : 'Off for this project'}: on this PC, the microphone helper already starts with Windows for another project, ${path.dirname(path.dirname(whose))}. There is only one helper, so turn it off there first if you want it here.`), other: true };
+  if (what === 'on') { try { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(path.join(state, 'microphone-stays'), ''); } catch { /* the entry does it at the next sign-in */ } }
+  if (what === 'off' || what === 'forget') letGo(state);
   return say(0, EFFECT[now]);
 }
 
@@ -352,9 +352,8 @@ async function microphone(what, name, { root = process.cwd(), state = HOME, plat
   };
   if (what === 'without') {
     write({ virtualMicrophone: false });
-    const { text } = await signIn('off', { root, platform, shell });
-    letGo(state);
-    return say(0, `Noted: no spoken mute, and it won't be offered again. It counts from the next time joint voice is turned on. ${/^Off/.test(text) ? '' : text + ' '}If VB-CABLE was installed only for this, the owner can remove it in Windows under Settings, Apps, "VBCABLE, The Virtual Audio Cable", and then restart.`);
+    const { text, code, other } = await signIn('off', { root, state, platform, shell });
+    return say(0, `Noted: no spoken mute, and it won't be offered again. It counts from the next time joint voice is turned on. ${code || other ? text + ' ' : ''}If VB-CABLE was installed only for this, the owner can remove it in Windows under Settings, Apps, "VBCABLE, The Virtual Audio Cable", and then restart.`);
   }
   if (what === 'install' && name !== '--yes') {
     return say(1, `Ask the owner first, and read this to them: "This installs VB-CABLE, a virtual microphone. ${CREDIT} Its licence is in the package. Companies need licences from VB-Audio. Windows will ask you to allow it, and only you can press Yes. You can remove it at any time." If they agree, run: ${MIC} install --yes`);

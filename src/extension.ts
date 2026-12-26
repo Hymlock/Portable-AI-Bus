@@ -252,11 +252,12 @@ export async function activate(context: vscode.ExtensionContext) {
         }
         await bus.rememberServer(root, false);
         await harnessManager.stop(root);
-        await bus.remove(root);
+        const notes = await bus.remove(root);
         removed = true;
         reminderTracker.reset(root);
         void refreshStatusBar();
         void vscode.window.showInformationMessage(`The bus was removed from "${name}".`);
+        if (notes.length) void vscode.window.showWarningMessage(notes.join(' '));
       });
       return removed;
     }),

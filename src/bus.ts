@@ -602,7 +602,8 @@ export class WorkspaceBus {
     await this.ensurePromptArtifacts(root);
   }
 
-  async remove(root: string) {
+  /** Gives what the user still has to know or do, if anything. */
+  async remove(root: string): Promise<string[]> {
     return this.withOverlayLock(root, () => this.removeUnlocked(root));
   }
 
@@ -615,7 +616,19 @@ export class WorkspaceBus {
     return owner !== undefined && owner.pid !== process.pid && lockOwnerAlive(owner);
   }
 
-  private async removeUnlocked(root: string) {
+  /** The microphone helper of joint voice may start when the user signs in to Windows. That entry must not outlive its bus, also if its settings are gone. */
+  private async forgetSignIn(root: string): Promise<string[]> {
+    if (process.platform !== 'win32') return [];
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { code, text } = await require(path.join(this.context.extensionUri.fsPath, 'bin', 'joint-voice.js')).signIn('forget', { root });
+      return code ? [text] : [];
+    } catch (error) {
+      return [`The start of the microphone helper with Windows could not be checked. Please look for "Portable AI Bus microphone" in the Windows Task Scheduler. ${(error as Error).message}`];
+    }
+  }
+
+  private async removeUnlocked(root: string): Promise<string[]> {
     const paths = this.getPaths(root);
     const ownership = await this.readOwnershipLedger(root);
     if (!ownership && !(await this.exists(paths.manifestPath))) {
@@ -624,11 +637,7 @@ export class WorkspaceBus {
     if (await this.serverRunsElsewhere(root)) {
       throw new Error('The server of this bus still runs in another window or program. End it there first. Nothing was deleted.');
     }
-    // The microphone helper of joint voice may start when the user signs in. That entry must not outlive its bus.
-    if (process.platform === 'win32' && await this.exists(path.join(paths.busDir, 'joint-voice.json'))) {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      await require(path.join(this.context.extensionUri.fsPath, 'bin', 'joint-voice.js')).signIn('forget', { root }).catch(() => undefined);
-    }
+    const notes = await this.forgetSignIn(root);
     if (ownership?.suspendedFiles) {
       const restoreFiles = this.trustedOwnedFiles(ownership.managedFiles, ownership.suspendedFiles);
       await this.restoreSuspendedOverlay(root, restoreFiles);
@@ -658,6 +667,7 @@ export class WorkspaceBus {
       await this.clearExcludeFile(paths);
     }
     await fs.rm(this.ownershipLedgerPath(root), { force: true });
+    return notes;
   }
 
   private async removeBusDirectoryPreservingToolchains(paths: BusPaths): Promise<boolean> {

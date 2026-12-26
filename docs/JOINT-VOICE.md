@@ -194,6 +194,11 @@ Some assistants take the virtual microphone only when their voice call starts, s
 
 It is off until you choose. If you used the setup program, you can change it in its small window, which shows the choice only for a project with the spoken mute. Or tell your
 assistant, which runs `node .ai-bus/bin/joint-voice.js sign-in on`, `off` or `status`. Removing the bus from the project also removes this entry.
+There is one helper per PC, so only one project can have it on. No project can switch off another one's entry.
+
+Before the helper changes an assistant's microphone in Windows, it writes down which one that program had, and gives it back: at the end of joint voice, or when Windows shuts down if the helper starts with Windows.
+A program can only get it back while it runs. If you close an assistant during joint voice and it doesn't hear you later on, turn joint voice on and off once while that assistant is open, or choose its microphone in
+Windows Settings, System, Sound, Volume mixer.
 
 ### VB-CABLE
 

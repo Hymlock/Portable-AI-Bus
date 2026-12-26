@@ -93,12 +93,14 @@ test('the spoken mute is offered until the owner has decided, and every step say
   assert.match(asked.at(-1), /--headless .*bridge\.mjs" "microphone" "--config"/);
   assert.match((await signIn('off', { root, platform: 'win32', shell: answers('is off') })).text, /^Off: .*may have to be started again/);
   assert.equal((await signIn('off', { root, platform: 'win32', shell: answers('is on') })).code, 1);
-  // Removing a bus takes away its own entry and lets its helper go, but never that of another project.
-  const state = path.join(root, 'state'), release = path.join(state, 'microphone-release'), there = () => fs.access(release).then(() => true, () => false);
-  await fs.mkdir(state, { recursive: true }); await fs.writeFile(path.join(state, 'microphone-state'), 'on 1 1');
-  await signIn('forget', { root, state, platform: 'win32', shell: answers('is off') }); assert.equal(await there(), false);
-  assert.ok(asked.at(-1).includes(path.join(root, '.ai-bus', 'joint-voice.json')));
-  await signIn('forget', { root, state, platform: 'win32', shell: answers('own\nis off') }); assert.equal(await there(), true);
+  // Only the project that has the entry in Windows may change it, and only then does the helper let go.
+  const state = path.join(root, 'state'), stays = path.join(state, 'microphone-stays'), there = () => fs.access(stays).then(() => true, () => false), other = 'is other C:\\Other one\\.ai-bus\\joint-voice.json';
+  const sign = (what, answer) => signIn(what, { root, state, platform: 'win32', shell: answers(answer) });
+  await sign('on', 'is on'); assert.equal(await there(), true);
+  for (const what of ['status', 'off', 'forget']) { const got = await sign(what, other); assert.equal(got.code, 0); assert.equal(got.other, true); assert.match(got.text, /^Off for this project.*C:\\Other one\./); assert.equal(await there(), true); }
+  assert.equal((await sign('on', other)).code, 1);
+  for (const what of ['off', 'forget']) assert.match((await sign(what, 'is off'), asked.at(-1)), /if \(\$mine\) \{ \$t \| Unregister/);
+  assert.equal(await there(), false);
   await go('without', '', 'is off'); assert.equal((await read()).virtualMicrophone, false);
   assert.doesNotMatch((await ask('on')).text, /spoken mute/);
   assert.equal((await signIn('on', { root, platform: 'win32', shell: answers('is on') })).code, 1); // of no use then

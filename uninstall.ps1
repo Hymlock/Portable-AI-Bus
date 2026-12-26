@@ -68,8 +68,11 @@ function Start-SelfDeleteBundle([string]$targetPath) {
 }
 
 # The microphone helper of joint voice may start at sign-in. That entry must not outlive its bus.
-if (Test-Path (Join-Path $bundleRoot "joint-voice.json")) {
-  & node (Join-Path $bundleRoot "bin\joint-voice.js") sign-in forget --root $repoRoot | Out-Null
+$voiceTool = Join-Path $bundleRoot "bin\joint-voice.js"
+if ($env:OS -eq "Windows_NT" -and (Test-Path $voiceTool)) {
+  $forgotten = $false
+  try { & node $voiceTool sign-in forget --root $repoRoot | Out-Null; $forgotten = $LASTEXITCODE -eq 0 } catch { }
+  if (-not $forgotten) { Write-Warning "Please look for ""Portable AI Bus microphone"" in the Windows Task Scheduler, and delete it if it belongs to this project." }
 }
 
 if (Test-Path $manifestPath) {
