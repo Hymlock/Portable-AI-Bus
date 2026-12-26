@@ -15,9 +15,13 @@ const BUS = path.resolve(option('--bus') ?? path.join(__dirname, '..', '..'));  
 const say = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
 /** The extension's class outside VS Code: default settings, no window, nothing remembered between runs. */
-function workspaceBus() {
+function workspaceBus(root) {
   const load = Module._load;
-  const vscode = { workspace: { getConfiguration: () => ({ get: (_, fallback) => fallback }), workspaceFolders: [] }, window: {}, CancellationError: Error };
+  // Who plans, builds and reviews stays as the project has it.
+  let roles = {};
+  try { roles = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'workflow.json'), 'utf8')).roles ?? {}; } catch { /* a new project */ }
+  const kept = { 'workflow.plannerSeat': roles.planner, 'workflow.implementerSeat': roles.implementer, 'workflow.reviewerSeat': roles.reviewer };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (name, fallback) => kept[name] ?? fallback }), workspaceFolders: [] }, window: {}, CancellationError: Error };
   Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : load.call(this, request, ...rest); };
   try {
     const { WorkspaceBus } = require(path.join(BUS, 'dist', 'bus.js'));
@@ -25,6 +29,8 @@ function workspaceBus() {
   } finally { Module._load = load; }
 }
 
+/** An update or a removal that was cut off can leave the messages without the programs. That is still a bus. */
+const hasBus = (root) => ['bin/mailbox.js', 'install-state.json', 'runtime/mailbox'].some((name) => fs.existsSync(path.join(root, '.ai-bus', name)));
 const processes = (root) => {
   const { listNodeProcesses, processesForRoot } = require(path.join(BUS, 'scripts', 'bus-processes.js'));
   return processesForRoot(listNodeProcesses(), root);
@@ -38,7 +44,7 @@ const mailbox = (root, ...rest) => node('dist/mailbox.js', [rest[0], '--root', r
 
 function status(root) {
   const dir = path.join(root, '.ai-bus');
-  if (!fs.existsSync(path.join(dir, 'bin', 'mailbox.js'))) return { state: 'none' };
+  if (!hasBus(root)) return { state: 'none' };
   const same = (a, b) => fs.existsSync(a) && fs.readFileSync(a).equals(fs.readFileSync(b));
   const current = ['mailbox.js', 'harness.js', 'worker-client.js', 'capabilities.js', 'project-specialists.js'].every((f) => same(path.join(dir, 'bin', f), path.join(BUS, 'dist', f)));
   const running = processes(root);
@@ -80,7 +86,7 @@ async function main() {
   const root = path.resolve(option('--root') ?? '');
   if (!option('--root')) throw new Error('Which project? Give its folder after --root.');
   if (command !== 'status' && !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`This folder doesn't exist: ${root}`);
-  const has = fs.existsSync(path.join(root, '.ai-bus', 'bin', 'mailbox.js'));
+  const has = hasBus(root);
   if (fs.lstatSync(path.join(root, '.ai-bus'), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('The .ai-bus folder of this project is a link to another place, so setup leaves it alone.');
   // The bus makes these two folders if they are missing. Only what it made is taken away again.
   const MADE = path.join(root, '.ai-bus', 'setup-made.json'), missing = ['tmp', 'docs'].filter((name) => !fs.existsSync(path.join(root, name)));
@@ -92,16 +98,19 @@ async function main() {
     case 'add': case 'update': {
       if (command === 'update') mustHave();
       if (has) stop();
+      if (has && await workspaceBus(root).serverRunsElsewhere(root)) throw new Error('Another program, probably VS Code, still runs the server of this bus. Close it, then try again. Nothing was changed in this project.');
       if (command === 'add' && (path.relative(BUS, root) === '' || !path.relative(BUS, root).startsWith('..') && !path.isAbsolute(path.relative(BUS, root)))) throw new Error('This is the folder of the bus itself. Choose the folder of your project.');
       const saved = has && option('--to') ? backup(root, option('--to')) : undefined;
-      await workspaceBus().installOverlay(root);
+      await workspaceBus(root).installOverlay(root).catch((error) => {
+        throw /^Resume or remove the suspended overlay/.test(error.message) ? new Error('The bus\'s files are put away in this project. In VS Code, run "Portable AI Bus: Bring the Bus\'s Files Back", then update again.') : error;
+      });
       note();
       return say({ ...status(root), backup: saved });
     }
     case 'start': {
       const seat = option('--console') ?? 'claude', brains = option('--brains') || 'none';
       // The first start sets the project up as "add" does, so the assistants find their instructions in it.
-      if (!has) await workspaceBus().installOverlay(root);
+      if (!has) await workspaceBus(root).installOverlay(root);
       const out = node('scripts/bus-up.js', ['--root', root, '--console', seat, '--brains', brains], root);
       note(); register(root);
       const guide = ['CLAUDE.md', 'AGENTS.md', 'GROK.md'].find((name) => name === { claude: 'CLAUDE.md', codex: 'AGENTS.md', grok: 'GROK.md' }[seat] && fs.existsSync(path.join(root, name))) ?? '.ai-bus/OPERATOR.md';
@@ -117,7 +126,7 @@ async function main() {
       if (!has) return say({ state: 'none' });
       stop();
       const saved = option('--to') ? backup(root, option('--to')) : undefined;
-      const bus = workspaceBus();
+      const bus = workspaceBus(root);
       let made = [];
       try { made = JSON.parse(fs.readFileSync(MADE, 'utf8')).filter((name) => name === 'tmp' || name === 'docs'); } catch { /* the bus found both there */ }
       // A bus that was only ever started by command has no list of its files yet. Setting it up writes that list.

@@ -120,6 +120,15 @@ const ALLOWED_OVERLAY_DESTINATIONS = new Set([
 const EXCLUDE_BLOCK_START = '# BEGIN AI_BUS_LOCAL';
 const EXCLUDE_BLOCK_END = '# END AI_BUS_LOCAL';
 
+/** True only if both are plain version numbers and the first is the older one. */
+function olderVersion(a?: string, b?: string): boolean {
+  const parts = (v?: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? '')?.slice(1).map(Number);
+  const x = parts(a), y = parts(b);
+  if (!x || !y) return false;
+  const i = x.findIndex((n, at) => n !== y[at]);
+  return i >= 0 && x[i] < y[i];
+}
+
 export class WorkspaceBus {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -208,6 +217,15 @@ export class WorkspaceBus {
           throw new Error('Check the private folder before continuing. Its .gitignore must contain only *: ' + dir);
         }
       }
+    }
+    // Everything that can refuse comes before the first file is replaced.
+    const present = await this.readJson<Manifest>(paths.manifestPath).catch(() => undefined);
+    const mine = this.context.extension?.packageJSON.version;
+    if (olderVersion(mine, present?.extensionVersion)) {
+      throw new Error('This project already uses the newer bus version ' + present?.extensionVersion + '. Update Portable AI Bus here first. Nothing was changed.');
+    }
+    if ((await this.readOwnershipLedger(root))?.suspendedFiles) {
+      throw new Error('Resume or remove the suspended overlay before reinitializing it.');
     }
     await this.stageBundle(root);
     const previousOwnership = await this.reconcilePendingInstall(root, await this.readOwnershipLedger(root));
@@ -1369,6 +1387,9 @@ export class WorkspaceBus {
     const manifest = await this.readManifest(this.getPaths(root).manifestPath);
     const installed = manifest?.extensionVersion;
     if (!manifest || installed === this.context.extension.packageJSON.version) return;
+    if (olderVersion(this.context.extension.packageJSON.version, installed)) {
+      return 'This project uses the newer bus version ' + installed + '. Update the Portable AI Bus extension in VS Code. Until then, start the bus from the setup window or with a command.';
+    }
     return installed ? 'This project uses bus version ' + installed + '. Stop its workers and run Initialize Workspace.'
       : 'This project has no recorded bus version. Stop its workers and run Initialize Workspace.';
   }

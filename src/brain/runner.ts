@@ -373,6 +373,10 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
   let recoveryData: string | undefined;
   /** Item 10: the assignment the open checkpoint is FOR, recalled from its source message. */
   let assignmentRecall: string | undefined;
+  /** The work whose text `assignmentRecall` holds. */
+  let recalledFor: number | undefined;
+  /** Work that was reported on, so its sender isn't owed an answer any more. */
+  const reportedWork = new Set<number>();
   let standingAssignment: string | undefined;
   if (recovery) {
     // These are two presentations of the SAME checkpoint.note, not competing sources. The first
@@ -397,6 +401,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     if (bus.recallAssignment) {
       try {
         assignmentRecall = await bus.recallAssignment(seat, recovery.workId);
+        recalledFor = recovery.workId;
       } catch {
         // Recall is a convenience over durable state that already exists. If it fails, the wake
         // proceeds with the note alone - the pre-item-10 behaviour - rather than not waking.
@@ -586,6 +591,17 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       if (incoming && bus.openRecovery && !handoffLeavesInheritedWork) {
         recovery = await openRecoverySurvivably(bus, seat, incoming.seq, openWork ?? incoming.subject, recovery, log);
       }
+      // The text of open work goes with each of its turns, and never with another task: the prompt says "this is FOR it".
+      const continues = recovery && !messages.some((message) => message.seq === recovery!.workId) ? recovery.workId : undefined;
+      if (bus.recallAssignment && continues !== recalledFor) {
+        if (recalledFor === undefined) standingAssignment ??= assignmentRecall;
+        try {
+          assignmentRecall = continues === undefined ? undefined : await bus.recallAssignment(seat, continues);
+        } catch { assignmentRecall = undefined; }
+        recalledFor = continues;
+      }
+      const answerOwed = messages.length === 0 && continues !== undefined && work?.seq === continues
+        && String(work.kind ?? '').toLowerCase() === 'task' && !reportedWork.has(continues);
       const evidenceWorkIds = [...new Set([
         ...messages.map((message) => message.seq),
         ...(recovery?.workId ? [recovery.workId] : []),
@@ -670,6 +686,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
           recoveryData,
           assignmentRecall,
           standingAssignment,
+          answerOwed,
           evidence,
           recoveryActionIds: recovery?.actionReceipts,
           recordRecoveryAction: workId && bus.recordRecoveryAction
@@ -691,7 +708,9 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         providerOutcome = 'threw';
         if (error instanceof BudgetExceededError) {
           summary.cappedWakes += 1;
-          result = { done: true, capped: true, note: error.message };
+          // A task without a report isn't finished because the limit of one turn is reached; the limit on turns without mail still holds.
+          const task = String(work?.kind ?? '').toLowerCase() === 'task' && workId !== undefined && work?.seq === workId;
+          result = { done: !task || sentCompleting || reportedWork.has(workId!), capped: true, note: error.message };
           log('wake-capped', { seat, budget: budgetPerWake });
         } else {
           // A brain that throws must not take the process with it. The seat stays attended and
@@ -908,6 +927,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // acknowledgement because the prompt taught "done ends this wake". The
       // checkpoint then vanished and the next idle-skip dropped the assignment.
       // A courtesy-only wake ends (do not spin) but the task stays open.
+      if (sentCompleting && workId !== undefined) reportedWork.add(workId);
       const courtesyOnly = sentAnything && !sentCompleting;
       const keepUnfinished =
         (waitsForMail || courtesyOnly) &&

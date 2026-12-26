@@ -44,6 +44,7 @@ export type FailureReason =
   | 'rate-limit'   // temporarily throttled
   | 'auth'         // no or bad credentials
   | 'unavailable'  // provider not installed or not reachable
+  | 'timeout'      // still working when its time was up: it worked, so asking again at once only repeats the work
   | 'error';       // answered, but badly
 
 /**
@@ -56,6 +57,7 @@ export type FailureReason =
  */
 export function classifyFailure(detail: string): FailureReason {
   const text = detail.toLowerCase();
+  if (text.startsWith('process timed out')) return 'timeout';
   // ORDER MATTERS: rate-limit is tested BEFORE quota, because the two demand opposite
   // responses and the messages overlap.
   //
@@ -139,7 +141,7 @@ export type ChainOptions = {
   log?: (event: string, data?: unknown) => void;
 };
 
-const ALL_REASONS: FailureReason[] = ['quota', 'rate-limit', 'auth', 'unavailable', 'error'];
+const ALL_REASONS: FailureReason[] = ['quota', 'rate-limit', 'auth', 'unavailable', 'timeout', 'error'];
 
 /**
  * Build one provider from many. The result satisfies `ModelProvider`, so nothing downstream

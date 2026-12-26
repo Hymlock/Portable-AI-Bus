@@ -57,6 +57,8 @@ export type WakeContext = {
    * a retracted brief must not come back through recovery.
    */
   assignmentRecall?: string;
+  /** The open work is a task whose sender has had no report yet, so "done" needs one also without a new message. */
+  answerOwed?: boolean;
   /** The seat's standing responsibility, when a different brief is already in flight. */
   standingAssignment?: string;
   /**
