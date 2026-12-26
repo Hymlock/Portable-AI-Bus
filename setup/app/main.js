@@ -288,7 +288,7 @@ const ACTIONS = {
     await placeBus(state.bus, state.icon);
     for (const root of roots) {
       tell({ id: 'update', phase: 'project', root });
-      try { await busTool('update', root, '--to', backups()); out.push({ root, ok: true }); } catch (error) { out.push({ root, ok: false, reason: error.message }); }
+      try { const result = await busTool('update', root, '--to', backups()); out.push({ root, ok: true, backup: result.backup }); } catch (error) { out.push({ root, ok: false, reason: error.message }); }
     }
     return out;
   }),
@@ -314,6 +314,7 @@ const ACTIONS = {
       const shelf = path.join(app.getPath('home'), '.portable-ai-bus');
       if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('your shared specialists');
       if (fs.existsSync(path.join(shelf, 'credentials'))) kept.push(`the bus's own keys in ${shelf}`);
+      if (fs.existsSync(backups())) kept.push(`Backups from earlier updates stay in ${backups()}`);
       const left = await takeBusAway();
       if (tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) { if (r.status === 'removed') gone.push(r.id); else trouble.push(r); kept.push(...(r.kept ?? [])); } } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
       return { gone, kept, trouble, left };

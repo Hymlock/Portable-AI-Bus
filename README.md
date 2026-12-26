@@ -70,7 +70,7 @@ Know this before you start:
 
 - **Workers in the background change files and run programs without asking you.** They have the same rights as your account. Commit your project to Git first, or try the bus in a copy. The [guide for people](HUMAN_GUIDE.md) says more about that.
 - **They use your own accounts** with Claude, Codex or Grok, so they count against the limits of your plan or your bill.
-- **Messages are kept on your computer,** in the folder `.ai-bus`. Each assistant sends what it reads to its own company. A remote helper, if you turn one on, gets its messages through GitHub.
+- **Messages are kept on your computer,** in the folder `.ai-bus`. Before updates, setup copies them into your Documents folder, in `Portable AI Bus backups`. Uninstalling the bus does not remove those backups. If OneDrive copies Documents, it copies these backups too. Each assistant sends what it reads to its own company. A remote helper, if you turn one on, gets its messages through GitHub.
 - **You can take it out again.** [Remove](docs/DISTRIBUTION.md#remove) lists what is deleted and what stays.
 
 On Windows, the setup program is the easiest way. On a Mac or Linux, or if you like to do it yourself, take one of the two ways below it. If you have VS Code, take the one with VS Code, even if you chat in another window. It also gives your assistants their instructions.
