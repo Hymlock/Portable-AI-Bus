@@ -457,7 +457,7 @@ test('assistant install brief names all catalog licenses and dependencies before
  require('node:vm').runInNewContext(source.slice(from,to)+'\nresult=brief()',context);
  const text=context.result;
  for(const item of items){
-   assert.ok(text.includes(item.licence),item.id+' missing '+item.licence);
+   assert.ok(item.id==='other'?text.includes("provider's terms"):text.includes(item.licence),item.id+' missing '+item.licence);
    for(const x of item.acceptance){assert.ok(text.includes(x.name+' — '+x.licence),x.id);if(x.source)assert.ok(text.includes(x.source),x.id+' missing link')}
  }
  assert.ok(text.includes(model.lic)&&text.includes(model.page));assert.match(text,/Install nothing before I have said yes to them/);

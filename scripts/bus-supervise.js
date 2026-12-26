@@ -57,13 +57,15 @@ function option(name, fallback) {
 
 const root = path.resolve(option('--root', path.resolve(REPO, '..', 'ai-bus')));
 const workdir = path.resolve(option('--workdir', root));
-const seats = option('--seats', 'claude,codex,grok,worker').split(',').map((s) => s.trim()).filter(Boolean);
+let seats = option('--seats', 'claude,codex,grok,worker').split(',').map((s) => s.trim()).filter(Boolean);
 const intervalMs = Math.max(15, Number(option('--interval-s', '30'))) * 1000;
 const maxRestarts = Number(option('--max-restarts', '5'));
 const PROGRESS_STALE_MS = 15 * 60_000;
 const validSeat = (seat) => typeof seat === 'string' && /^[a-zA-Z0-9_.-]+$/.test(seat);
 const COURTESY = new Set(['ack', 'receipt', 'ping']);
 const brainFile = path.resolve(option('--brain', path.join(REPO, 'brains', 'agent-seat.js')));
+const managed = process.argv.includes('--managed');
+let seenRevision;
 
 const restarts = new Map(seats.map((s) => [s, 0]));
 const healthySince = new Map();
@@ -531,7 +533,28 @@ function startBrain(seat) {
   }
 }
 
+function managedWorkersPath(coordinationRoot) { return path.join(coordinationRoot, '.ai-bus', 'runtime', 'managed-workers.json'); }
+function managedWorkersAckPath(coordinationRoot) { return path.join(coordinationRoot, '.ai-bus', 'runtime', 'managed-workers-ack.json'); }
+function readManagedWorkers(coordinationRoot) {
+  const file = managedWorkersPath(coordinationRoot);
+  let st; try { st=fs.lstatSync(file); } catch(e){ if(e.code==='ENOENT')return undefined; throw e; }
+  if(!st.isFile()||st.isSymbolicLink()||st.size>16384)throw new Error('Unsafe managed worker settings');
+  const v=JSON.parse(fs.readFileSync(file,'utf8')), {isSeatName,uniqueSeatNames}=require(path.join(DIST,'seat-name.js'));
+  if(v.version!==1||typeof v.revision!=='string'||! /^[a-f0-9-]{36}$/i.test(v.revision)||
+     !samePath(v.root,coordinationRoot)||typeof v.workdir!=='string'||!path.isAbsolute(v.workdir)||typeof v.brain!=='string'||!path.isAbsolute(v.brain)||
+     !isSeatName(v.console)||!Array.isArray(v.seats)||v.seats.length>2||new Set(v.seats).size!==v.seats.length||v.seats.some(x=>!isSeatName(x)||x===v.console))
+    throw new Error('Invalid managed worker settings');
+  uniqueSeatNames([v.console,...v.seats]);
+  return v;
+}
+function writeManagedWorkers(coordinationRoot,settings) { atomicJson(managedWorkersPath(coordinationRoot),settings); }
 function sweep() {
+  let next;
+  if(managed){
+    next=readManagedWorkers(root);
+    if(!next||!samePath(next.workdir,workdir)||!samePath(next.brain,brainFile))throw new Error('Managed worker settings do not match supervisor');
+    seats=next.seats.slice();
+  }
   const processes = observeLocalProcesses(root);
   if (!processes.known) {
     console.log(`tick ${stamp()} process list unreadable - assuming all seats live`);
@@ -548,6 +571,10 @@ function sweep() {
     }
     console.log(`tick ${stamp()} another supervisor owns this root - no restarts`);
     return;
+  }
+  if (managed) {
+    atomicJson(managedWorkersAckPath(root),{version:1,pid:process.pid,revision:next.revision,seats:seats.slice()});
+    seenRevision=next.revision;
   }
   if (!loadRestartBudget()) {
     console.log(`tick ${stamp()} restart budget unreadable - no restarts`);
@@ -679,10 +706,11 @@ if (require.main === module) {
    */
   if (!process.argv.includes('--once')) {
     setInterval(sweepSafely, intervalMs);
+    if(managed)setInterval(()=>{try{const next=readManagedWorkers(root);if(next?.revision!==seenRevision)sweepSafely()}catch{/* fail closed; regular sweep reports malformed settings */}},1000);
   }
 }
 
-module.exports = { readSpentSeatNotices,
+module.exports = { readManagedWorkers, writeManagedWorkers, managedWorkersAckPath, readSpentSeatNotices,
   supervisorYields,
   latestTreeMtimeMs,
   staleCodeWarning,

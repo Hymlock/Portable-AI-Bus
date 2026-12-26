@@ -356,6 +356,12 @@ export async function main(argv: string[]): Promise<number> {
     const temp = receipt + `.${process.pid}.tmp`;
     fsSync.writeFileSync(temp, JSON.stringify({ ...acceptedDrain, drainedAt: Date.now() }), { flag: 'wx', mode: 0o600 });
     fsSync.renameSync(temp, receipt);
+    // The initiating command may have returned while this task was still running.
+    // Clear only the exact acknowledged request, never one for another process.
+    try {
+      const current = JSON.parse(fsSync.readFileSync(drainFile, 'utf8'));
+      if(current.requestId===acceptedDrain.requestId && current.mark===acceptedDrain.mark) fsSync.unlinkSync(drainFile);
+    } catch { /* already cleared by the initiating command */ }
   }
 
   log('exit', summary);

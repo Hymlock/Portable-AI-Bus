@@ -274,7 +274,7 @@ Before you install anything:
 3. Show me a short plan with the folders you will use, the space it needs, and the license of every tool and model with a link to it. Install nothing before I have said yes to them.
 
 What I want:
-${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}${briefLicenses(i) ? '\n'+briefLicenses(i) : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, show me its Provider terms with a link, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}\n${uses.map(x=>briefLicenses(BY[x])).filter(Boolean).join('\n')}` : ''}${l.some((i) => i.fromList) ? `\n\nWhere the models go: ${modelDir()}. Setup looks for them there. If I already have a models folder that ComfyUI uses, ask me before you choose another place.` : ''}
+${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}${briefLicenses(i) ? '\n'+briefLicenses(i) : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, show me the provider\'s terms with a link, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}\n${uses.map(x=>briefLicenses(BY[x])).filter(Boolean).join('\n')}` : ''}${l.some((i) => i.fromList) ? `\n\nWhere the models go: ${modelDir()}. Setup looks for them there. If I already have a models folder that ComfyUI uses, ask me before you choose another place.` : ''}
 
 Rules:
 - Use only official download pages.
