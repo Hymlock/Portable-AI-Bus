@@ -88,6 +88,21 @@ If the bus is suspended, resume it before you begin. Otherwise step 3 stops part
 
 ## Update without VS Code
 
+1. Get the new version into a new folder, as the [README](../README.md#without-vs-code) describes, and run `npm ci` and `npm run compile` there.
+2. Wait until nobody is working. Then type this in the new folder. `BACKUPS` is a folder outside your project:
+
+   ```bash
+   node setup/app/bus-tool.js update --root "path/to/your/project" --to "BACKUPS"
+   ```
+
+3. Start the bus again as usual.
+
+The second step ends the bus, copies `.ai-bus` to the backup folder and brings everything up to date. Messages, goals and settings stay. Files that you changed are kept in `.ai-bus/upgrade-backups`.
+
+### For developers: only the programs
+
+This way needs a copy made with Git. It isn't for a project that was set up with `bus-tool.js`.
+
 1. End the bus and make the backup.
 2. In your copy of this repository, get the new version, then run `npm ci` and `npm run compile`.
 3. There, look at what would change, then do it:
@@ -119,7 +134,7 @@ The safe way is to put back the older version together with the backup that you 
 
 **With VS Code:** install the older `.vsix` with `--force`, reload, and run **Initialize Workspace**. If you no longer have the file, check out the older commit in a copy of this repository and build it.
 
-**Without VS Code:** check out the older commit, then repeat steps 2 to 4 of the update.
+**Without VS Code:** get the older version into a folder of its own, then repeat the update from there.
 
 **To get everything back as it was,** messages too, rename `.ai-bus` and put the backup in its place under that name. All messages since the backup are then missing. What was done in the meantime, such as changed files or comments on GitHub, stays done, although the older messages don't know about it. Compare the two before you connect a remote helper again, so that nothing is done twice. Delete the renamed folder only when you are sure.
 
