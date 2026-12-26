@@ -37,3 +37,12 @@ export function plainError(message: string): string {
   }
   return message;
 }
+
+export function taskRequest(task: string, goal?: string, validation?: string): string {
+  return [
+    'Please do this task in this project. ' + task,
+    goal && 'The task is done when ' + goal,
+    validation && 'Check it with ' + validation,
+    'If other assistants are on the bus, give them their parts through it.'
+  ].filter(Boolean).join('\n');
+}
