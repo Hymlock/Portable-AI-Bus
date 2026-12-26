@@ -14,7 +14,7 @@ const GROUPS = [
     { id: 'git', n: 'Git', d: 'Saves every version of your work, so you can go back.' },
     { id: 'gh', n: 'GitHub CLI', d: 'Publishes your work on GitHub.' },
     { id: 'code', n: 'VS Code', d: 'An editor for your project files.' },
-    { id: 'ext', n: 'Bus window for VS Code', d: 'Shows the bus inside VS Code.', p: 'code' },
+    { id: 'ext', n: 'Bus window for VS Code', d: 'Shows the bus inside VS Code.', p: 'code', s: 0 },
     { id: 'voice', n: 'Joint voice', d: 'Talk with two or more voice assistants in one conversation and hear them one at a time. Each needs its own app. English only. Installs Python and faster-whisper, and Microsoft\'s Visual C++ runtime if it is missing.' },
     { id: 'hear', n: 'Small English speech model', d: 'Joint voice needs a speech model to hear who you are talking to.', p: 'voice', m: 1 }] },
   { t: 'Building kits', d: 'Each kit is separate. Take only the ones for things you want to build.', i: [
