@@ -41,7 +41,7 @@ code --install-extension portable-ai-bus-0.12.1.vsix
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
 
-**Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. The first `bus-up.js` prepares the project, see the [README](../README.md).
+**Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. Then `setup/app/bus-tool.js start` prepares the project and starts the bus, see the [README](../README.md#without-vs-code).
 
 ## Back up first
 
@@ -195,10 +195,12 @@ The first line only counts files and bytes. The second copies the kit to `devkit
 
 The tool doesn't check licenses, and it doesn't add missing tools. Pass on only what you are allowed to.
 
-To use the kit, put it in `.ai-bus/toolchains/skse-devkit`, or set `SKSE_DEVKIT_ROOT` to its folder. Then check it:
+## Build Skyrim plugins
+
+If the setup program installed the "C++ development kit" and the "Skyrim plugin add-on", the bus finds both by itself. A kit of your own goes into `.ai-bus/toolchains/skse-devkit`, or `SKSE_DEVKIT_ROOT` names its folder. This check shows what is found and what is missing:
 
 ```bash
 node .ai-bus/bin/skse-devkit.js doctor --workspace .
 ```
 
-You also need Microsoft's C++ Build Tools and a Windows SDK. If a project needs a certain Visual Studio, set `SKSE_VCVARS64` to the full path of its `vcvars64.bat` before you configure and build.
+With a kit of your own, you also need Microsoft's C++ Build Tools and a Windows SDK. If a project needs a certain Visual Studio, set `SKSE_VCVARS64` to the full path of its `vcvars64.bat` before you configure and build.

@@ -530,7 +530,9 @@ async function requestJson(
     const code = typeof error === 'object' ? error?.code : undefined;
     const retriable = typeof error === 'object' && error?.retriable === true;
     const details = typeof error === 'object' && error?.details && typeof error.details === 'object' ? error.details : undefined;
-    throw new HarnessRequestError(response.status, code, message ?? 'unknown error', retriable, details);
+    throw new HarnessRequestError(response.status, code, response.status === 401
+      ? 'The bus is running, but it doesn\'t accept this key. If this seat was taken out of the bus, stop here and tell the owner. Don\'t restart the bus.'
+      : message ?? 'unknown error', retriable, details);
   }
   return value;
 }

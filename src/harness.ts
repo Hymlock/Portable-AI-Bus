@@ -121,6 +121,8 @@ export class HarnessServer {
   private readonly injectedSeatTokens: Record<string, string>;
   private readonly principals = new Map<string, Principal>();
   private readonly seatTokenPaths = new Map<string, string>();
+  /** How often each seat had been taken out when it got its present key. */
+  private readonly seatRemovals = new Map<string, number>();
   private seatSync?: Promise<void>;
   private seatSyncFailure?: string;
   private readonly leases = new Map<string, WorkerLease>();
@@ -242,7 +244,15 @@ export class HarnessServer {
     await fs.chmod(destination, 0o600).catch(() => undefined);
   }
 
-  private async provisionSeat(agent: string) {
+  /** Is this still the seat that got the key? Not after it was taken out, even if the same name is back. */
+  private async stillSeated(principal: Principal): Promise<boolean> {
+    if (principal.kind === 'operator') return true;
+    const state = await this.mailbox.snapshot();
+    return [...this.principals.values()].includes(principal) && state.agents.includes(principal.id)
+      && (state.removals?.[principal.id] ?? 0) === this.seatRemovals.get(principal.id);
+  }
+
+  private async provisionSeat(agent: string, removals = 0) {
     if (!isSeatName(agent)) throw new Error('Invalid registered seat.');
     if (this.seatTokenPaths.has(agent)) return;
     const token = Object.hasOwn(this.injectedSeatTokens, agent) ? this.injectedSeatTokens[agent] : mintToken(agent);
@@ -254,6 +264,7 @@ export class HarnessServer {
     if (await fs.realpath(seatsDir) !== path.join(root, 'seats')) throw new Error('Seat credential directory escapes instance.');
     const destination = path.join(seatsDir, `${agent}.token`);
     await this.writeCredential(destination, token);
+    this.seatRemovals.set(agent, removals);
     this.principals.set(token, { kind: 'seat', id: agent });
     this.seatTokenPaths.set(agent, destination);
   }
@@ -263,7 +274,8 @@ export class HarnessServer {
     await this.writeCredential(this.tokenPath, this.token);
     this.principals.set(this.token, { kind: 'operator', id: 'operator' });
     await fs.mkdir(path.join(this.credentialInstanceDir, 'seats'), { mode: 0o700 });
-    for (const agent of agents) await this.provisionSeat(agent);
+    const { removals } = await this.mailbox.snapshot();
+    for (const agent of agents) await this.provisionSeat(agent, removals?.[agent]);
   }
 
   /** The existing roster is the source of authority. Add credentials only for seats
@@ -274,24 +286,26 @@ export class HarnessServer {
     if (this.seatSync || this.stopping || !this.server || !this.ownsLock) return;
     let failureKey = "roster";
     this.seatSync = (async () => {
-      const agents = (await this.mailbox.snapshot()).agents;
+      const { agents, removals } = await this.mailbox.snapshot();
       failureKey = "endpoint";
       const endpoint = await this.readJsonFile<Record<string, unknown>>(this.endpointPath);
       if (endpoint.instanceId !== this.instanceId || endpoint.pid !== process.pid ||
           endpoint.coordinationRoot !== this.workspaceRoot || !Array.isArray(endpoint.seats))
         throw new Error('Harness endpoint ownership changed.');
       if (this.stopping) return;
+      for (const [agent, file] of this.seatTokenPaths) if (!agents.includes(agent) || (removals?.[agent] ?? 0) !== this.seatRemovals.get(agent)) {
+        for (const [token, principal] of this.principals) if (principal.kind === 'seat' && principal.id === agent) this.principals.delete(token);
+        for (const [key, lease] of this.leases) if (lease.seat === agent) this.leases.delete(key);
+        await fs.rm(file, { force: true });
+        this.seatTokenPaths.delete(agent);
+        await this.persistLeases();
+      }
       for (const agent of agents) if (!this.seatTokenPaths.has(agent)) {
         if (this.stopping) return;
         failureKey = "seat:" + agent;
-        await this.provisionSeat(agent);
+        await this.provisionSeat(agent, removals?.[agent]);
       }
       if (this.stopping) return;
-      for (const [agent, file] of this.seatTokenPaths) if (!agents.includes(agent)) {
-        for (const [token, principal] of this.principals) if (principal.kind === 'seat' && principal.id === agent) this.principals.delete(token);
-        await fs.rm(file, { force: true });
-        this.seatTokenPaths.delete(agent);
-      }
       const seats = agents.filter(agent => this.seatTokenPaths.has(agent));
       failureKey = "publish";
       if (JSON.stringify(endpoint.seats) !== JSON.stringify(seats))
@@ -529,7 +543,7 @@ export class HarnessServer {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     const principal = this.authenticate(request);
-    if (!principal) {
+    if (!principal || !(await this.stillSeated(principal))) {
       this.respond(response, 401, { ok: false, error: { code: 'unauthorized', message: 'Unauthorized', retriable: false } });
       return;
     }
@@ -580,6 +594,8 @@ export class HarnessServer {
       try {
         const wake = await this.mailbox.waitFor(agent, timeoutMs, 500, afterSeq, this.wakeAbort.signal);
         const pending = wake === 'message' ? (await this.mailbox.inbox(agent)).filter((message) => message.seq > afterSeq) : [];
+        // It can have waited for minutes, and the seat can be gone by now.
+        if (!(await this.stillSeated(principal))) throw new HarnessHttpError(401, 'unauthorized', 'Unauthorized');
         const messages = this.pageWakeMessages(pending);
         this.respond(response, 200, {
           ok: true,

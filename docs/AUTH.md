@@ -18,7 +18,7 @@ You don't need an API key. If you do have one set, read [API keys can cost extra
 
 You need this only for assistants that work in the background. The one in your chat window uses that window's own sign-in.
 
-**The real test is a message.** When a worker starts, the bus only checks that the program is there. Whether the sign-in works shows with the first message. [Testing](../TESTING.md#check-an-installation) has one that you can send.
+**The real test is a message.** When a worker starts, the bus says whether Claude or Codex is signed in. Grok can't be asked. Whether an answer really comes shows only with the first message. [Testing](../TESTING.md#check-an-installation) has one that you can send.
 
 ## What the bus looks for
 

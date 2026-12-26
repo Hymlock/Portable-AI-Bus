@@ -27,6 +27,16 @@ const os = require('node:os');
 
 const { guardStagedPaths, formatGuardResult } = require(path.join(__dirname, '..', 'dist', 'claim-guard.js'));
 
+/** On Windows, Node 24's rmSync silently leaves folders whose path has a letter like "ä", and these hold staged source files. */
+function removeTree(folder) {
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    const file = path.join(folder, entry.name);
+    if (entry.isDirectory()) removeTree(file);
+    else try { fs.unlinkSync(file); } catch { fs.chmodSync(file, 0o600); fs.unlinkSync(file); }
+  }
+  fs.rmdirSync(folder);
+}
+
 function option(name, fallback) {
   const i = process.argv.indexOf(name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
@@ -209,7 +219,7 @@ try {
     cwd: repo, encoding: 'utf8', stdio: 'pipe'
   });
 } catch (error) {
-  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  if (scratch) removeTree(scratch);
   refuse(
     `the index could not be materialised (${error.message.split('\n')[0]})`,
     'Without the staged tree there is nothing to verify.'
@@ -666,7 +676,7 @@ function programSourcesFromList(listText, scratchRoot, repoModulesReal, typescri
 
 const stagedTsconfig = path.join(scratch, 'tsconfig.json');
 if (!fs.existsSync(stagedTsconfig)) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse(
     'the index contains no tsconfig.json, so the staged tree cannot be compiled',
     fs.existsSync(path.join(repo, 'tsconfig.json'))
@@ -677,14 +687,14 @@ if (!fs.existsSync(stagedTsconfig)) {
 
 const modules = path.join(repo, 'node_modules');
 if (!fs.existsSync(modules)) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse('node_modules is missing, so the staged tree cannot be type-checked',
     'Run `npm install`. On 2026-08-15 an npm install wiped node_modules/.bin for two hours; this is that.');
 }
 try {
   fs.symlinkSync(modules, path.join(scratch, 'node_modules'), 'junction');
 } catch (error) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse(`node_modules could not be staged for the index tree (${error.code || error.message})`);
 }
 
@@ -694,7 +704,7 @@ const tscCandidates = [
 ];
 const tsc = tscCandidates.find((candidate) => fs.existsSync(candidate));
 if (!tsc) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse('no local tsc was found, so nothing verified this commit', 'Run `npm install`.');
 }
 
@@ -718,7 +728,7 @@ const escapes = [
   ...findImplicitTypeRootEscapes(scratch, repoModulesReal)
 ];
 if (escapes.length > 0) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse(
     'the staged tsconfig points the compiler OUTSIDE the staged tree, so nothing here verifies this commit:\n' +
       escapes.map((item) => `  - ${item}`).join('\n'),
@@ -730,7 +740,7 @@ if (escapes.length > 0) {
 }
 
 if (configSetsNoCheck(stagedTsconfig, scratch)) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   refuse(
     'the staged tsconfig sets compilerOptions.noCheck, so tsc will not type-check this commit',
     'A green plus a NOTE is not a verified index. Remove noCheck, or use BUS_ALLOW_BROKEN_BUILD=1.'
@@ -752,7 +762,7 @@ try {
   try {
     listed = runTsc(tsc, ['-p', scratch, '--listFilesOnly'], scratch);
   } catch (error) {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTree(scratch);
     refuse(
       'tsc reported success but the compiled program could not be listed, so nothing verified this commit',
       error.message
@@ -761,7 +771,7 @@ try {
   const classified = classifyListedFiles(listed, scratch, repoModulesReal, typescriptReal);
   const textEscapes = findSourceTextEscapes(classified.program, scratch, repoModulesReal);
   if (textEscapes.length > 0) {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTree(scratch);
     refuse(
       'the staged tsconfig points the compiler OUTSIDE the staged tree, so nothing here verifies this commit:\n' +
         textEscapes.map((item) => `  - ${item}`).join('\n'),
@@ -771,7 +781,7 @@ try {
     );
   }
   if (classified.leaks.length > 0) {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTree(scratch);
     refuse(
       'tsc compiled files outside the staged tree, so nothing here verifies this commit:\n' +
         classified.leaks.map((item) => `  - ${item}`).join('\n'),
@@ -783,7 +793,7 @@ try {
   }
   const program = classified.program;
   if (program.length === 0) {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTree(scratch);
     refuse(
       'tsc compiled no program source, so an empty success is not a verified index',
       'A solution-style root with files: [] (or any config that type-checks nothing) does not\n' +
@@ -793,7 +803,7 @@ try {
   const own = program.filter(isOwnProgramSource);
   const nochecked = own.filter(leadingTsNocheck);
   if (own.length > 0 && nochecked.length === own.length) {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTree(scratch);
     refuse(
       'every staged program source sets @ts-nocheck, so tsc will not type-check this commit',
       'A green plus a NOTE is not a verified index. @ts-nocheck on the whole program is\n' +
@@ -804,10 +814,10 @@ try {
     console.log(`claim-guard: NOTE - ${nochecked.length} staged file(s) set @ts-nocheck; those files are not checked.`);
   }
   console.log('claim-guard: compile OK (staged index)');
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   process.exit(0);
 } catch (error) {
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeTree(scratch);
   const detail = `${error.stdout || ''}${error.stderr || ''}`.trim().split('\n').slice(0, 6).join('\n');
   console.error('claim-guard: REFUSING - this commit does not compile.\n');
   console.error(detail || error.message);

@@ -1,4 +1,4 @@
-import { lockOwner, lockOwnerAlive, type LockOwner } from './lock-owner';
+import { lockOwner, lockOwnerAlive, takeLongLock, type LockOwner } from './lock-owner';
 import { isSeatName, uniqueSeatNames } from './seat-name';
 import * as fs from 'node:fs/promises';
 import { realpathSync, statSync } from 'node:fs';
@@ -203,6 +203,8 @@ export type MailboxState = {
   schema: number;
   createdAt: string;
   agents: string[];
+  /** How often each seat has been taken out. */
+  removals?: Record<string, number>;
   seq: number;
   round: number;
   maxRounds: number;
@@ -671,7 +673,7 @@ export class MailboxStore {
    * Unlike `init --agents`, this is a decision about these very seats, so their claims and the baton become free. Their
    * mail and the history stay, and the same name can be added again. The server ends their keys at its next sweep.
    */
-  async removeAgents(agents: string[]): Promise<{ removed: string[]; agents: string[]; claims: string[]; batonFreed: boolean }> {
+  async removeAgents(agents: string[]): Promise<{ removed: string[]; agents: string[]; claims: string[]; batonFreed: boolean; unread: number }> {
     return this.withLock(async () => {
       const state = await this.loadStateUnsafe();
       const removed = this.uniqueAgents(agents);
@@ -684,8 +686,12 @@ export class MailboxStore {
       const batonFreed = removed.includes(state.baton?.holder ?? '');
       if (batonFreed) state.baton = null;
       state.agents = left;
+      // The server compares this number, so a seat that comes back at once still gets a new key.
+      state.removals = { ...state.removals };
+      for (const agent of removed) state.removals[agent] = (state.removals[agent] ?? 0) + 1;
       await this.writeStateUnsafe(state);
-      return { removed, agents: left, claims, batonFreed };
+      const unread = (await this.allMessages()).filter((message) => removed.includes(message.to) && !message.read && message.supersededBy === undefined).length;
+      return { removed, agents: left, claims, batonFreed, unread };
     });
   }
 
@@ -4275,8 +4281,8 @@ function printMessages(messages: BusMessage[], json: boolean) {
   }
 }
 
-/** Some seats have a program that has to end first, or it goes on without a seat. */
-async function refuseBusySeats(root: string, leaving: string[]) {
+/** Some seats have a program that has to end first, or it goes on without a seat. No worker starts or is changed meanwhile. */
+async function withSeatsAtRest<T>(root: string, leaving: string[], remove: () => Promise<T>): Promise<T> {
   const runtime = path.join(root, '.ai-bus', 'runtime');
   const read = async (...parts: string[]) => {
     try { return JSON.parse(await fs.readFile(path.join(runtime, ...parts), 'utf8')) as Record<string, unknown>; } catch (error) {
@@ -4292,6 +4298,18 @@ async function refuseBusySeats(root: string, leaving: string[]) {
   }
   const { remoteSeat } = await read('shared-relay-results', 'policy.json');
   if (leaving.includes(String(remoteSeat))) throw new Error(`${String(remoteSeat)} is connected through GitHub. End that connection first, then repeat this.`);
+  const held: Array<() => void> = [];
+  try {
+    for (const name of ['worker-settings.lock', ...leaving.map((seat) => `brain-${seat}.lock`)]) {
+      const lock = takeLongLock(path.join(runtime, name));
+      if (typeof lock !== 'function') {
+        throw new Error(name === 'worker-settings.lock' ? 'The workers in the background are being changed at this moment. Try again in a minute.'
+          : `${name.slice(6, -5)} is still finishing its task in the background. Try again when it has stopped.`);
+      }
+      held.push(lock);
+    }
+    return await remove();
+  } finally { for (const release of held) release(); }
 }
 
 async function runCli(argv = process.argv.slice(2)) {
@@ -4307,12 +4325,12 @@ async function runCli(argv = process.argv.slice(2)) {
       if (args['remove-agents'] !== undefined) {
         if (args['add-agents'] !== undefined || args.agents !== undefined) throw new Error('--remove-agents goes alone: add or list seats in a command of their own.');
         const leaving = listArg(args, 'remove-agents');
-        await refuseBusySeats(root, leaving);
-        const result = await store.removeAgents(leaving);
+        const result = await withSeatsAtRest(root, leaving, () => store.removeAgents(leaving));
         console.log(json ? JSON.stringify(result, null, 2) : [
           `removed ${result.removed.join(', ')}; still here: ${result.agents.join(', ')}`,
           ...(result.claims.length ? [`released: ${result.claims.join(', ')}`] : []),
           ...(result.batonFreed ? ['the baton is free'] : []),
+          ...(result.unread ? [`unread messages: ${result.unread}. If the seat comes back, it finds them, and in the background it starts on them`] : []),
           'Mail and history are kept. Adding the same name again brings the seat back.'
         ].join('\n'));
         return 0;

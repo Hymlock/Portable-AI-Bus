@@ -56,6 +56,25 @@ node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 
 Wait half a minute, then use the command under "See what everyone is doing" to see who is working. After you restart your computer, start the bus again, because it doesn't start by itself. Messages, goal and reservations are still there, and a task that was cut off is tried again. Closing the chat window or the terminal doesn't end the workers: they go on, and their answers wait for you. Assistants that were already on the bus stay on its list, a remote helper too.
 
+## Add an assistant
+
+> **Tell your assistant:** "Add Codex to the bus in this project."
+
+If you haven't said it, your assistant asks where Codex should work:
+
+- **In its own window:** you see what it does, and it can ask you. You paste one text there. When Codex says that it's connected, say "Check mail" to your first assistant.
+- **In the background:** it wakes up by itself, and **it changes files and runs programs without asking you.** Only Claude, Codex and Grok can do this, two at most. You don't have to do anything more.
+
+Then your assistant tells you whether Codex answers. Nobody else has to stop working.
+
+## Take an assistant out
+
+> **Tell your assistant:** "Take Codex out of the bus."
+
+If Codex works in the background, it finishes its present task first. Then its place on the bus is gone, and nobody else has to stop. Your assistant shows you what Codex left unfinished. The messages and the history stay, and you can add Codex again later. If it has a window, close it yourself.
+
+Should it only stop working in the background? Then say: "Codex should stop working in the background, but keep its place."
+
 ## Give a goal
 
 > **Tell your assistant:** "You may set the goal on the bus for me: customers can export their orders as a file. It's done when the tests pass and I have opened an exported file. Codex builds it, you check it."
@@ -171,7 +190,7 @@ node .ai-bus/bin/mailbox.js inbox --for claude
 These things should happen only after you have said yes, and an assistant should show you what it is about first:
 
 - connecting a remote helper, and deciding what kind of work it may get
-- adding a specialist, or giving it new notes to remember
+- making a new specialist, or giving one new notes to remember. A task for a specialist that you have already approved needs no new yes
 - turning credits and demerits on or off (your yes to the first hire turns both on, unless you have already made a choice)
 - letting an assistant start joint voice
 - letting assistants run a new command through the bus
@@ -258,7 +277,7 @@ The points are not money. They help you see which specialist is worth asking aga
 node .ai-bus/bin/reward-accounts.js show --root . --account specialist:critic
 ```
 
-**Hiring in one step.** Since version 0.8.0 you can say: "Hire Critic for the title picture." After your yes, one command sets up the role, its notes, its account and the job. If you have never made a choice about credits and demerits, the first hire turns both on. If you have turned them off, they stay off, and your assistant should tell you so. The work is reviewed by a different assistant from the one that made it, and it waits if nobody suitable is available.
+**Hiring in one step.** You can say: "Hire Critic for the title picture." One command sets up the role, its notes, its account and the job. If Critic is new, you see the proposal and say yes first. If you have never made a choice about credits and demerits, the first hire turns both on. If you have turned them off, they stay off, and your assistant should tell you so. The work is reviewed by a different assistant from the one that made it, and it waits if nobody suitable is available.
 
 ### Create and hire a specialist
 
@@ -267,7 +286,7 @@ A specialist is a role with a name, for example "somebody who checks game sounds
 Say what you need in your chat window: "I need a specialist for this job." Your assistant then leads you through these steps. This works with any assistants that you have set up, on your computer or elsewhere.
 
 1. **You describe the job.** One or two sentences are enough. Then name one to five things that the specialist should be good at.
-2. **You hear if you already have somebody.** If a specialist from an earlier job fits, your assistant suggests it, and you go on with step 5.
+2. **You hear if you already have somebody.** If a specialist from an earlier job fits, your assistant suggests it. If you have already approved it, it gets the task, and you go on with step 6.
 3. **You decide whether to search online for a ready-made role.** We recommend it, because a good one often names things to check that you wouldn't think of. Your assistant searches with general words and sends nothing from your project. If you say no, it writes the role from your own words.
 4. **You see what was found, and choose a name.** Your assistant tells you where the role comes from, which licence it has and which ideas it would use. It takes over the ideas, not the text.
 5. **You see the whole proposal and say yes, or change it.** Until your yes, nothing is saved. After it, the rest happens by itself.
@@ -333,11 +352,13 @@ Look at the status line first, then try these in order.
 
 1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above.
 2. **`SPENT-SEAT`.** That assistant has probably used up its allowance, or it needs you to sign in again. Its log tells you which. Fix that, or ask another assistant to take over its work.
-3. **`DEAD-SEAT`, or a worker is missing.** Let the others finish what they are doing. Then restart the bus with the same options that you started it with, including `--brains` if you used it. With a remote helper or extra seats, don't use this command; ask your assistant to follow the operator guide:
+3. **`DEAD-SEAT`, or a worker is missing.** Tell your assistant: "Codex is missing in the background. Bring it back." It names everybody who should work there, and the others go on:
 
    ```bash
-   node .ai-bus/scripts/bus-restart.js --root . --console claude
+   node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
    ```
+
+   If that doesn't help, let the others finish, and restart the bus with `bus-restart.js` and the same options.
 
 4. **Someone has had the turn for a long time.** Long tasks take time, so ask your assistant first: "What is Codex doing, and is it making progress?" If nothing moves, ask it to take the turn back.
 5. **Your own chat window is silent.** It can't wake up by itself. Write to it: "Please check the bus."

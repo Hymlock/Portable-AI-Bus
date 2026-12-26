@@ -20,14 +20,16 @@ Seven words are used all the time:
 |---|---|---|
 | `--root` | Folder that holds `.ai-bus` | give it always |
 | `--console` | Seat of your chat window | `claude` |
-| `--brains` | At most two other seats, or `none` | the other two of claude, codex, grok |
+| `--brains` | At most two other seats, or `none`. On a running bus, the background is changed to match this list | the other two of claude, codex, grok |
 | `--workdir` | Repository that the brains work in | `--root` |
 | `--claim-repo` | Repository that claimed paths belong to | `--root` |
 | `--brain` | Another worker module | `agent-seat.js` |
 
 Claims count for one folder. If you commit in another worktree than `--root`, start the bus with `--claim-repo` for that worktree.
 
-`bus-up.js` keeps programs that already run and starts what is missing. It doesn't replace installed files. It adds the console seat and the brains to the list of seats and keeps all others, a remote helper's too. `--check` only checks the options and the list, and changes nothing. `bus-restart.js` runs that check first. Only if it passes, it ends the server, supervisor and brains of exactly this root and starts them again. It also takes `--lease-timeout-s` (120).
+`bus-up.js` keeps the programs that fit and starts what is missing. If the bus runs, `--brains` changes who works in the background: whoever is missing starts, and whoever isn't named stops after the present turn. `none` ends all of them, and without `--brains` nothing changes there. For other settings, use `bus-restart.js`. It doesn't replace installed files. It adds the console seat and the brains to the list of seats and keeps all others, a remote helper's too. `--check` only checks the options and the list, and changes nothing. `bus-restart.js` runs that check first. Only if it passes, it ends the server, supervisor and brains of exactly this root and starts them again. It also takes `--lease-timeout-s` (120).
+
+`bus-invite.js --root . --from claude --to codex` gives another assistant a seat, sends it a test and prints the prompt for its window. `--check` says later whether it answered, `--again` replaces an invitation. New names have small letters, digits and hyphens only, begin with a letter and have at most 32 characters.
 
 **To end the bus:**
 
@@ -57,7 +59,7 @@ Then `mailbox.js status` must list the helper's seat. If the window closes by it
 
 `bus-tick.js --root . --seat claude` prints a status line every 240 seconds. Options: `--interval-s` (at least 30), `--once`, `--health-json`. Always give `--seat` for the status line. `--health-json` prints once and doesn't need it. It also notes when it last ran, and tells you after a gap of 15 minutes or more. Signals on the line:
 
-- `DEAD-SEAT`: no process, restarts failed. Restart the bus.
+- `DEAD-SEAT`: no process, restarts failed. Read its log, then bring it back with `bus-up.js` and `--brains`.
 - `SPENT-SEAT`: no provider answers, because of credit or sign-in. Reassign its work.
 - `STALE-CODE`: the brain runs older files than the installed ones. Restart the bus.
 - `work:codex=progress-overdue`: work waits and nothing was recorded for 15 minutes. Read its log.
@@ -80,7 +82,7 @@ To watch brains in one window instead, start only the server (see below) and run
 | Command | Options |
 |---|---|
 | `status` | `--brief`, `--for SEAT` |
-| `init` | `--agents a,b,c`: the complete list, names left out are removed |
+| `init` | `--remove-agents NAME`: takes a seat out while the bus runs, releases its claims and the baton, and ends its key. Refuses while it works in the background or is a remote helper. `--add-agents --agents NAME`: adds one. `--agents a,b,c` alone: the complete list, names left out are removed |
 | `send` | `--from --to --subject`, `--body` or `--body-file`, `--kind`, `--supersedes N`, and either `--keep-baton true` or `--preserve-baton` |
 | `supersede` | `--seq OLD --by NEW --reason --from` |
 | `inbox`, `read` | `--for SEAT`. `read` marks as read, one message or `--all` |
@@ -97,7 +99,7 @@ To watch brains in one window instead, start only the server (see below) and run
 | `halt`, `resume` | `halt` needs `--reason`; also `--by`. It refuses while another seat has the baton and unread mail; use `--force` then only if the owner agrees. `resume` needs nothing |
 | `configure-halting` | `--on-step`, `--on-goal` (true or false), `--at-rounds 6,12`, `--every-rounds N` |
 
-**Before you run `init --agents`,** run `status` and copy the names that it shows. Then give the complete list, with the old names and the new one. A name that you leave out can't send or receive any more. With `--add-agents`, `init` only adds the names you give.
+**For one seat, use `--add-agents` or `--remove-agents`.** `--agents` alone sets the complete list, and a name that you leave out can't send or receive any more.
 
 - **Baton and mail.** Every message passes the baton to its recipient, except an `ack`. `--preserve-baton` leaves it where it is, so use that for information. `--keep-baton` gives it to the sender, even if another seat had it. In `worker-client.js`, `--keep-baton` stands alone, without `true`.
 - **Kinds.** Use `task` for work and for a review. It is the only kind that a brain must answer. Brains don't answer `ack`, `receipt` and `ping`.
@@ -168,7 +170,7 @@ Only one client per seat can listen at a time. A second `listen` keeps trying un
 
 ## The server
 
-It listens only on 127.0.0.1. Tokens are in `.portable-ai-bus` in your home folder, not in the project, and change at every start. To run it yourself: `harness.js serve --root FULL_PATH --port 0`. Logs of all parts are in `.ai-bus/runtime`.
+It listens only on 127.0.0.1. Tokens are in `.portable-ai-bus` in your home folder, not in the project, and change at every start. A seat that is added or removed while the server runs gets or loses its token within 15 seconds. To run it yourself: `harness.js serve --root FULL_PATH --port 0`. Logs of all parts are in `.ai-bus/runtime`.
 
 ## Update installed files
 

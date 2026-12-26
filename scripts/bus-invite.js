@@ -8,7 +8,7 @@
  *
  * It starts no assistant and restarts nothing. The invitation is kept in .ai-bus/runtime/invites/<seat>.json, so that
  * --check knows the number and the word. <seat>.lock beside it is held from the first look to the prompt: of two
- * invitations at once, one goes out. Nobody deletes a lock that somebody else made.
+ * invitations at once, one goes out. A lock whose program was cut off gives way.
  *
  * What it can't see: a chat window that is open but has been silent for a while. Only the owner knows about those.
  */
@@ -114,13 +114,9 @@ try {
 
 // From here to the prompt only one invitation of this seat.
 fs.mkdirSync(invites, { recursive: true });
-const lock = path.join(invites, `${to}.lock`);
-try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); } catch (error) {
-  if (!['EEXIST', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
-  stop(`Somebody else is inviting ${to} at this moment. Try --check in a minute.\n`
-    + `If nobody is, an invitation was cut off. Then delete this file and repeat the command: ${lock}`);
-}
-process.on('exit', () => { try { fs.unlinkSync(lock); } catch { /* gone */ } });   // rmSync leaves files whose path has an umlaut (Node 24, Windows)
+const lock = require(path.join(bin, 'lock-owner.js')).takeLongLock(path.join(invites, `${to}.lock`));
+if (typeof lock !== 'function') stop(`Somebody else is inviting ${to} at this moment. Try --check in a minute.`);
+process.on('exit', lock);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
 
 // Traces of somebody on this seat: it is listening, it wrote in the last half hour, or it has just been invited.

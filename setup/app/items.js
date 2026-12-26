@@ -11,8 +11,8 @@ const GROUPS = [
     { id: 'grok', n: 'Grok', d: 'By xAI. Can also work in the background.', ai: 'grok login' },
     { id: 'other', n: 'Another assistant', d: 'Any other AI assistant that can run commands on your computer. You install it yourself, and it works in its own window.', ai: 1, own: 1 }] },
   { t: 'Useful with the bus', i: [
-    { id: 'git', n: 'Git', d: 'Saves every version of your work, so you can go back.' },
-    { id: 'gh', n: 'GitHub CLI', d: 'Publishes your work on GitHub.' },
+    { id: 'git', n: 'Git', d: 'Keeps each version that you save, so you can go back.' },
+    { id: 'gh', n: 'GitHub CLI', d: 'For work on GitHub.' },
     { id: 'code', n: 'VS Code', d: 'An editor for your project files.' },
     { id: 'ext', n: 'Bus window for VS Code', d: 'Shows the bus inside VS Code.', p: 'code', s: 0 },
     { id: 'voice', n: 'Joint voice', d: 'Talk with two or more voice assistants in one conversation and hear them one at a time. Each needs its own app. English only. Installs Python and faster-whisper, and Microsoft\'s Visual C++ runtime if it is missing.' },

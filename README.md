@@ -154,78 +154,73 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 
 *For the assistant:* use the seat that is already registered for you in this project, and never another assistant's. In a new project it is your own name in small letters: `claude`, `codex` or `grok`. The examples on this page use `claude` for the first assistant and `codex` for the second. Put the real names in their place.
 
-If the project has a folder `.ai-bus`, run this in the project's folder:
+If the project has a folder `.ai-bus`, look first whether the bus is running. Do this in the project's folder:
+
+```bash
+node .ai-bus/bin/worker-client.js status --root . --seat claude
+```
+
+If it answers, don't start it again. If it doesn't, start it. After `--brains`, name those whom the owner wants in the background, or write `none`:
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
-node .ai-bus/bin/worker-client.js status --root . --seat claude
+```
+
+Then read your mail:
+
+```bash
 node .ai-bus/bin/worker-client.js inbox --root . --seat claude --all
 ```
 
-If somebody already works in the background, name them after `--brains` instead of `none`. If the status says `"halted":true`, the bus is paused. Ask the owner whether to go on, and after their yes run `node .ai-bus/bin/mailbox.js resume --root .`
+If the status says `"halted":true`, the bus is paused. Ask the owner whether to go on, and after their yes run `node .ai-bus/bin/mailbox.js resume --root .`
 
 If there is no `.ai-bus`, the bus isn't in this project yet: see [Install](#install). If only `.ai-bus/scripts` is missing, see the end of [Without VS Code](#without-vs-code).
 
-### 3. Add another assistant in a window of its own
+### 3. Add an assistant
 
-Here it can ask you before it changes something. It works with every assistant that can run commands on your computer.
+> **Tell your assistant:** "Add Codex to the bus in this project."
 
-> **Tell your assistant:** "Get Codex onto the bus in this project, and give me the prompt that I have to paste there."
+*For the assistant,* choose first where it works:
 
-Open Codex in the same project folder, paste the prompt, and send it. If it asks whether it may run the lines from the prompt, say yes. When Codex says that it's connected, go back to your first assistant and say: "Check mail."
+- **In a window of its own,** if the owner says so, or if it isn't Claude, Codex or Grok. It must be able to run commands on this computer.
+- **In the background,** only if the owner says so. There it changes files and runs programs without asking, so never choose this yourself.
+- **If you can't know it, ask once:** "Should Codex have its own window, where it can ask you, or work in the background, where it changes files and runs programs without asking you?"
 
-*For the assistant,* before you write the prompt:
+The bus must be running and not paused, as in step 2.
 
-1. The bus must be running and not paused: `node .ai-bus/bin/worker-client.js status --root . --seat claude`. If the bus is off, start it first, as under "The assistant you chat with". If it runs but refuses your seat, check the project folder and the seat's name before you restart anything. If it says `"halted":true`, the bus is paused: see the same place.
-2. Look at `agents` in the answer. If the new one is missing, give it a seat. For Claude, Codex and Grok, its name is `claude`, `codex` or `grok`. For another assistant, use a short name in small letters. A new seat works only after a restart, and a restart cuts off a running task, so wait until nobody is busy. If the new assistant later reads "does not register this seat", do the restart then. After `--brains`, name everybody who works in the background now, or write `none`:
-
-   ```bash
-   node .ai-bus/bin/mailbox.js init --root . --add-agents --agents codex
-   node .ai-bus/scripts/bus-restart.js --root . --console claude --brains none
-   ```
-3. One seat is for one assistant. If that seat is already active, don't start a second copy. If you can't tell, ask the owner. Send the task to it on the bus. If it is in a window, the owner says "Check mail" there.
-4. Send a test:
-
-   ```bash
-   node .ai-bus/bin/worker-client.js send --root . --seat claude --to codex --kind task --preserve-baton --subject "Connection test" --body "Reply with the words: ready, maple 42. Change nothing."
-   ```
-5. Give the owner this prompt as one block to copy. Fill in the project's name, its full folder instead of FOLDER, the new seat and your own. NUMBER is the number after "seq" in the answer to the test that you just sent. BEFORE is one less:
-
-   ```text
-   You are the `codex` seat on the Portable AI Bus of the project "My project". The bus is a mailbox on this computer, through which several assistants work together. `claude` sent you a message. Use only this seat and only this project.
-
-   Work in this folder: FOLDER
-   Run these there:
-   node .ai-bus/bin/worker-client.js status --root . --seat codex
-   node .ai-bus/bin/worker-client.js inbox --root . --seat codex --after-seq BEFORE
-
-   This shows message NUMBER, the connection test. Leave older mail for later. Answer the test on the bus:
-   node .ai-bus/bin/worker-client.js send --root . --seat codex --to claude --kind report --preserve-baton --subject "Connected" --body "YOUR ANSWER"
-   Then mark it as read:
-   node .ai-bus/bin/worker-client.js read --root . --seat codex --seqs NUMBER
-
-   After that, tell me that you are connected. When I say "check mail", run inbox with --all in place of --after-seq BEFORE. If it says "hasMore":true, run it again with --after-seq and the last number you saw, until you have read everything. Then follow the newest instructions that apply, answer on the bus, and mark what you have dealt with as read. Before you change files, read AGENTS.md in this folder, if there is one. If a command fails, show me the message and change nothing.
-   ```
-
-   For Claude, write `CLAUDE.md` instead of `AGENTS.md`.
-6. When the owner says "check mail", look at what came after your test: `node .ai-bus/bin/worker-client.js inbox --root . --seat claude --after-seq NUMBER`. It worked if there is a message from the new seat with the words `ready, maple 42`.
-
-A chat window can't wake up by itself. So say "Check mail" to an assistant when something is waiting for it.
-
-### 4. Let an assistant work in the background
-
-Claude, Codex and Grok can also work without a window. **There they change files and run programs without asking you,** so only you decide who may do that, two at most. Save your project in Git first.
-
-> **Tell your assistant:** "Let Codex work in the background in this project, and test whether it answers."
-
-*For the assistant:* Codex must be installed and signed in. If it already has this seat in a window, the owner closes that window first. Name everybody who works in the background, not only the new one. The restart cuts off a running task, so wait until nobody is busy. Then send the test from step 3 and wait for the answer:
+**In a window,** this gives Codex a seat, sends it a test and prints a prompt:
 
 ```bash
-node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex
+node .ai-bus/scripts/bus-invite.js --root . --from claude --to codex
+```
+
+Show the owner the prompt, word for word. They open Codex in the same project folder, paste it and send it. If Codex asks whether it may run the lines from it, they say yes. When they come back and say "Check mail", type the same line with `--check` at the end. It says whether Codex is connected. If the prompt is lost, or the old window is closed, use `--again`. A chat window can't wake up by itself, so the owner says "Check mail" there when something is waiting.
+
+**In the background,** Codex must be installed and signed in, and its window must be closed. After `--brains`, name everybody who works there now, and the new one, two at most. Whoever you leave out stops after the present task:
+
+```bash
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
+node .ai-bus/bin/worker-client.js send --root . --seat claude --to codex --kind task --preserve-baton --subject "Connection test" --body "Reply with the words: ready, maple 42. Change nothing."
 node .ai-bus/bin/worker-client.js listen --root . --seat claude --deadline-s 100
 ```
 
-No prompt has to be pasted: the bus starts this assistant and tells it how to work. The answer takes a minute or more. Mark what you have seen as read (`read --seqs NUMBER`), then run `listen` again. A message of the kind `ack` is only a receipt. For Claude and Codex, the restart says "Signed in" or "Not signed in". For Grok, only the answer shows it: see [signing in](docs/AUTH.md).
+The answer takes a minute or more. Mark what you have seen as read (`read --seqs NUMBER`), then run `listen` again. A message of the kind `ack` is only a receipt. For Claude and Codex, the first command says "Signed in" or "Not signed in". For Grok, only the answer shows it: see [signing in](docs/AUTH.md).
+
+### 4. Take an assistant out
+
+> **Tell your assistant:** "Take Codex out of the bus."
+
+*For the assistant:* look first what it has reserved, with `node .ai-bus/bin/mailbox.js claims --root .` If Codex is in a window and has files there, it may be in the middle of a change. Then ask the owner before you go on, because others can change these files afterwards.
+
+```bash
+node .ai-bus/bin/mailbox.js init --root . --remove-agents codex
+```
+
+- **If this refuses because Codex still works in the background,** it prints the line that ends that. Type it, wait until Codex has finished its present task, and try again.
+- **Afterwards,** tell the owner which tasks Codex left open, and ask who should take them over.
+- **At the next start,** leave its name out after `--brains`. Otherwise it gets its seat back.
+
+If the owner wants it only out of the background, type the `bus-up.js` line from step 3 without its name, or with `none` if nobody stays. It keeps its seat. For a remote helper, none of this is enough: see [how to end its access](docs/REMOTE-HELPER.md).
 
 ### Only one assistant
 
@@ -241,7 +236,7 @@ Then tell your assistant what you want, and add: "You may run the goal command o
 
 Nobody works in the background, and nobody else checks the result. So look at it yourself before you call a goal done. A job for a specialist waits until you have a second assistant, because nobody can review their own work.
 
-When you add a second assistant later, follow step 3 or 4 above. Everything that was saved stays.
+When you add a second assistant later, follow step 3 above. Everything that was saved stays.
 
 ### An assistant on another computer or in the cloud
 
@@ -255,7 +250,7 @@ It can't use these commands. [Connect a remote helper](docs/REMOTE-HELPER.md) sh
 
 *For the assistant:*
 
-- **Start:** always write `--brains`, with the names that the owner wants in the background, or `none`. Without it, both others start. Then read your mail. If the bus is still paused, ask whether to continue.
+- **Start:** only if the bus isn't running yet. Always write `--brains`, with the names that the owner wants in the background, or `none`. Without it, both others start. Then read your mail. If the bus is still paused, ask whether to continue.
 - **Pause and end:** only when the owner says so. If a pause is refused because of unread mail, the owner's word is enough for `--force`.
 - **Before you end or restart it,** look at the status line below. `work:codex=pending` or `working` means that Codex isn't finished. The line can't see whether somebody in a window is busy, so ask the owner about those. Then end it with `node .ai-bus/scripts/bus-down.js --root .`
 
@@ -267,7 +262,7 @@ node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
 
 `--brains` names your other assistants, the ones that work in the background: one or two, separated by a comma, for example `codex,grok`. Name only those that you have signed in to. If you leave it out, the bus starts both of the others. Don't list the assistant you are chatting with, because the bus refuses that.
 
-This starts the local server, a background worker for each assistant that you named, and a supervisor that starts a worker again if it stops unexpectedly. Running it again keeps the programs that already run, and it adds the assistants that you name to the list on the bus. All others stay on it, a remote helper too.
+This starts the local server, a background worker for each assistant that you named, and a supervisor that starts a worker again if it stops unexpectedly. To change who works in the background while the bus runs, type the same line with the new list. Whoever is missing starts, and whoever is no longer named stops after the present task. All others keep their seat on the bus, a remote helper too.
 
 **Did it work?** Wait half a minute and type:
 
@@ -275,11 +270,11 @@ This starts the local server, a background worker for each assistant that you na
 node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
 ```
 
-If the line contains `brains:codex`, the worker is running. Whether Codex is signed in shows with its first answer.
+If the line contains `brains:codex`, the worker is running. When it starts, the bus also says whether Claude or Codex is signed in. For Grok, this shows with its first answer.
 
 Restarting doesn't install anything. To update, first end the running parts of the bus, because they still use the old files. Then install the new version, as [distribution](docs/DISTRIBUTION.md) describes, and start the bus with the same options as before.
 
-If nothing was updated and you only want to restart it:
+If you changed the bus's own settings, restart it. This cuts off running tasks:
 
 ```bash
 node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex
@@ -357,14 +352,14 @@ Some steps on GitHub are yours alone: making the private page and the app, choos
 
 It asks you a few questions and shows you one proposal. Your one yes creates the specialist and gives it the job. The job needs a second assistant on the bus, and the result is checked by somebody who didn't make it. If nobody is free for that, it waits.
 
-- **Create a specialist.** Say "I need a specialist for this job". Your assistant asks a few questions, recommends searching online for a ready-made role, and shows you one proposal. After your one yes the specialist is created and hired, and the bus notes where the role came from. See [the walkthrough](HUMAN_GUIDE.md#create-and-hire-a-specialist).
+- **Create a specialist.** Say "I need a specialist for this job". Your assistant asks a few questions, recommends searching online for a ready-made role, and shows you one proposal. After your one yes the specialist is created and hired, and the bus notes where the role came from. Once you have approved a specialist, your assistants can give it the next task without asking you again. See [the walkthrough](HUMAN_GUIDE.md#create-and-hire-a-specialist).
 - **Specialists (off until you add or hire one).** A specialist is a named reviewer role with its own approved memory for one project. It gives advice and gets no extra permissions. See [specialists](docs/PROJECT-SPECIALISTS.md).
 - **Talents (off until you add one).** The talent directory lets you use a good specialist again in another project, and playbooks carry over approved lessons without the first project's private notes. See the [talent directory](docs/TALENT-DIRECTORY.md) and [playbooks](docs/TALENT-PLAYBOOKS.md).
 - **Credits and demerits (off until your first hire).** Specialists earn virtual points for proven work. They can get demerits for poor work that they could have avoided, and a demerit always comes with a lesson. Hiring your first specialist turns both on. If you have already made a choice, including "off", it stays as it is, and you can also turn them on or off yourself. The points are not money and give no rights. See [credits and demerits](docs/REWARD-ACCOUNTS.md).
 
 ### Hire a specialist for a job
 
-New in version 0.8.0. Ask your assistant to hire a specialist from your talent directory, and one confirmed command sets everything up: the role in this project, the lessons you have approved for it, its account for credits and demerits, and the job itself. A new specialist starts without any private notes from other projects. The first hire also turns on credits and demerits, unless you have already made a choice about them. A choice you made, including "off", stays as it is.
+Ask your assistant to hire a specialist from your talent directory, and one command sets everything up: the role in this project, the lessons you have approved for it, its account for credits and demerits, and the job itself. A new specialist starts without any private notes from other projects. The first hire also turns on credits and demerits, unless you have already made a choice about them. A choice you made, including "off", stays as it is. A new specialist always needs your yes. For one that you have already approved, your assistant can book the task itself.
 
 When the work is ready, the assistant that made it hands over the exact file. The bus then asks another assistant to review it. Nobody can review their own work. The reviewer gives a judgement and one lesson for next time. If credits and demerits are on, the work can also earn points or a demerit. If nobody suitable is available, the job waits.
 
@@ -376,7 +371,7 @@ Hiring starts no model and costs nothing by itself. See [specialists](docs/PROJE
 
 - **Shared devices (optional).** Projects can take turns with one device, such as a graphics card, if all of them reserve it. See the [device registry](docs/JOB-REGISTRY.md).
 - **Tools catalog (on).** `node .ai-bus/bin/tool-catalog.js --root .` lists the programs it finds on your computer. It installs and starts nothing.
-- **Skyrim plugin tools (optional).** The bus can build and test SKSE plugins with a development kit that you supply. See [distribution](docs/DISTRIBUTION.md).
+- **Skyrim plugin tools (optional).** The bus can build and test SKSE plugins. It finds the tools that the setup program installed ("C++ development kit" and "Skyrim plugin add-on"), or uses a kit of your own. See [distribution](docs/DISTRIBUTION.md).
 
 ## Joint voice
 
