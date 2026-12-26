@@ -81,6 +81,7 @@ specialist-only credits and demerits, all registered independent reviewers;
 the immutable policy records the job and talent IDs. Explicit existing
 settings remain untouched, including disabled credits or demerits.
 Neither hire nor handoff starts a model or paid service.
+An authenticated registered seat can use specialist_job_book (id, talentId, profileId, host, role) for an already owner-approved active specialist on its existing approved host; the mailbox and receipt show who booked it, neither that seat nor the host can review, and no profile or credit policy changes.
 
 The authenticated host calls specialist_job_handoff with id, artifactPath,
 artifactSha256. Exact bytes are checked, and an eligible independent registered

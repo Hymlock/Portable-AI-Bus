@@ -3187,6 +3187,7 @@ export class MailboxStore {
     const job=(require('./specialist-jobs') as typeof import('./specialist-jobs')).jobMakerProvenance(this.paths.root,workId);
     if(job){
       makers.add(job.host);
+      if(job.bookedBy)makers.add(job.bookedBy);
       for(const seq of job.workIds){
         const assignment=seq===workId?work:await this.show(seq);
         if(assignment.seq!==seq||!['task','handoff'].includes(assignment.kind)||assignment.from!==job.issuer||!isSeatName(assignment.to))

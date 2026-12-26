@@ -307,3 +307,70 @@ test('interrupted explicit takeover blocks either host until receipt replay, but
  assert.equal(hand.status,'review-requested');assert.equal(hand.reviewer,'lead');
  assert.notEqual(initial.workId,next.workId);
 });
+test('authenticated seat books existing approved specialist without changing profile; booker and host cannot review, credit settles once',async t=>{
+ const f=await fixture(t,undefined,true),{HarnessServer}=require('../dist/harness'),{ProjectSpecialists}=require('../dist/project-specialists');
+ fs.writeFileSync(path.join(f.root,'.ai-bus','capabilities.json'),JSON.stringify({version:1,capabilities:[]}));
+ const server=new HarnessServer(f.root,{token:'owner-test',seatTokens:{lead:'lead-test',host:'host-test',reviewer:'reviewer-test'},credentialsDir:path.join(f.root,'.credentials')});
+ const endpoint=await server.start(0);let n=0;
+ const call=async(token,input,name='specialist_job_book')=>{
+  const response=await fetch('http://127.0.0.1:'+endpoint.port+'/v1/tool',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({requestId:'book-'+(++n),name,input})});
+  return {status:response.status,...await response.json()};
+ };
+ const job={id:'book-b',talentId:f.hire.talentId,profileId:f.hire.profileId,host:'host',role:'Check four new illustrations.'};
+ try{
+  assert.equal((await call('lead-test',job)).result.status,'owner-action-required');
+  assert.equal((await call('owner-test',job)).status,403);
+  assert.equal(f.rewards.policyStatus().sha256,null);
+  const first=await f.jobs.hire(f.hire),before=await f.bus.snapshot(),policy=f.rewards.policyStatus(),specialists=new ProjectSpecialists(f.root);
+  for(const bad of [{...job,issuer:'reviewer'},{...job,confirm:true},{...job,localReviewers:['lead']},{...job,authority:'publish'}])assert.equal((await call('lead-test',bad)).status,400);
+  assert.equal((await call('lead-test',{...job,host:'reviewer'})).result.status,'owner-action-required');
+  assert.equal((await call('lead-test',{...job,profileId:'unapproved'})).result.status,'owner-action-required');
+  assert.notEqual((await call('host-test',job)).status,200);
+  const both=await Promise.all([call('lead-test',job),call('lead-test',job)]);
+  assert.deepEqual(both.map(x=>x.result.status).sort(),['already-hired','hired']);
+  const b=both[0].result;assert.equal(both[1].result.workId,b.workId);assert.equal(b.bookedBy,'lead');assert.equal(b.issuer,'lead');assert.equal(b.host,'host');assert.deepEqual(b.localReviewers,['reviewer']);
+  assert.equal(b.revision,first.revision);assert.equal(specialists.show('critic').sha256,first.revision);
+  assert.deepEqual(f.rewards.policyStatus(),policy);assert.equal((await f.bus.snapshot()).baton,before.baton);
+  const mail=await f.bus.show(b.workId);assert.equal(mail.from,'lead');assert.equal(mail.to,'host');assert.match(mail.body,/Booked by lead/);
+  assert.deepEqual((await f.bus.reviewMakerSeats(b.workId)).sort(),['host','lead']);
+  assert.notEqual((await call('reviewer-test',job)).status,200);
+  assert.notEqual((await call('lead-test',{...job,role:'Changed'})).status,200);
+  const hand=await call('host-test',{id:job.id,artifactPath:'clip.txt',artifactSha256:f.artifactSha},'specialist_job_handoff');
+  assert.equal(hand.result.reviewer,'reviewer');
+  const {reviewer,...report}=f.report;
+  for(const seat of ['lead','host'])assert.notEqual((await call(seat+'-test',{...report,id:job.id},'specialist_job_review')).status,200);
+  assert.notEqual((await call('owner-test',{id:job.id,reviewer:'lead',confirm:true},'specialist_job_reassign')).status,200);
+  assert.equal((await call('reviewer-test',{...report,id:job.id},'specialist_job_review')).result.status,'settled');
+  assert.equal((await f.rewards.show('specialist:critic')).balance,90);
+  assert.equal((await call('reviewer-test',{...report,id:job.id},'specialist_job_review')).result.status,'already-settled');
+  const next={...job,id:'book-c'};
+  await f.rewards.configure({active:false,confirm:true,expectedPolicySha256:policy.sha256});
+  assert.equal((await call('lead-test',next)).result.status,'owner-action-required');
+  assert.equal((await call('lead-test',job)).result.workId,b.workId,'idempotent read is not a new booking');
+  await f.rewards.configure({active:true,reviewers:'all-registered',confirm:true,expectedPolicySha256:f.rewards.policyStatus().sha256});
+  f.talent.revokeProjectLink(f.root,'critic',true);
+  assert.equal((await call('lead-test',next)).result.status,'owner-action-required');
+  assert.equal(f.talent.projectLinkMatches(job.talentId,f.root,job.profileId,true),false);
+  assert.equal(specialists.show('critic').sha256,first.revision);
+  assert.equal(fs.existsSync(path.join(f.root,'.ai-bus','runtime','specialist-jobs','book-c.job.json')),false);
+ }finally{await server.stop();}
+});
+
+test('booking fails closed for interrupted owner takeover and replays its own interrupted send exactly once',async t=>{
+ const f=await fixture(t),bus=f.jobs.bus,send=bus.send.bind(bus);
+ await f.jobs.hire(f.hire);await f.bus.registerAgents(['new-host']);
+ const input={id:'book-b',talentId:f.hire.talentId,profileId:f.hire.profileId,host:'host',role:'Review current designs'};
+ const takeover={...f.hire,id:'job-d',host:'new-host',localReviewers:['lead','reviewer'],role:'New owner-approved host'};
+ let fail='specialist-job:job-d:hire';
+ bus.send=async i=>{const m=await send(i);if(i.operationId===fail){fail='';throw new Error('lost dispatch receipt');}return m;};
+ await assert.rejects(f.jobs.hire(takeover),/lost dispatch receipt/);
+ for(const host of ['host','new-host'])assert.equal((await f.jobs.bookJob('lead',{...input,host})).status,'owner-action-required');
+ const first=await f.jobs.hire(takeover);assert.equal(first.status,'hired');
+ assert.equal((await f.jobs.bookJob('lead',input)).status,'owner-action-required');
+ fail='specialist-job:book-b:hire';
+ const changed={...input,host:'new-host'};
+ await assert.rejects(f.jobs.bookJob('lead',changed),/lost dispatch receipt/);
+ const receipts=await f.bus.inbox('new-host');assert.equal(receipts.filter(m=>m.subject==='Specialist job book-b').length,1);
+ const next=await f.jobs.bookJob('lead',changed);assert.equal(next.status,'hired');assert.equal(next.revision,first.revision);
+ assert.equal((await f.jobs.bookJob('lead',changed)).workId,next.workId);assert.equal((await f.bus.inbox('new-host')).filter(m=>m.subject==='Specialist job book-b').length,1);
+});

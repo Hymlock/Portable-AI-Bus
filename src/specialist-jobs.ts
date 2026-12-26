@@ -10,7 +10,7 @@ import {RewardAccounts,Disposition} from './reward-accounts';
 import {EvidenceStore,hashProjectArtifact} from './evidence';
 import {takeLock,writeWhole} from './lock-owner';
 
-type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string;continuedFrom?:string};
+type Job={id:string;talentId:string;profileId:string;issuer:string;host:string;role:string;localReviewers?:string[];revision:string;bookingStatus?:string;policySha256?:string;continuedFrom?:string;bookedBy?:string};
 type Delegation={jobId:string;workId:number;issuer:string;host:string;reviewer:string;profileId:string;revision:string;artifactPath:string;artifactSha256:string;proofId:string;reviewRequest:number;reviewerKnownAwake?:boolean};
 export type NewSpecialist={talent:unknown;origin:unknown;job?:{id:string;profileId?:string;issuer:string;host:string;role:string;localReviewers?:string[]}};
 /** The steps for the assistant in the owner's chat window. It works for any mix of assistants and names none. */
@@ -107,7 +107,7 @@ export function delegatedArtifactReviewer(root:string,workId:number,reviewer:str
  const job=read<Job>(path.join(dir,d.jobId+'.job.json'));
  const task=read<{workId:number}>(path.join(dir,d.jobId+'.task.json'));
  const handoff=read<{artifactPath:string;artifactSha256:string;proofId:string}>(path.join(dir,d.jobId+'.artifact.json'));
- return Boolean(job&&task&&handoff&&task.workId===workId&&d.workId===workId&&d.reviewer===reviewer&&(job.localReviewers??builtinLocal).includes(reviewer)&&reviewer!==job.host&&!remoteSeats(root).has(reviewer)&&!/^(?:duet|remote(?:[-_.]|$))/i.test(reviewer)&&
+ return Boolean(job&&task&&handoff&&task.workId===workId&&d.workId===workId&&d.reviewer===reviewer&&(job.localReviewers??builtinLocal).includes(reviewer)&&reviewer!==job.host&&reviewer!==job.bookedBy&&!remoteSeats(root).has(reviewer)&&!/^(?:duet|remote(?:[-_.]|$))/i.test(reviewer)&&
   d.host===job.host&&d.issuer===job.issuer&&d.profileId===job.profileId&&d.revision===job.revision&&claim.recordedBy===job.host&&
   claim.id===d.proofId&&d.artifactPath===handoff.artifactPath&&d.artifactSha256===handoff.artifactSha256&&d.proofId===handoff.proofId&&
   claim.subject==='artifact:'+d.artifactPath&&claim.statement==='sha256:'+d.artifactSha256&&
@@ -116,7 +116,7 @@ export function delegatedArtifactReviewer(root:string,workId:number,reviewer:str
 /** Read immutable job work indexes, never infer identity from a message subject.
  * Current code creates one index; future stand-in operations must append another.
  * Reject malformed or missing linked provenance rather than forget an earlier maker. */
-export function jobMakerProvenance(root:string,workId:number):{host:string;issuer:string;workIds:number[]}|undefined{
+export function jobMakerProvenance(root:string,workId:number):{host:string;issuer:string;workIds:number[];bookedBy?:string}|undefined{
  const dir=directory(root);if(!dir)return undefined;
  const index=read<{id:string}>(path.join(dir,'work-'+workId+'.job.json'));
  if(!index){
@@ -143,7 +143,8 @@ export function jobMakerProvenance(root:string,workId:number):{host:string;issue
   if(row.id===job.id)workIds.push(Number(match[1]));
  }
  requireJob(workIds.includes(workId)&&workIds.includes(task.workId),'incomplete_job_maker_provenance');
- return {host:job.host,issuer:job.issuer,workIds};
+ requireJob(job.bookedBy===undefined||seat(job.bookedBy)&&job.bookedBy===job.issuer&&job.bookedBy!==job.host,'invalid_job_booker_provenance');
+ return {host:job.host,issuer:job.issuer,workIds,...(job.bookedBy?{bookedBy:job.bookedBy}:{})};
 }
 export function artifactReviewerAuthorized(root:string,workId:number,reviewer:string,issuer:string,claim:{id:string;subject:string;statement:string;recordedBy:string},specialist?:{id:string;revision:string}):boolean{
  const dir=directory(root);
@@ -321,6 +322,65 @@ export class SpecialistJobs{
    if(reserve)requireJob(reserve.jobId===i.id&&reserve.operationId===op&&reserve.talentLinkStatus==='existing-active-link','hire_send_indeterminate_reconcile');
    else write(reserveFile,{jobId:i.id,operationId:op,talentLinkStatus:'existing-active-link'});
    const work=await this.bus.send({from:job.issuer,to:actor,kind:'task',preserveBaton:true,operationId:op,subject:'Specialist job '+i.id,body:'Named specialist '+job.profileId+' revision '+job.revision+'. '+specialists.rehydrate(job.profileId,job.revision).role+' Finish and hand off an exact project-relative artifact. No added privileges.'});
+   const index=path.join(dir,'work-'+work.seq+'.job.json'),priorIndex=read(index);
+   if(priorIndex)requireJob(same(priorIndex,{id:i.id}),'job_work_index_conflict');else write(index,{id:i.id});
+   const task={workId:work.seq,talentLinkStatus:'existing-active-link'};write(taskFile,task);return {...job,...task,status:'hired'};
+  }));
+ }
+
+ /** Registered seat books work against the latest durable owner-approved host,
+  * without creating/revising a profile, granting authority or touching policy. */
+ async bookJob(actor:string,i:{id:string;talentId:string;profileId:string;host:string;role:string}){
+  requireJob(seat(actor)&&i&&Object.keys(i).length===5&&Object.keys(i).every(k=>['id','talentId','profileId','host','role'].includes(k))&&key(i.talentId)&&key(i.profileId)&&seat(i.host)&&i.host!==actor&&typeof i.role==='string'&&i.role.trim()&&i.role.length<=2000,'invalid_specialist_booking');
+  return this.locked(i.id,async dir=>this.profileLocked(dir,i.profileId,async()=>{
+   const denied=(message:string)=>({status:'owner-action-required' as const,message});
+   const jobFile=path.join(dir,i.id+'.job.json'),taskFile=path.join(dir,i.id+'.task.json');
+   let job=read<Job>(jobFile);
+   if(job)requireJob(job.bookedBy===actor&&job.issuer===actor&&job.host===i.host&&job.talentId===i.talentId&&job.profileId===i.profileId&&job.role===i.role,'job_hire_conflict');
+   const state=await this.bus.snapshot();
+   requireJob(state.agents.includes(actor)&&state.agents.includes(i.host)&&!state.halted,'registered_running_job_required');
+   const existing=read<{workId:number;talentLinkStatus?:string}>(taskFile);
+   if(existing){
+    requireJob(job&&Number.isSafeInteger(existing.workId)&&existing.workId>0&&same(read(path.join(dir,'work-'+existing.workId+'.job.json')),{id:i.id}),'invalid_specialist_job_receipt');
+    return {...job,...existing,status:'already-hired'};
+   }
+   const active=()=>this.talent.projectLinkMatches(i.talentId,this.root,i.profileId,true);
+   const accounts=new RewardAccounts(this.root);
+   const policyOn=()=>{const p=accounts.policyStatus();return p.policy.active&&p.policy.accountKinds.includes('specialist')?p:null;};
+   const names=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.job\.json$/.test(n)&&!/^work-\d+\.job\.json$/.test(n));
+   requireJob(names.length<=10000,'job_history_limit');
+   const prior:{job:Job;workId:number}[]=[];
+   for(const name of names){
+    const j=read<Job>(path.join(dir,name));if(!j||j.profileId!==i.profileId||j.continuedFrom!==undefined||j.bookedBy!==undefined)continue;
+    requireJob(jobKey(j.id)&&name===j.id+'.job.json','invalid_owner_hire_receipt');
+    const task=read<{workId:number}>(path.join(dir,j.id+'.task.json'));
+    if(!task)return denied('An explicit owner hire for this specialist is incomplete; reconcile it first.');
+    requireJob(Number.isSafeInteger(task.workId)&&task.workId>0&&same(read(path.join(dir,'work-'+task.workId+'.job.json')),{id:j.id}),'invalid_owner_hire_receipt');
+    prior.push({job:j,workId:task.workId});
+   }
+   const approved=prior.sort((a,b)=>b.workId-a.workId)[0]?.job;
+   if(!approved||approved.talentId!==i.talentId||approved.host!==i.host)return denied('The owner must approve this specialist and host before booking another job.');
+   requireJob(seat(approved.issuer)&&approved.issuer!==approved.host&&Array.isArray(approved.localReviewers)&&approved.localReviewers.length<=64&&approved.localReviewers.every(seat)&&new Set(approved.localReviewers).size===approved.localReviewers.length,'invalid_owner_hire_receipt');
+   if(!active())return denied('The owner must activate the existing specialist link before booking another job.');
+   let policy=policyOn();if(!policy)return denied('The owner must turn on specialist credit booking before booking another job.');
+   const specialists=new ProjectSpecialists(this.root);
+   const current=specialists.list().find(p=>p.id===i.profileId);
+   if(!current||current.authority!=='review-recommendation')return denied('The owner must approve an existing review-recommendation profile.');
+   const pinned=specialists.rehydrate(i.profileId,approved.revision);
+   requireJob(pinned.authority==='review-recommendation','review_authority_not_approved');
+   const locals=approved.localReviewers.filter(s=>s!==actor&&s!==i.host);
+   if(job)requireJob(job.continuedFrom===approved.id&&job.revision===approved.revision&&same(job.localReviewers,locals),'job_hire_conflict');
+   else{
+    job={id:i.id,talentId:i.talentId,profileId:i.profileId,issuer:actor,host:i.host,role:i.role,localReviewers:locals,revision:approved.revision,continuedFrom:approved.id,bookedBy:actor,policySha256:policy.sha256!,bookingStatus:policy.policy.demeritsEnabled?'active':'explicit-demerits-off-preserved'};
+    write(jobFile,job);
+   }
+   if(!active())return denied('The owner must activate the existing specialist link before booking another job.');
+   policy=policyOn();if(!policy)return denied('The owner must turn on specialist credit booking before booking another job.');
+   const reserveFile=path.join(dir,i.id+'.task-reserved.json'),op='specialist-job:'+i.id+':hire';
+   const reserve=read<{jobId:string;operationId?:string;talentLinkStatus?:string}>(reserveFile);
+   if(reserve)requireJob(reserve.jobId===i.id&&reserve.operationId===op&&reserve.talentLinkStatus==='existing-active-link','hire_send_indeterminate_reconcile');
+   else write(reserveFile,{jobId:i.id,operationId:op,talentLinkStatus:'existing-active-link'});
+   const work=await this.bus.send({from:actor,to:i.host,kind:'task',preserveBaton:true,operationId:op,subject:'Specialist job '+i.id,body:'Booked by '+actor+'. Named specialist '+job.profileId+' revision '+job.revision+'. New task: '+job.role+'. Retain the pinned owner-approved review-recommendation scope. Finish and hand off an exact project-relative artifact. No added privileges.'});
    const index=path.join(dir,'work-'+work.seq+'.job.json'),priorIndex=read(index);
    if(priorIndex)requireJob(same(priorIndex,{id:i.id}),'job_work_index_conflict');else write(index,{id:i.id});
    const task={workId:work.seq,talentLinkStatus:'existing-active-link'};write(taskFile,task);return {...job,...task,status:'hired'};
