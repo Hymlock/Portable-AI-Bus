@@ -299,3 +299,81 @@ test('CLI artifact validation exits nonzero when the plugin DLL is missing', asy
     (error) => error.code === 1 && /"ok":\s*false/.test(error.stdout)
   );
 });
+async function setupOwnedFixture(t) {
+  const kit=await makeFakeDevkit();
+  t.after(()=>fs.rm(kit.workspace,{recursive:true,force:true}));
+  const project=path.join(kit.workspace,'Plugin Project'),local=path.join(kit.workspace,'local'),setup=path.join(local,'Portable AI Bus');
+  const put=async(file,text='x')=>{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);};
+  await put(path.join(project,'CMakeLists.txt'),'project(Plugin)\n');
+  const sky=['CMakeLists.txt','include/RE/Skyrim.h','src/RE/A/Actor.cpp'],vcpkg=['vcpkg.exe','.vcpkg-root','scripts/buildsystems/vcpkg.cmake'];
+  for(const f of sky)await put(path.join(setup,'sky',f),f.endsWith('.cpp')?'class Actor':'x');
+  for(const f of vcpkg)await put(path.join(setup,'vcpkg',f));
+  const tree=(key,names)=>({kind:'tree',key,root:path.join(setup,key),files:names.map(name=>({name,bytes:1,sha256:'a'.repeat(64)}))});
+  const normal=()=>({sky:[tree('sky',sky)],cpp:[tree('vcpkg',vcpkg)]});
+  const note=tools=>put(path.join(setup,'installed.json'),JSON.stringify({format:1,tools}));
+  await note(normal());
+  const bin=path.join(kit.workspace,'tools-on-path'),suffix=process.platform==='win32'?'.exe':'';
+  for(const name of ['cmake','ctest','ninja','cl','rc','mt'])await put(path.join(bin,name+suffix));
+  const env={PATH:bin,LOCALAPPDATA:local,SystemRoot:process.env.SystemRoot,WindowsSdkDir:path.join(kit.root,'tools','windows-sdk')};
+  const adapter=(more={})=>new SkseDevkitAdapter({workspaceRoot:project,env:{...env,...more.env},explicitRoot:more.root});
+  return {kit,project,setup,env,put,sky,vcpkg,tree,normal,note,adapter};
+}
+
+test('Skyrim doctor and each fixed child command use only validated setup-owned paths',async t=>{
+  const {setup,env,adapter}=await setupOwnedFixture(t),a=adapter();
+  const oldCommon=process.env.CommonLibSSEPath,oldVcpkg=process.env.VCPKG_ROOT;
+  const found=(await a.doctor()).inventory;
+  assert.equal(found.ready,true,found.notes.join('\n'));assert.equal(found.rootExists,false);
+  assert.equal(found.commonLib.root,path.join(setup,'sky'));assert.equal(found.vcpkg.root,path.join(setup,'vcpkg'));
+  assert.equal(found.tools.find(x=>x.name==='vcpkg').path,path.join(setup,'vcpkg','vcpkg.exe'));
+  assert.equal(found.notes.filter(x=>x.includes('setup-owned installation')).length,2);
+  const hits=await a.searchCommonLib('class Actor');assert.deepEqual(hits.map(x=>x.path),['src/RE/A/Actor.cpp']);
+  // Observe the real spawn call without executing or installing a build tool.
+  const cp=require('node:child_process'),{EventEmitter}=require('node:events'),{PassThrough}=require('node:stream'),seen=[];
+  t.mock.method(cp,'spawn',(exe,args,opts)=>{
+    seen.push({exe,args,env:opts.env,cwd:opts.cwd,shell:opts.shell});
+    const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>true;
+    setImmediate(()=>{child.stdout.end();child.stderr.end();child.emit('close',0,null)});return child;
+  });
+  for(const op of ['configure','build','test'])assert.equal((await a[op]()).status,'passed');
+  assert.equal(seen.length,3);
+  for(const x of seen){assert.equal(x.env.CommonLibSSEPath,path.join(setup,'sky'));assert.equal(x.env.VCPKG_ROOT,path.join(setup,'vcpkg'));assert.equal(x.shell,false);}
+  assert.ok(seen[0].args.includes('-DCMAKE_TOOLCHAIN_FILE='+path.join(setup,'vcpkg','scripts','buildsystems','vcpkg.cmake')));
+  assert.equal(env.CommonLibSSEPath,undefined);assert.equal(env.VCPKG_ROOT,undefined);
+  assert.equal(process.env.CommonLibSSEPath,oldCommon);assert.equal(process.env.VCPKG_ROOT,oldVcpkg);
+});
+
+test('Skyrim named/project kits and an owner-specified vcpkg take priority',async t=>{
+  const {kit,project,setup,put,adapter}=await setupOwnedFixture(t);
+  const named=(await adapter({root:kit.root}).doctor()).inventory;
+  assert.equal(named.commonLib.root,path.join(kit.root,'libraries','CommonLibSSE-NG'));
+  assert.equal(named.vcpkg.root,path.join(kit.root,'tools','vcpkg'));
+  const empty=path.join(kit.workspace,'empty');await fs.mkdir(empty);
+  const missing=(await adapter({root:empty}).doctor()).inventory;assert.equal(missing.ready,false);assert.equal(missing.commonLib.root,null);assert.equal(missing.vcpkg.root,null);
+  const owner=(await adapter({env:{VCPKG_ROOT:path.join(kit.root,'tools','vcpkg')}}).doctor()).inventory;
+  assert.equal(owner.vcpkg.root,path.join(kit.root,'tools','vcpkg'));
+  assert.equal(owner.commonLib.root,path.join(setup,'sky'));
+  const localLib=path.join(project,'.ai-bus','toolchains','skse-devkit','libraries','CommonLibSSE-NG');
+  await put(path.join(localLib,'CMakeLists.txt'));
+  assert.equal((await adapter().doctor()).inventory.commonLib.root,localLib);
+});
+
+test('Skyrim setup discovery refuses missing, moved, malformed, unfinished and partial receipts',async t=>{
+  const {setup,normal,note,adapter,put,sky}=await setupOwnedFixture(t);
+  const skyRoot=path.join(setup,'sky'),vroot=path.join(setup,'vcpkg');
+  const read=async()=>(await adapter().doctor()).inventory;
+  await fs.unlink(path.join(setup,'installed.json'));
+  let inv=await read();assert.equal(inv.ready,false);assert.equal(inv.commonLib.root,null);assert.match(inv.notes.join(' '),/no installer receipt/);
+  const wrong=normal();wrong.sky[0].root=path.join(setup,'moved');await note(wrong);
+  inv=await read();assert.equal(inv.ready,false);assert.match(inv.notes.join(' '),/different or moved/);
+  const traversal=normal();traversal.sky[0].files.push({name:'../unexpected',bytes:1,sha256:'a'.repeat(64)});await note(traversal);
+  inv=await read();assert.equal(inv.commonLib.root,null);assert.match(inv.notes.join(' '),/unsafe file path/);
+  const making=normal();making.sky[0].kind='making';await note(making);
+  inv=await read();assert.equal(inv.commonLib.root,null);assert.match(inv.notes.join(' '),/incomplete/);
+  const unfinished=normal();unfinished.sky[0].from=path.join(setup,'temp');await note(unfinished);
+  assert.equal((await read()).commonLib.root,null);
+  await note(normal());await fs.unlink(path.join(skyRoot,sky[2]));
+  inv=await read();assert.equal(inv.ready,false);assert.equal(inv.commonLib.root,null);assert.match(inv.notes.join(' '),/recorded file is missing/);
+  await put(path.join(skyRoot,sky[2]));await fs.unlink(path.join(vroot,'.vcpkg-root'));
+  inv=await read();assert.equal(inv.ready,false);assert.equal(inv.vcpkg.root,null);assert.match(inv.notes.join(' '),/\.vcpkg-root/);
+});

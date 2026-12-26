@@ -794,3 +794,27 @@ test('running harness provisions only newly registered seats without restart or 
  await new Promise(r=>setTimeout(r,150));assert.equal((await fs.readFile(path.join(directory,'dot.token'),'utf8')).trim(),key);
  await server.stop();assert.equal(await fs.stat(server.endpointPath).then(()=>true,()=>false),false);
 });
+test('credential provisioning failure is audited once until recovery or a different stage/seat', async t => {
+  const { root, server } = await setup(['claude'], 20, { leaseSweepMs: 50 });
+  t.after(async () => { await server.stop(); await fs.rm(root, {recursive:true,force:true,maxRetries:10,retryDelay:50}); });
+  const endpoint = JSON.parse(await fs.readFile(server.endpointPath, 'utf8'));
+  const dir = path.join(root,'.credentials',endpoint.instanceId,'seats');
+  const blocker = path.join(dir,'dot.token');
+  const pause = ms => new Promise(r=>setTimeout(r,ms));
+  const count = async () => (await fs.readFile(server.auditPath,'utf8')).split('\n').filter(s=>s.includes('"event":"seat_provision_failed"')).length;
+  const eventually = async predicate => { for(let i=0;i<80;i++){if(await predicate())return;await pause(50);}assert.fail('timed out waiting for credential sweep'); };
+  await fs.writeFile(blocker,'fixture only',{flag:'wx'});
+  await server.mailbox.registerAgents(['dot']);
+  await eventually(async()=>await count()===1);
+  await pause(400);
+  assert.equal(await count(),1,'repeated sweep must not flood audit');
+  assert.equal(await fs.readFile(blocker,'utf8'),'fixture only');
+  assert.ok(!JSON.parse(await fs.readFile(server.endpointPath,'utf8')).seats.includes('dot'));
+  await fs.unlink(blocker);
+  await eventually(async()=>JSON.parse(await fs.readFile(server.endpointPath,'utf8')).seats.includes('dot'));
+  await fs.writeFile(path.join(dir,'codex.token'),'fixture only',{flag:'wx'});
+  await server.mailbox.registerAgents(['codex']);
+  await eventually(async()=>await count()===2);
+  await pause(250);
+  assert.equal(await count(),2);
+});

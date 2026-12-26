@@ -921,3 +921,20 @@ test('mail that the assistant itself marked as read does not end the worker', as
   code = undefined;   // any other refusal is a fault
   await assert.rejects(runBrain({ providerRetryMs: [0], seat: 'codex', bus: fixture.client, maxWakes: 1, sleep: async () => {}, brain: { name: 'curious', async takeTurn() { return { done: true }; } } }), /no longer current/);
 });
+test('cooperative drain waits for active turn and commits only its message, preserving later mail',async()=>{
+ const first={...msg(801,'active'),kind:'task'},late={...msg(802,'new task'),kind:'task'};
+ const fixture=transactionalBus([first,late]);let requested=false,turns=0,finished=false;
+ fixture.client.listen=async(_seat,_seconds,afterSeq)=>fixture.unread.some(m=>m.seq>afterSeq)?'mail':'timeout';
+ const brain={name:'drain-test',async takeTurn(ctx){turns++;assert.equal(ctx.messages[0].seq,801);requested=true;await new Promise(r=>setTimeout(r,40));await ctx.tools.send({to:'grok',kind:'report',subject:'complete',body:'verified'});finished=true;return {done:true};}};
+ const res=await runBrain({seat:'claude',brain,bus:fixture.client,maxWakes:4,drainRequested:()=>requested,providerRetryMs:[0]});
+ assert.equal(res.stoppedBy,'drain');assert.equal(turns,1);assert.equal(finished,true);assert.equal(fixture.acknowledgements,1);assert.deepEqual(fixture.unread.map(x=>x.seq),[802]);
+});
+test('cooperative drain does not consume a new task while idle listen is interrupted',async()=>{
+ const fixture=transactionalBus();let requested=false,turns=0;
+ fixture.client.listen=(_seat,_seconds,_seq,signal)=>new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>{fixture.enqueue({...msg(803,'new'),kind:'task'});requested=true;},20);
+  signal.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('aborted'));},{once:true});
+ });
+ const res=await runBrain({seat:'claude',brain:{name:'idle',async takeTurn(){turns++;return{done:true}}},bus:fixture.client,drainRequested:()=>requested,maxWakes:3});
+ assert.equal(res.stoppedBy,'drain');assert.equal(turns,0);assert.deepEqual(fixture.unread.map(x=>x.seq),[803]);
+});

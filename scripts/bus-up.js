@@ -31,6 +31,7 @@ if (Number(process.versions.node.split('.')[0]) < 22) {
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const {randomUUID}=require('node:crypto');
 const {
   signInHint, workerSummary,
   FUNDED_SEATS,
@@ -78,7 +79,9 @@ const checkOnly=process.argv.includes('--check');
 
 const defaultRoot = path.basename(REPO) === '.ai-bus' ? path.dirname(REPO) : process.cwd();
 const root = path.resolve(option('--root', defaultRoot));
-const workdir = path.resolve(option('--workdir', root));
+const {readManagedWorkers,writeManagedWorkers,managedWorkersAckPath}=require('./bus-supervise');
+const previousWorkers=readManagedWorkers(root);
+const workdir = path.resolve(option('--workdir', previousWorkers?.workdir??root));
 const claimRepo = path.resolve(uniqueOption('--claim-repo') ?? root);
 if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
   throw new Error(`--root is not a directory: ${root}\nIf the name of your folder has a space in it, put it in quotation marks: --root "My Project"`);
@@ -93,9 +96,10 @@ if (!fs.statSync(claimRepo, { throwIfNoEntry: false })?.isDirectory()) {
 // The old defaults were `--console codex --brains claude,codex,grok`: a redundant brain beside
 // the chat interface, plus codex as both console and brain. Hardcoding `codex,grok` instead
 // would only have been right while claude happens to be the pilot.
-const consoleSeat = option('--console', 'claude');
-const brainSeats = workerSeats(consoleSeat, uniqueOption('--brains'));
-const brainFile = path.resolve(option('--brain', path.join(REPO, 'brains', 'agent-seat.js')));
+const consoleSeat = option('--console', previousWorkers?.console??'claude');
+const explicitBrains=uniqueOption('--brains');
+const brainSeats = explicitBrains===undefined && previousWorkers?.console===consoleSeat ? previousWorkers.seats.slice() : workerSeats(consoleSeat, explicitBrains);
+const brainFile = path.resolve(option('--brain', previousWorkers?.brain??path.join(REPO, 'brains', 'agent-seat.js')));
 const allSeats = [...new Set([consoleSeat, ...brainSeats])];
 
 // A brain exists to give a seat a wake loop when nothing live is driving it. The console seat is
@@ -192,14 +196,26 @@ const running = processesForRoot(listNodeProcesses(), root);
 const supervisors = running.filter((item) => item.type === 'supervisor');
 const sameWorker = (item) => samePath(item.workdir, workdir) && samePath(item.brain, brainFile);
 // A worker that wasn't asked for now, but was started by hand, goes on: a second start only adds.
+const managedSupervisor=item=>item.type==='supervisor'&&/(?:^|\s)--managed(?:\s|$)/.test(item.commandLine??'');
+const differentList=previousWorkers&&[...previousWorkers.seats].sort().join(',')!==[...brainSeats].sort().join(',');
+const changeLive=Boolean(differentList&&explicitBrains!==undefined&&running.some(x=>x.type==='harness')&&previousWorkers.console===consoleSeat&&samePath(previousWorkers.workdir,workdir)&&samePath(previousWorkers.brain,brainFile));
 const fits = {
   harness: (item) => samePath(item.workdir, workdir),
   supervisor: (item) => supervisors.length === 1 && sameWorker(item)
-    && [...item.seats].sort().join(',') === [...brainSeats].sort().join(','),
+    && [...(managedSupervisor(item)?(previousWorkers?.seats??[]):item.seats)].sort().join(',') === [...brainSeats].sort().join(','),
   brain: (item) => item.seat !== consoleSeat && (!brainSeats.includes(item.seat)
     || (sameWorker(item) && running.filter((other) => other.type === 'brain' && other.seat === item.seat).length === 1))
 };
-if (running.some((item) => fits[item.type] && !fits[item.type](item))) throw otherSettings();
+if (!changeLive && running.some((item) => fits[item.type] && !fits[item.type](item))) throw otherSettings();
+if(previousWorkers&&running.some(x=>x.type==='harness')&&(previousWorkers.console!==consoleSeat||!samePath(previousWorkers.workdir,workdir)||!samePath(previousWorkers.brain,brainFile)))throw otherSettings();
+const runtime=path.join(root,'.ai-bus','runtime');
+fs.mkdirSync(runtime,{recursive:true});
+const commandLock=require(path.join(DIST,'lock-owner.js')).takeLongLock(path.join(runtime,'worker-settings.lock'));
+if(typeof commandLock!=='function')throw new Error('Another bus startup or worker change is in progress. Retry after it ends.');
+process.once('exit',commandLock);
+if(readManagedWorkers(root)?.revision!==previousWorkers?.revision)throw new Error('Worker settings changed during preflight; retry.');
+if(changeLive){reconcileManagedWorkers().catch(error=>{console.error('bus-up FAILED: '+error.message);process.exitCode=1});return;}
+if(processesForRoot(listNodeProcesses(),root).some(item=>fits[item.type]&&!fits[item.type](item)))throw otherSettings();
 
 function otherSettings() {
   const given = process.argv.slice(2);
@@ -392,6 +408,7 @@ for (const seat of brainSeats) {
 // path brought up brains and then left their deaths invisible. bus-up owns the exact root,
 // workdir, brain module and detached-seat set, so it is also the one place that can launch the
 // correct monitor without asking the operator to repeat configuration by hand.
+if (!supervisors.length) writeManagedWorkers(root,{version:1,revision:randomUUID(),root,workdir,brain:brainFile,console:consoleSeat,seats:brainSeats.slice()});
 if (!brainSeats.length && !supervisors.length) {
   log('supervisor   not needed: no assistant works in the background');
 } else if (supervisors.length > 0) {
@@ -401,7 +418,7 @@ if (!brainSeats.length && !supervisors.length) {
   const supervisorPid = launchHidden(process.execPath, [
     path.join(REPO, 'scripts', 'bus-supervise.js'),
     '--root', root, '--workdir', workdir, '--brain', brainFile,
-    '--seats', brainSeats.join(',')
+    '--seats', brainSeats.join(','), '--managed'
   ], supervisorLog);
   log(`supervisor   started pid ${supervisorPid ?? '?'} -> ${supervisorLog}`);
 }
@@ -409,6 +426,120 @@ if (!brainSeats.length && !supervisors.length) {
 log('policy       brains remain active after each wake; clarification keeps the goal open');
 
 // --- 5. the truth ---------------------------------------------------------------
+
+// Before starting an explicitly named new worker, discover the program and sign-in status; never a model turn.
+async function probeWorker(seat,required) {
+  if(!samePath(brainFile,path.join(REPO,'brains','agent-seat.js'))){log(`${seat}: custom brain; provider readiness not verified`);return;}
+  let health;
+  try{
+    const {providerConfigs}=require(brainFile),{resolveChain}=require(path.join(DIST,'brain','providers.js'));
+    health=await resolveChain(providerConfigs(process.env,seat,workdir),{}).probe();
+  }catch{health={ok:false,detail:'local program could not be verified'};}
+  const sign=health.ok?await checkSignIn(seat):'not checked';
+  log(`${seat}: ${health.ok?'program available':health.detail}; sign-in ${sign||'unknown'}`);
+  if(required&&(!health.ok||sign==='not signed in'))throw new Error(`${seat} is not ready. Install its program and sign in before adding it.`);
+}
+async function reconcileManagedWorkers(){
+  const before=previousWorkers.seats.slice();
+  for(const seat of brainSeats.filter(x=>!before.includes(x)))await probeWorker(seat,true);
+  // Stop the omitted workers cooperatively before adding replacements, so the cap is never exceeded.
+  const onlyRemoving=brainSeats.every(x=>before.includes(x));
+  for(const seat of before.filter(x=>!brainSeats.includes(x)))await changeManagedWorker(seat,false,onlyRemoving);
+  for(const seat of brainSeats.filter(x=>!before.includes(x)))await changeManagedWorker(seat,true);
+  for(const seat of brainSeats.filter(x=>before.includes(x))){
+    const found=processesForRoot(listNodeProcesses(),root).filter(x=>x.type==='brain'&&x.seat===seat);
+    if(found.length===1&&sameWorker(found[0]))log(`${seat} already running; unchanged`);
+    else if(!found.length)await changeManagedWorker(seat,true);
+    else throw new Error('Ambiguous retained worker: '+seat);
+  }
+}
+async function changeManagedWorker(target,adding,mayDefer=false){
+  const cfg=readManagedWorkers(root);
+  if(!cfg||cfg.console!==consoleSeat||!samePath(cfg.workdir,workdir)||!samePath(cfg.brain,brainFile))throw new Error('Start the bus with the current version and matching console/workdir/brain settings before changing background workers.');
+  if(!harnessAlive())throw new Error('The bus must be running before adding or removing a background worker.');
+  const epFile=path.join(runtime,'harness','endpoint.json');
+  const instance=JSON.parse(fs.readFileSync(epFile,'utf8')).instanceId;
+  const current=()=>{if(!harnessAlive()||JSON.parse(fs.readFileSync(epFile,'utf8')).instanceId!==instance)throw new Error('The harness changed while modifying workers. Retry after checking status.');return processesForRoot(listNodeProcesses(),root);};
+  const matching=()=>{const rows=current(),sup=rows.filter(x=>x.type==='supervisor');
+    if(sup.length>1||sup.some(x=>!sameWorker(x)||!managedSupervisor(x)))throw new Error('This supervisor cannot change its workers live; update/restart the bus first.');
+    if(rows.some(x=>x.type==='brain'&&(!sameWorker(x)||!cfg.seats.includes(x.seat)&&x.seat!==target)))throw new Error('A background worker has other settings or is not managed; nothing changed.');
+    return {rows,sup:sup[0]};};
+  let before=matching(),worker=before.rows.filter(x=>x.type==='brain'&&x.seat===target);
+  if(worker.length>1)throw new Error('Duplicate workers found; resolve them before changing seats.');
+  if(adding&&cfg.seats.includes(target)&&worker.length===1){log(`${target} already runs; no change`);return;}
+  if(!adding&&!cfg.seats.includes(target)){if(worker.length)throw new Error('This worker is not managed; no change.');log(`${target} is not a background worker; no change`);return;}
+  if(adding&&cfg.seats.length>=MAX_BRAINS&&!cfg.seats.includes(target))throw new Error('At most two background workers can run; remove one first.');
+  if(!adding&&!before.sup&&cfg.seats.length)throw new Error('Managed supervisor missing; restore it with bus-up before removing a worker.');
+  const next={...cfg,revision:randomUUID(),seats:adding?[...new Set([...cfg.seats,target])]:cfg.seats.filter(x=>x!==target)};
+  const readAck=()=>{try{return JSON.parse(fs.readFileSync(managedWorkersAckPath(root),'utf8'))}catch{return undefined}};
+  const waitFor=async (predicate,ms,msg)=>{const end=Date.now()+ms;do{const result=predicate();if(result)return result;await new Promise(r=>setTimeout(r,500));}while(Date.now()<end);throw new Error(msg);};
+  const requestFile=path.join(runtime,`brain-${target}.drain.json`),receiptFile=path.join(runtime,`brain-${target}.drained.json`);
+  let request,published=false,leaveDrain=false;
+  try{
+    if(adding){
+      // A worker previously told to drain must finish before it may be added again.
+      if(fs.existsSync(requestFile)){
+        const pending=JSON.parse(fs.readFileSync(requestFile,'utf8'));
+        if(current().some(x=>x.type==='brain'&&x.seat===target&&x.pid===pending.pid))throw new Error(target+' is still finishing its previous task. Retry after it has stopped.');
+        fs.renameSync(requestFile,requestFile+'.ended-'+randomUUID());
+      }
+      await probeWorker(target,true);
+      // Additive registration leaves old roster, baton, messages and claims intact.
+      mailbox(['init','--add-agents','--agents',target]);
+      await waitFor(()=>{
+        current();
+        const r=spawnSync(process.execPath,[path.join(DIST,'worker-client.js'),'status','--root',root,'--seat',target],{encoding:'utf8',windowsHide:true,timeout:3000});
+        return r.status===0;
+      },25000,'New seat credential did not become ready; no worker started.');
+    }
+    before=matching();
+    writeManagedWorkers(root,next);published=true;
+    let supPid=before.sup?.pid;
+    if(!supPid){
+      supPid=launchHidden(process.execPath,[path.join(REPO,'scripts','bus-supervise.js'),'--root',root,'--workdir',workdir,'--brain',brainFile,'--seats',next.seats.join(','),'--managed'],path.join(runtime,'bus-supervise.log'));
+      if(!supPid)throw new Error('Supervisor did not start.');
+    }
+    await waitFor(()=>{const rows=current(),sup=rows.filter(x=>x.type==='supervisor');const a=readAck();return sup.length===1&&sup[0].pid===supPid&&managedSupervisor(sup[0])&&a?.pid===supPid&&a.revision===next.revision;},45000,'Supervisor did not acknowledge the new worker list.');
+    if(adding){
+      await waitFor(()=>{const matches=current().filter(x=>x.type==='brain'&&x.seat===target);if(matches.length>1||matches.some(x=>!sameWorker(x)))throw new Error('Ambiguous worker launch.');if(matches.length!==1)return false;try{const lock=JSON.parse(fs.readFileSync(path.join(runtime,`brain-${target}.lock`),'utf8'));return lock.pid===matches[0].pid&&typeof lock.mark==='string'}catch{return false}},45000,'New worker was not observed with its own lock; check the supervisor log.');
+      log(`Added background worker ${target}. Existing workers and bus remain running.`);return;
+    }
+    // The old supervision sweep has completed and acknowledged exclusion. It cannot respawn this seat.
+    worker=current().filter(x=>x.type==='brain'&&x.seat===target);
+    if(worker.length>1||worker.some(x=>!sameWorker(x)))throw new Error('Ambiguous worker; no drain sent.');
+    if(worker.length){
+      log(`${target} stops after its task; waiting for a clean drain`);
+      const lock=JSON.parse(fs.readFileSync(path.join(runtime,`brain-${target}.lock`),'utf8'));
+      if(lock.pid!==worker[0].pid||typeof lock.mark!=='string')throw new Error('Worker identity could not be verified; no drain sent.');
+      if(require('./bus-supervise').staleCodeWarning({coordinationRoot:root,seat:target,pid:lock.pid,distRoot:DIST}))throw new Error('Worker loaded older code; cannot verify cooperative stop support. Let it finish and restart the bus.');
+      request={pid:lock.pid,mark:lock.mark,requestId:randomUUID(),expiresAt:mayDefer?Number.MAX_SAFE_INTEGER:Date.now()+60000};
+      try {
+        const st=fs.lstatSync(requestFile);
+        if(!st.isFile()||st.isSymbolicLink()||st.size>4096)throw new Error('Existing drain is not a safe request file');
+        const prior=JSON.parse(fs.readFileSync(requestFile,'utf8'));
+        if(!Number.isSafeInteger(prior.expiresAt)||prior.expiresAt>Date.now()||typeof prior.requestId!=='string')throw new Error('Another drain request is pending; no new request sent.');
+        fs.renameSync(requestFile,requestFile+'.expired-'+randomUUID());
+      } catch(e){if(e.code!=='ENOENT')throw e;}
+      fs.writeFileSync(requestFile,JSON.stringify(request),{flag:'wx',mode:0o600});
+      const waiting='Worker is still working or could not confirm a clean drain. No process was killed.';
+      try{await waitFor(()=>{let done;try{done=JSON.parse(fs.readFileSync(receiptFile,'utf8'))}catch{};const matches=current().filter(x=>x.type==='brain'&&x.seat===target);return matches.length===0&&done?.requestId===request.requestId&&done.pid===request.pid&&done.mark===request.mark;},mayDefer?10000:60000,waiting);}
+      catch(error){
+        if(mayDefer&&error.message===waiting&&current().some(x=>x.type==='brain'&&x.seat===target&&x.pid===request.pid)){leaveDrain=true;log(target+' stops after its task (request saved); nothing was killed.');return;}
+        throw error;
+      }
+    }
+    log(`Removed background worker ${target}; its seat, mail and credentials are retained.`);
+  }catch(error){
+    // Never kill a busy worker or revoke its roster/key. Restore previous supervision on failure.
+    if(published&&readManagedWorkers(root)?.revision===next.revision){
+      if(!adding)writeManagedWorkers(root,{...cfg,revision:randomUUID()});
+      else log('The newly approved seat remains managed; startup was not confirmed. Check status before retrying.');
+    }
+    throw error;
+  }finally{
+    if(request&&!leaveDrain){try{const saved=JSON.parse(fs.readFileSync(requestFile,'utf8'));if(saved.requestId===request.requestId)fs.unlinkSync(requestFile)}catch{/* not ours or absent */}}
+  }
+}
 
 // Overlap these local checks with the existing startup grace period.
 async function checkSignIn(seat) {
@@ -426,7 +557,7 @@ const signIns = Promise.all(brainSeats.map(checkSignIn));
 
 /** Says which worker can't work at all. It only looks for the programs and starts none, so it costs nothing. */
 async function missingPrograms() {
-  if (!samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
+  if (!brainSeats.length || !samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
   const { providerConfigs } = require(brainFile);
   const { resolveChain } = require(path.join(DIST, 'brain', 'providers.js'));
   for (const seat of brainSeats) {

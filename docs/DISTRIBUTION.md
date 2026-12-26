@@ -19,15 +19,15 @@ npm run check:release
 npm run package
 ```
 
-This makes `portable-ai-bus-0.12.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
+This makes `portable-ai-bus-0.12.1.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.12.0.vsix
+sha256sum portable-ai-bus-0.12.1.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.12.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.12.0.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.12.1.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.12.1.vsix`.
 
 ## Install
 
@@ -36,7 +36,7 @@ In PowerShell: `Get-FileHash portable-ai-bus-0.12.0.vsix`. On a Mac: `shasum -a 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.12.0.vsix
+code --install-extension portable-ai-bus-0.12.1.vsix
 ```
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
@@ -55,6 +55,12 @@ In PowerShell: `Copy-Item .ai-bus ..\ai-bus-backup-1 -Recurse`.
 
 The copy holds private messages, so don't publish it. A development kit in `.ai-bus/toolchains` can be several gigabytes. You may leave it out.
 
+## Update
+
+> **Tell your assistant:** "Is there a newer version of the Portable AI Bus? If so, end the bus when nobody is working, make a backup, and update it as .ai-bus/docs/DISTRIBUTION.md says."
+
+If you installed it with the setup program, do it there instead: Start menu, Portable AI Bus, "Your projects", "Check for updates". With VS Code, your part is to reload the window and run **Portable AI Bus: Initialize Workspace** again. It worked when the bus runs the new version, the assistants can read their mail, and the old messages are still there.
+
 ## Update with the setup program
 
 1. Open Portable AI Bus in the Start menu, choose "Your projects" and press "Check for updates".
@@ -68,7 +74,7 @@ Files in the bus's folder that you changed are moved to "Kept files" in that fol
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.12.0.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.12.1.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 
@@ -81,6 +87,21 @@ Files in the bus's folder that you changed are moved to "Kept files" in that fol
 If the bus is suspended, resume it before you begin. Otherwise step 3 stops partway.
 
 ## Update without VS Code
+
+1. Get the new version into a new folder, as the [README](../README.md#without-vs-code) describes, and run `npm ci` and `npm run compile` there.
+2. Wait until nobody is working. Then type this in the new folder. `BACKUPS` is a folder outside your project:
+
+   ```bash
+   node setup/app/bus-tool.js update --root "path/to/your/project" --to "BACKUPS"
+   ```
+
+3. Start the bus again as usual.
+
+The second step ends the bus, backs up `.ai-bus` and the bus prompts (without the large `.ai-bus/toolchains` folder), and brings everything up to date. Messages, goals and settings stay. Files that you changed are kept in `.ai-bus/upgrade-backups`.
+
+### For developers: only the programs
+
+This way needs a copy made with Git. It isn't for a project that was set up with `bus-tool.js`.
 
 1. End the bus and make the backup.
 2. In your copy of this repository, get the new version, then run `npm ci` and `npm run compile`.
@@ -113,11 +134,15 @@ The safe way is to put back the older version together with the backup that you 
 
 **With VS Code:** install the older `.vsix` with `--force`, reload, and run **Initialize Workspace**. If you no longer have the file, check out the older commit in a copy of this repository and build it.
 
-**Without VS Code:** check out the older commit, then repeat steps 2 to 4 of the update.
+**Without VS Code:** get the older version into a folder of its own, then repeat the update from there.
 
 **To get everything back as it was,** messages too, rename `.ai-bus` and put the backup in its place under that name. All messages since the backup are then missing. What was done in the meantime, such as changed files or comments on GitHub, stays done, although the older messages don't know about it. Compare the two before you connect a remote helper again, so that nothing is done twice. Delete the renamed folder only when you are sure.
 
 ## Remove
+
+> **Tell your assistant:** "I want to take the bus out of this project. First show me what would be deleted, and make a backup."
+
+*For the assistant:* this can't be undone. Show the list below, end the bus, and wait for a clear yes. Only the setup program and VS Code have a command for it, and the owner presses that button.
 
 This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
 
@@ -155,7 +180,7 @@ You need Windows, an unpacked copy of [Electron](https://github.com/electron/ele
 node setup/build.cjs --electron path/to/electron --makensis path/to/makensis.exe --out path/to/an/empty/folder
 ```
 
-It makes `Portable-AI-Bus-Setup-0.12.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
+It makes `Portable-AI-Bus-Setup-0.12.1.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
 
 ## Release folder with the Skyrim kit
 

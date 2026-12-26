@@ -175,3 +175,69 @@ test('standard npm shims use Node directly and a bare batch file stays unknown',
     assert.match(workerSummary(name,[{type:'brain',seat:name}],()=>true,'not signed in'),/Started\. Not signed in\. Run /);
   }
 });
+test('console-only installation starts successfully when the brains folder is absent', async t => {
+  const { base, root } = setup(t);
+  const install=path.join(root,'.ai-bus');
+  fs.mkdirSync(install);
+  fs.cpSync(path.join(__dirname,'..','dist'),path.join(install,'bin'),{recursive:true});
+  fs.cpSync(path.join(__dirname,'..','scripts'),path.join(install,'scripts'),{recursive:true});
+  assert.equal(fs.existsSync(path.join(install,'brains')),false);
+  const result=spawnSync(process.execPath,[path.join(install,'scripts','bus-up.js'),'--root',root,'--console','claude','--brains','none'],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,HOME:base,USERPROFILE:base}});
+  assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
+  assert.doesNotMatch(result.stdout,/brain:[a-z]+\s+started/);
+  assert.equal(processesForRoot(listNodeProcesses(),root).filter(x=>x.type==='brain'||x.type==='supervisor').length,0);
+});
+test('live add/remove keeps the same harness, supervisor, other worker, roster and baton',async t=>{
+ const {base,root}=setup(t),brain=path.join(base,'none.js');
+ fs.writeFileSync(brain, `const fs=require('node:fs'),path=require('node:path');
+ module.exports=({seat,root})=>({name:'test-brain',async takeTurn(ctx){
+  if(seat==='grok'&&ctx.messages.some(m=>m.subject==='fixture busy')){
+   fs.writeFileSync(path.join(root,'fixture-busy'),'started');
+   while(!fs.existsSync(path.join(root,'fixture-release')))await new Promise(r=>setTimeout(r,100));
+   await ctx.tools.send({to:'claude',kind:'report',subject:'fixture complete',body:'finished',preserveBaton:true});
+  }
+  return {done:true};
+ }});
+ `);
+ const args=['--root',root,'--brain',brain,'--console','claude'];
+ const up=(...extra)=>spawnSync(process.execPath,[BUS_UP,...args,...extra],{encoding:'utf8',timeout:95000,windowsHide:true,env:{...process.env,HOME:base,USERPROFILE:base}});
+ const read=relative=>JSON.parse(fs.readFileSync(path.join(root,'.ai-bus','runtime',relative),'utf8'));
+ const started=up('--brains','codex');assert.equal(started.status,0,started.stderr+'\n'+started.stdout);
+ const state=read('mailbox/state.json'),endpoint=read('harness/endpoint.json');
+ const initial=processesForRoot(listNodeProcesses(),root);
+ const one=initial.find(x=>x.type==='brain'&&x.seat==='codex');const sup=initial.find(x=>x.type==='supervisor');
+ assert.ok(one&&sup);
+ const added=up('--brains','codex,grok');assert.equal(added.status,0,added.stderr+'\n'+added.stdout);
+ const two=processesForRoot(listNodeProcesses(),root);
+ assert.equal(two.find(x=>x.type==='brain'&&x.seat==='codex').pid,one.pid);
+ assert.equal(two.find(x=>x.type==='supervisor').pid,sup.pid);
+ assert.ok(two.find(x=>x.type==='brain'&&x.seat==='grok'));
+ assert.equal(read('harness/endpoint.json').instanceId,endpoint.instanceId);
+ assert.deepEqual(read('mailbox/state.json').baton,state.baton);
+ assert.ok(read('mailbox/state.json').agents.includes('grok'));
+ const repeat=up('--brains','codex,grok');assert.equal(repeat.status,0,repeat.stderr);assert.match(repeat.stdout,/already running/);
+ const store=new (require('../dist/mailbox.js').MailboxStore)(root);
+ const task=await store.send({from:'claude',to:'grok',kind:'task',subject:'fixture busy',body:'wait for test marker',preserveBaton:true});
+ const waitFor=async(predicate,ms=20000)=>{const end=Date.now()+ms;while(Date.now()<end){const result=await predicate();if(result)return result;await new Promise(r=>setTimeout(r,200));}assert.fail('timed out waiting for fixture');};
+ await waitFor(()=>fs.existsSync(path.join(root,'fixture-busy')));
+ const removed=up('--brains','codex');assert.equal(removed.status,0,removed.stderr+'\n'+removed.stdout);
+ assert.match(removed.stdout,/request saved/);
+ assert.ok(processesForRoot(listNodeProcesses(),root).some(x=>x.type==='brain'&&x.seat==='grok'),'active worker was not killed');
+ assert.ok((await store.inbox('grok')).some(x=>x.seq===task.seq),'task is still unread while active');
+ fs.writeFileSync(path.join(root,'fixture-release'),'go');
+ await waitFor(()=>!processesForRoot(listNodeProcesses(),root).some(x=>x.type==='brain'&&x.seat==='grok'));
+ assert.equal((await store.inbox('grok')).some(x=>x.seq===task.seq),false,'current task completed before clean exit');
+ assert.ok((await store.inbox('claude')).some(x=>x.subject==='fixture complete'));
+ const after=processesForRoot(listNodeProcesses(),root);
+ assert.equal(after.find(x=>x.type==='brain'&&x.seat==='codex').pid,one.pid);
+ assert.equal(after.find(x=>x.type==='supervisor').pid,sup.pid);assert.ok(!after.some(x=>x.type==='brain'&&x.seat==='grok'));
+ assert.equal(read('harness/endpoint.json').instanceId,endpoint.instanceId);
+ assert.ok(read('mailbox/state.json').agents.includes('grok'));assert.deepEqual(read('mailbox/state.json').baton,state.baton);
+ assert.equal(read('brain-grok.drained.json').pid,two.find(x=>x.type==='brain'&&x.seat==='grok').pid);
+ assert.deepEqual(read('managed-workers.json').seats,['codex']);
+ const none=up('--brains','none');assert.equal(none.status,0,none.stderr+'\n'+none.stdout);
+ assert.equal(processesForRoot(listNodeProcesses(),root).filter(x=>x.type==='brain').length,0);
+ assert.deepEqual(read('managed-workers.json').seats,[]);
+ assert.equal(read('harness/endpoint.json').instanceId,endpoint.instanceId);
+ assert.deepEqual(read('mailbox/state.json').baton,state.baton);
+});
