@@ -48,6 +48,28 @@ Case 'same' 'mine' 'old' $false; Case 'restarted' 'mine' 'new' $false; Case 'unc
   const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 't.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
   assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['same True muted=False opened=4000 note=', 'restarted True muted=False opened=4000 note=', 'unconfirmed False muted=True opened= note=tried', 'then True False', 'guard True muted=False opened=4000 note=', 'taken over False muted=True opened= note=unsure', 'live failed tried', 'live ok mine', 'end  False False', 'next run True unsure'], r.stderr);
 });
+// Windows gives a program's entry on a speaker that comes back the same number as before, with the mute it had.
+test('a speaker that goes away and comes back is not taken for a change by hand, a real one still is', windows, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-gate-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); const one = (s, a, b) => { assert.equal(s.split(a).length, 2, a); return s.replace(a, () => b); };
+  let s = fs.readFileSync(path.join(here, '../../bin/joint-voice/helper/Gate.cs'), 'utf8');
+  s = one(s, '((IVo)S).GetMute(out m);', 'm=T.M[Id];'); s = one(s, '((IVo)S).SetMute(m,ref z);', 'T.M[Id]=m;'); s = one(s, 'static List<Ses> Look(){', "static List<Ses> Look(){ return T.M.Keys.Select(k=>new Ses{Id=k,Sid=k,Pid=int.Parse(k.Split(' ')[1])}).ToList(); } static List<Ses> Unused(){");
+  fs.writeFileSync(path.join(dir, 'Gate.cs'), s + '\npublic static class T { public static Dictionary<string,bool> M=new Dictionary<string,bool>(); }');
+  fs.writeFileSync(path.join(dir, 't.ps1'), `$ErrorActionPreference = 'Stop'; Add-Type -Path "$PSScriptRoot\\Gate.cs" -ReferencedAssemblies System.Core; $M = [T]::M; $kept = @{}
+function Want($a, $b) { "$([Gate]::Want('4001', $a)), $([Gate]::Want('4002', $b))" }
+function Now { "$($M['headset 4001']) $($M['headset 4002'])" }
+function Gone { foreach ($p in 4001, 4002) { $kept[$p] = $M["headset $p"]; $null = $M.Remove("headset $p"); if (-not $M.ContainsKey("screen $p")) { $M["screen $p"] = $false } } }
+function Back { foreach ($p in 4001, 4002) { $M["headset $p"] = $kept[$p] } }
+$M['headset 4001'] = $false; $M['headset 4002'] = $false
+"both silent: $(Want $true $true) $(Now)"; Gone; "on the other speaker: $(Want $true $true) $($M['screen 4001']) $($M['screen 4002'])"; Back; "back: $(Want $true $true) $(Now)"
+"first one's turn: $(Want $false $true) $(Now)"; "silent again: $(Want $true $true) $(Now)"
+$null = Want $false $true; Gone; $null = Want $false $true; Back; "gone during a turn: $(Want $false $true) $(Now)"; "after it: $(Want $true $true) $(Now)"
+Gone; $null = Want $true $true; $null = Want $false $true; Back; "turn passed while it was gone: $(Want $false $true) $(Now)"; "after it: $(Want $true $true) $(Now)"
+$M['headset 4001'] = $false; "opened by hand: $(Want $true $true) $(Now)"; Gone; $null = Want $true $true; Back; "back: $(Want $true $true) $(Now)"
+$null = Want $true $false; $M['headset 4002'] = $true; "muted by hand: $(Want $true $false) $(Now)"; Gone; $null = Want $true $false; Back; "back: $(Want $true $false) $(Now)"`);
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 't.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['both silent: ok, ok True True', 'on the other speaker: ok, ok True True', 'back: ok, ok True True', "first one's turn: ok, ok False True", 'silent again: ok, ok True True',
+    'gone during a turn: ok, ok False True', 'after it: ok, ok True True', 'turn passed while it was gone: ok, ok False True', 'after it: ok, ok True True', 'opened by hand: heard, ok False True', 'back: heard, ok False True', 'muted by hand: heard, ok False True', 'back: heard, ok False True'], r.stderr);
+});
 test('a turn is marked with its time, and it shows when the user has spoken since', windows, async t => {
   const from = Date.now(), h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'What do you think' }], [6000, { n: 2, ev: 'start' }]), 1e9, { noName: ['a', 'b'], firstWaitSeconds: 1 });
   const { waitForTurn } = createRequire(import.meta.url)('../../bin/joint-voice.js'), turn = () => waitForTurn('Two', { state: h.dir });
@@ -113,6 +135,46 @@ test('a stop from before the helper came up still ends it, whatever the clock sa
   assert.equal(await missed.ended, 0); assert.doesNotMatch(missed.out(), /On\. Listening/); assert.ok(await until(() => old.state()?.until), old.out());
   put(dirs[0], 'newer', -2); assert.equal(await old.ended, 0);
 });
+test('the real listener: a microphone that goes away and comes back is waited for', windows, async t => {
+  // A stand-in for Windows' microphone functions. It gives sound for a second, hands its buffers back empty, can't be opened twice, opens once without a sound, and works again after that.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-ear-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); fs.writeFileSync(path.join(dir, 'c.json'), '{"assistants":[{"name":"One"}]}');
+  const code = `
+import ctypes as C, os, runpy, sys, threading, time, types
+try: import numpy as np
+except ImportError: print('no numpy'); sys.exit()
+class Model:
+    def __init__(self, *a, **k): pass
+    def transcribe(self, a, **k): return [], None
+m = types.ModuleType('faster_whisper'); m.WhisperModel = Model; sys.modules['faster_whisper'] = m
+class X(C.Structure): _fields_ = [('d', C.c_void_p), ('n', C.c_ulong), ('rec', C.c_ulong), ('u', C.c_void_p), ('f', C.c_ulong)]
+class F:
+    def __init__(self, f): self.f = f
+    def __call__(self, *a): return self.f(*a)
+opens = []; queue = {}; closed = []
+def run(n, blocks):
+    for _ in range(blocks):
+        time.sleep(.02)
+        if queue[n]: x = queue[n].pop(0); C.memset(x.d, 1, x.n); x.rec = x.n; x.f |= 1
+    if blocks < 1000:
+        for x in queue[n]: x.rec = 0; x.f |= 1
+def open_(h, *a):
+    n = len(opens); opens.append(n); kind = ['works', 'no', 'no', 'silent', 'works'][min(n, 4)]
+    if kind == 'no': return 2
+    h._obj.value = n + 1; queue[n + 1] = []; blocks = 0 if kind == 'silent' else 50 if n == 0 else 1000
+    if kind != 'silent': threading.Thread(target=run, args=(n + 1, blocks), daemon=True).start()
+    return 0
+def add(h, x, size): queue[h.value].append(C.cast(x, C.POINTER(X)).contents); return 0
+w = types.SimpleNamespace(waveInOpen=F(open_), waveInPrepareHeader=F(lambda *a: 0), waveInAddBuffer=F(add), waveInStart=F(lambda *a: 0), waveInReset=F(lambda *a: 0), waveInClose=F(lambda h: closed.append(h.value) or 0)); real = C.WinDLL
+C.WinDLL = lambda name, *a, **k: w if name == 'winmm' else real(name, *a, **k)
+def done(): time.sleep(11); print('opened', len(opens), 'closed', closed, flush=True); os._exit(0)
+threading.Thread(target=done, daemon=True).start(); sys.argv = ['ear.py', '--config', sys.argv[1] + '/c.json', '--models', sys.argv[1]]; runpy.run_path(EAR, run_name='__main__')
+`.replace('EAR', () => JSON.stringify(path.join(here, '../../bin/joint-voice/helper/ear.py')));
+  const p = spawn(process.env.PAB_TEST_PYTHON || 'python', ['-c', code, dir], { windowsHide: true }); let out = '', err = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d); await new Promise(ok => p.once('close', ok)); if (/no numpy/.test(out)) return t.skip('numpy is not installed');
+  const l = out.trim().split(/\r?\n/); assert.deepEqual(l.slice(0, -1).map(x => JSON.parse(x).ev).filter(e => e !== 'start' && e !== 'words' && e !== 'again'), ['ready', 'gone', 'back'], out + err); assert.equal(l.at(-1), 'opened 5 closed [1, 4]', out + err);
+});
+test('a microphone that is gone is named in the status until it is back, and it goes on', windows, async t => {
+  const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 0, ev: 'gone' }], [2500, { n: 0, ev: 'back' }], [2700, { n: 1, ev: 'start' }], [2900, { n: 1, ev: 'words', text: 'One, are you there' }]));
+  assert.match((await until(() => h.hints()?.[0])) ?? '', /microphone is gone.*by itself/, h.out()); assert.ok(await until(() => h.hints()?.length === 0), 'the hint stayed'); assert.ok(await until(() => h.state()?.open === 'One'), h.out()); });
 test('the real listener: a long line keeps its two ends apart and gives every part of the middle in two pieces', windows, async t => {
   // Each word is one second of a tone with its own loudness, after a gap too short to be a pause, which the stand-in for the recognizer reads back.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-ear-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); fs.writeFileSync(path.join(dir, 'c.json'), '{"assistants":[{"name":"One"}]}');

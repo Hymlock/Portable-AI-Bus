@@ -48,7 +48,7 @@ public static class Gate {
     foreach(var s in now) try{ Ent e; if(!a.E.TryGetValue(s.Id,out e)) continue; if(e.Tried&&s.Muted==e.Want){ e.Tried=false; e.Mine=e.Want; if(e.Want) a.Did.Add(s.Sid); changed=true; } /* it did work */ if(ByUser(s,e,a)) changed=true; }catch{} // before new entries are judged; what can't be read is counted below
     var fresh=now.Where(s=>!a.E.ContainsKey(s.Id)).ToList(); foreach(var s in fresh){ bool m=s.Muted; var e=new Ent{Key=key,Id=s.Id,Sid=s.Sid}; a.E[s.Id]=e; bool known=seen.Contains(s.Id);
         // Windows starts a program's new entry with the mute its last one had, and may still do so after that one was opened again. Ours was the last one: then this mute is ours too.
-        bool ours=!known&&(pending.Any(p=>!p.Unsure&&p.Sid==s.Sid)||a.E.Values.Any(p=>p.Mine&&!p.Tried&&p.Sid==s.Sid)||a.Did.Contains(s.Sid)&&!a.LetGo.Contains(s.Sid)), theirs=a.E.Values.Any(p=>p!=e&&p.HandsOff&&p.Sid==s.Sid);
+        bool ours=pending.Any(p=>!p.Unsure&&p.Id==s.Id) /* its speaker was gone, as when a headset loses its connection */||!known&&(pending.Any(p=>!p.Unsure&&p.Sid==s.Sid)||a.E.Values.Any(p=>p.Mine&&!p.Tried&&p.Sid==s.Sid)||a.Did.Contains(s.Sid)&&!a.LetGo.Contains(s.Sid)), theirs=a.E.Values.Any(p=>p!=e&&p.HandsOff&&p.Sid==s.Sid);
         if(m&&ours&&!theirs){ e.Mine=true; changed=true; } else if(m){ e.HandsOff=true; if(ours||pending.Any(p=>p.Key==key)) Tell("unclear",key); /* the note is kept */ } else if(a.LetGo.Contains(s.Sid)) e.HandsOff=true; }
     foreach(var s in fresh){ seen.Add(s.Id); if(a.E[s.Id].Mine) pending.RemoveAll(p=>p.Sid==s.Sid); }
     if(pending.Count>0&&Release(pending,seen,all)) changed=true;

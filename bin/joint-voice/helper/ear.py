@@ -1,5 +1,6 @@
 """Listens to the microphone on this PC and prints one JSON line per event. Nothing is saved or sent anywhere.
 ready: the microphone gives sound blocks   silent: ten seconds of nothing but zeros, as from a blocked or muted microphone   sound: after that, there is sound after all
+gone: the microphone went away while in use, as when a headset is switched off. It is tried again every second, for as long as it takes   back: it gives sound blocks again
 start: speech began   again: speech went on after a short pause   words: the line so far, after a pause ('' for a cough)
 second: a short line about a microphone, understood once more (see mutePhrase)
 When a line gets longer than 50 seconds, its middle is left out of the words. ends: then, what was said last, on its own. piece: 15 seconds of such a line, every 5 seconds, so that nothing in it goes unseen
@@ -40,25 +41,43 @@ def microphone():
     class F(C.Structure): _pack_ = 1; _fields_ = [('t', W.WORD), ('c', W.WORD), ('r', W.DWORD), ('b', W.DWORD), ('a', W.WORD), ('bits', W.WORD), ('x', W.WORD)]
     class H(C.Structure): _fields_ = [('d', C.c_void_p), ('n', W.DWORD), ('rec', W.DWORD), ('u', C.c_void_p), ('f', W.DWORD), ('l', W.DWORD), ('nx', C.c_void_p), ('rs', C.c_void_p)]
     class I(C.Structure): _fields_ = [('m', W.WORD), ('p', W.WORD), ('v', W.UINT), ('name', C.c_wchar * 32), ('fm', W.DWORD), ('ch', W.WORD), ('r', W.WORD)]
-    dev = 0xFFFFFFFF # Windows' default microphone
-    if args.device:
-        hit = []
-        for i in range(w.waveInGetNumDevs()):
-            c = I(); w.waveInGetDevCapsW(C.c_size_t(i), C.byref(c), C.sizeof(c)); hit += [i] if c.name.startswith(args.device[:31]) else []
-        if len(hit) != 1: stop('microphone not found, or more than one matches')
-        dev = hit[0]
     for f in ('waveInPrepareHeader', 'waveInAddBuffer'): getattr(w, f).argtypes = [C.c_void_p, C.c_void_p, W.UINT]
-    w.waveInStart.argtypes = [C.c_void_p]; h = C.c_void_p()
-    if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): stop('could not open the microphone')
-    bufs = []
-    for _ in range(50): b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)); w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); bufs.append((b, x))
-    w.waveInStart(h); k = 0; last = time.time()
+    for f in ('waveInStart', 'waveInReset', 'waveInClose'): getattr(w, f).argtypes = [C.c_void_p]
+    def connect(): # the open microphone and its buffers, or why not
+        dev = 0xFFFFFFFF # Windows' default microphone
+        if args.device:
+            hit = []
+            for i in range(w.waveInGetNumDevs()):
+                c = I(); w.waveInGetDevCapsW(C.c_size_t(i), C.byref(c), C.sizeof(c)); hit += [i] if c.name.startswith(args.device[:31]) else []
+            if len(hit) != 1: return 'microphone not found, or more than one matches'
+            dev = hit[0]
+        h = C.c_void_p(); bufs = []
+        if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): return 'could not open the microphone'
+        for _ in range(50): b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)); w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); bufs.append((b, x))
+        w.waveInStart(h); return h, bufs
+    def record(h, bufs): # until it gives nothing any more
+        k = 0; last = time.time()
+        while True:
+            b, x = bufs[k]
+            if not x.f & 1:
+                if time.time() - last > 3: return
+                time.sleep(.005); continue
+            if x.rec < N * 2: return # handed back unfilled: the microphone is gone
+            last = time.time(); yield np.frombuffer(b.raw, '<i2').astype(np.float32) / 32768; x.f &= ~1; k = (k + 1) % len(bufs)
+            if w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)): return
+    def close(h, bufs): w.waveInReset(h); w.waveInClose(h) # the buffers have to live until then
+    now = connect(); away = False
+    if isinstance(now, str): stop(now) # at the start, that is a wrong setting
     while True:
-        b, x = bufs[k]
-        if not x.f & 1:
-            if time.time() - last > 3: stop('the microphone stopped')
-            time.sleep(.005); continue
-        last = time.time(); yield np.frombuffer(b.raw, '<i2').astype(np.float32) / 32768; x.f &= ~1; w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); k = (k + 1) % len(bufs)
+        for f in record(*now):
+            if away: away = False; say(ev='back')
+            yield f
+        if not away: away = True; say(ev='gone')
+        t = threading.Thread(target=close, args=now, daemon=True); t.start(); t.join(2) # with the device gone, this could hang
+        while True: # quiet in the meantime, so that a line that was cut off comes to its end
+            for _ in range(50): time.sleep(N / R); yield np.zeros(N, np.float32)
+            now = connect()
+            if not isinstance(now, str): break
 def practice():
     a = np.fromfile(args.file, '<i2').astype(np.float32) / 32768; t = time.time(); say(ev='playing')
     for i in range(0, len(a) - N, N): time.sleep(max(0, t + i / R - time.time())); yield a[i:i + N]
