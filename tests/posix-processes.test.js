@@ -27,6 +27,24 @@ test('a project folder with a space is read whole, from ps and from the argument
   assert.deepEqual(last.seats, ['codex', 'grok']);
 });
 
+test('the supervisor that bus-up starts is recognized from ps, with its --managed at the end', () => {
+  const line = 'node /kit/scripts/bus-supervise.js --root /work/Game Two --workdir /work/Game Two --brain /work/none.js --seats codex,grok --managed';
+  const item = fromPs(5, line);
+  assert.equal(item?.type, 'supervisor');
+  assert.equal(item.root, '/work/Game Two');
+  assert.deepEqual(item.seats, ['codex', 'grok']);
+  assert.match(item.commandLine, / --managed$/);
+  // Without a value it counts only there, and never when it is part of a folder name that exists.
+  assert.equal(fromPs(5, 'node /kit/dist/harness.js serve --root /work/Game --managed'), undefined);
+  assert.equal(fromPs(5, 'node /kit/scripts/bus-supervise.js --managed --root /work/Game --seats codex'), undefined);
+  // Only the script itself counts, not a value that mentions the supervisor.
+  assert.equal(fromPs(5, 'node /kit/dist/brain/cli.js --root /work/Game --seat codex --brain /work/bus-supervise.js --managed'), undefined);
+  assert.equal(fromPs(5, 'node /kit/dist/harness.js serve --root /work/bus-supervise.js x --port 0 --managed'), undefined);
+  assert.equal(fromPs(5, 'node /kit/my-bus-supervise.js --root /work/Game --seats codex --managed'), undefined);
+  const last = 'node /kit/scripts/bus-supervise.js --seats codex --root /work/Game --managed';
+  assert.equal(argvFromPs(last, (file) => ['/kit/scripts/bus-supervise.js', '/work/Game --managed'].includes(file)), undefined);
+});
+
 test('a program that only mentions the bus is not a bus program', () => {
   const tail = ['/kit/dist/harness.js', 'serve', '--root', '/work/Game'];
   assert.equal(identifyNodeProcess({ pid: 123, argv: ['node', '/work/other.js', ...tail] }), undefined);

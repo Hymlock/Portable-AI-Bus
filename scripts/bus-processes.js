@@ -130,18 +130,22 @@ function isNodeProgram(program) {
  * together again. The bus writes its options as `--name value`, and a value goes on until the next
  * option. A line that doesn't have exactly this form is not ours, and nothing is guessed about it.
  * A folder could also have such words in its own name, so a value that together with what follows
- * names something that exists is refused too.
+ * names something that exists is refused too. `--managed` is the one option without a value; the
+ * supervisor gets it last.
  */
 const BUS_OPTIONS = new Set(['--root', '--workdir', '--claim-repo', '--port', '--seat', '--brain', '--seats', '--interval-s', '--max-restarts', '--listen-s', '--budget']);
 function argvFromPs(line, exists = fs.existsSync) {
   const program = line.startsWith(`${process.execPath} `) ? process.execPath : line.split(/\s/, 1)[0];
   if (!isNodeProgram(program)) return undefined;
-  const match = line.slice(program.length).match(/^\s+(\/?(?:(?! --).)+?\.js)((?: serve)?)((?: --[a-z][\w-]*(?: |=)(?!--)(?:(?! --[a-z]).)+)+)\s*$/);
+  const managed = / --managed\s*$/.test(line);
+  const words = line.slice(program.length).replace(managed ? / --managed\s*$/ : /$^/, '');
+  const match = words.match(/^\s+(\/?(?:(?! --).)+?\.js)((?: serve)?)((?: --[a-z][\w-]*(?: |=)(?!--)(?:(?! --[a-z]).)+)+)\s*$/);
   if (!match || /\.js\s/.test(match[1]) || !exists(match[1])) return undefined;
+  if (managed && !/(?:^|\/)bus-supervise\.js$/.test(match[1])) return undefined;
   const options = [...match[3].matchAll(/ (--[a-z][\w-]*)(?: |=)((?:(?! --[a-z]).)+)/g)].flatMap((item) => [item[1], item[2].trimEnd()]);
   const names = options.filter((_, index) => index % 2 === 0);
   if (new Set(names).size !== names.length || names.some((name) => !BUS_OPTIONS.has(name))) return undefined;
-  const values = match[3].trimEnd();
+  const values = match[3].trimEnd() + (managed ? ' --managed' : '');
   for (const item of values.matchAll(/ --(?:root|workdir|claim-repo|brain)(?: |=)/g)) {
     const from = item.index + item[0].length;
     for (const next of values.slice(from).matchAll(/ --[a-z]/g)) {
@@ -152,7 +156,7 @@ function argvFromPs(line, exists = fs.existsSync) {
       }
     }
   }
-  return [program, match[1], ...(match[2] ? ['serve'] : []), ...options];
+  return [program, match[1], ...(match[2] ? ['serve'] : []), ...options, ...(managed ? ['--managed'] : [])];
 }
 
 /** Linux keeps the exact list. */
