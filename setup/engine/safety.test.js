@@ -446,3 +446,20 @@ test('vcpkg kit fetches exact pinned commit with history; Skyrim keeps shallow p
  assert.equal((await api.install(['sky'],o))[0].status,'installed');
  assert.ok(calls.some(a=>a.includes('fetch')&&a.includes('--depth=1')&&a.includes('https://github.com/CharmedBaryon/CommonLibSSE-NG.git')));
 });
+test('assistant install brief names all catalog licenses and dependencies before asking for consent',()=>{
+ const catalog=require('./catalog').catalog(),source=fs.readFileSync(path.join(__dirname,'../app/page.js'),'utf8');
+ const from=source.indexOf('const briefLicenses ='),to=source.indexOf('function textDialog()',from);
+ assert.ok(from>=0&&to>from);
+ const items=catalog.map(i=>({...i,n:i.name,src:i.source,lic:i.licence,page:i.source}));
+ const model={id:'model-test',n:'Example model',fromList:true,src:'https://example.invalid/model',page:'https://example.invalid/license',lic:'Model license fixture'};
+ const all=[...items,model],BY=Object.fromEntries(all.map(i=>[i.id,i]));
+ const context={HOMEPAGE:'https://github.com/Hymlock/Portable-AI-Bus',tools:()=>all.filter(i=>!['bus','other','pic','vid','snd'].includes(i.id)),on:()=>true,BY,modelDir:()=> 'D:\\AI Models'};
+ require('node:vm').runInNewContext(source.slice(from,to)+'\nresult=brief()',context);
+ const text=context.result;
+ for(const item of items){
+   assert.ok(text.includes(item.licence),item.id+' missing '+item.licence);
+   for(const x of item.acceptance){assert.ok(text.includes(x.name+' — '+x.licence),x.id);if(x.source)assert.ok(text.includes(x.source),x.id+' missing link')}
+ }
+ assert.ok(text.includes(model.lic)&&text.includes(model.page));assert.match(text,/Install nothing before I have said yes to them/);
+ assert.ok(text.includes('Microsoft Visual C++ runtime'));
+});

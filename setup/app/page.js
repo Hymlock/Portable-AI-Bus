@@ -260,22 +260,26 @@ async function check() {
   await finish(seen.map((r) => ({ ...r, status: r.status === 'installed' || r.status === 'already' ? 'installed' : 'failed', reason: r.reason ?? 'Your assistant didn\'t install it, or setup can\'t find it.' })));
 }
 const tools = () => picks().filter((i) => !i.own && !i.use && i.id !== 'bus');
+const briefLicenses = (i) => {
+  const rows = i.fromList ? [{name:i.n,licence:i.lic,source:i.page || i.src}] : i.acceptance || [];
+  return rows.map(x=>`  License: ${x.name} — ${x.licence || 'not stated'}${x.source ? '; '+x.source : '; ask the maker for the license page'}`).join('\n');
+};
 const brief = () => {
   const l = tools(), uses = ['pic', 'vid', 'snd'].filter(on);
   return `Please install the tools below on this computer for me. I want to use them with the Portable AI Bus.
 
 Before you install anything:
-1. If you want to know what the bus is, read ${HOMEPAGE}. Don't install the bus itself and don't open its setup program: the setup window is already open and adds the bus when you are finished.
+1. If you want to know what the bus is, read ${HOMEPAGE}. Don't install the bus itself (MIT license, ${HOMEPAGE}): the setup window is already open and adds it when you are finished. Don't open its setup program.
 2. Look at how this computer is organized: the system, graphics card, free space on each drive, and which of the tools below are already here. Keep what works. Don't install a second copy.
-3. Show me a short plan with the folders you will use and the space it needs. Wait for my yes.
+3. Show me a short plan with the folders you will use, the space it needs, and the license of every tool and model with a link to it. Install nothing before I have said yes to them.
 
 What I want:
-${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}` : ''}${l.some((i) => i.fromList) ? `\n\nWhere the models go: ${modelDir()}. Setup looks for them there. If I already have a models folder that ComfyUI uses, ask me before you choose another place.` : ''}
+${l.map((i) => `- ${i.n}${i.fromList ? ` (model for ComfyUI, from ${i.src})` : i.src ? ` (from ${i.src})` : ''}${briefLicenses(i) ? '\n'+briefLicenses(i) : ''}`).join('\n')}${on('other') ? '\n- Another assistant of my own: ask me which one, show me its Provider terms with a link, then help me connect it to the bus' : ''}${uses.length ? `\n- ComfyUI set up for: ${uses.map((x) => BY[x].n.toLowerCase()).join(', ')}\n${uses.map(x=>briefLicenses(BY[x])).filter(Boolean).join('\n')}` : ''}${l.some((i) => i.fromList) ? `\n\nWhere the models go: ${modelDir()}. Setup looks for them there. If I already have a models folder that ComfyUI uses, ask me before you choose another place.` : ''}
 
 Rules:
 - Use only official download pages.
 - If something doesn't fit this computer, tell me why and suggest a smaller choice.
-- Models change often. If a newer one fits this computer better, suggest it, but don't add any model that is not on this list without my yes. Show me each model's license first.
+- Models change often. If a newer one fits this computer better, suggest it, but don't add any model that is not on this list without my yes.
 - Don't delete or move my files, and never ask me for a password in this chat. I sign in to my accounts myself.
 - After each tool, add one line to this file, so the setup window can follow along: %LOCALAPPDATA%\\Portable AI Bus\\setup-report.txt
   Write the tool's name exactly as in the list above, then installed, skipped or failed, then its folder, with | between them. A tool that was already here counts as installed. Save the file as UTF-8.
