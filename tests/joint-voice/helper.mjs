@@ -136,10 +136,10 @@ test('a stop from before the helper came up still ends it, whatever the clock sa
   put(dirs[0], 'newer', -2); assert.equal(await old.ended, 0);
 });
 test('the real listener: a microphone that goes away and comes back is waited for', windows, async t => {
-  // A stand-in for Windows' microphone functions. It gives sound for a second, hands its buffers back empty, can't be opened twice, opens once without a sound, and works again after that.
+  // A stand-in for Windows' microphone functions. It gives sound for a second, hands its buffers back empty and can't be closed; then it can't be opened, takes no buffers, gives no sound, and works again after that.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-ear-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); fs.writeFileSync(path.join(dir, 'c.json'), '{"assistants":[{"name":"One"}]}');
   const code = `
-import ctypes as C, os, runpy, sys, threading, time, types
+import ctypes as C, gc, os, runpy, sys, threading, time, types
 try: import numpy as np
 except ImportError: print('no numpy'); sys.exit()
 class Model:
@@ -150,7 +150,7 @@ class X(C.Structure): _fields_ = [('d', C.c_void_p), ('n', C.c_ulong), ('rec', C
 class F:
     def __init__(self, f): self.f = f
     def __call__(self, *a): return self.f(*a)
-opens = []; queue = {}; closed = []
+opens = []; queue = {}; closed = []; back = []
 def run(n, blocks):
     for _ in range(blocks):
         time.sleep(.02)
@@ -158,19 +158,21 @@ def run(n, blocks):
     if blocks < 1000:
         for x in queue[n]: x.rec = 0; x.f |= 1
 def open_(h, *a):
-    n = len(opens); opens.append(n); kind = ['works', 'no', 'no', 'silent', 'works'][min(n, 4)]
+    n = len(opens); opens.append(n); kind = ['works', 'no', 'full', 'silent', 'works'][min(n, 4)]
     if kind == 'no': return 2
     h._obj.value = n + 1; queue[n + 1] = []; blocks = 0 if kind == 'silent' else 50 if n == 0 else 1000
-    if kind != 'silent': threading.Thread(target=run, args=(n + 1, blocks), daemon=True).start()
+    if kind == 'works': threading.Thread(target=run, args=(n + 1, blocks), daemon=True).start()
     return 0
-def add(h, x, size): queue[h.value].append(C.cast(x, C.POINTER(X)).contents); return 0
-w = types.SimpleNamespace(waveInOpen=F(open_), waveInPrepareHeader=F(lambda *a: 0), waveInAddBuffer=F(add), waveInStart=F(lambda *a: 0), waveInReset=F(lambda *a: 0), waveInClose=F(lambda h: closed.append(h.value) or 0)); real = C.WinDLL
+def add(h, x, size):
+    if h.value == 3 and len(queue[3]) == 20: return 7
+    queue[h.value].append(C.cast(x, C.POINTER(X)).contents); return 0
+w = types.SimpleNamespace(waveInOpen=F(open_), waveInPrepareHeader=F(lambda *a: 0), waveInUnprepareHeader=F(lambda h, *a: 33 if h.value == 1 else back.append(h.value) or 0), waveInAddBuffer=F(add), waveInStart=F(lambda *a: 0), waveInReset=F(lambda *a: 0), waveInClose=F(lambda h: 33 if h.value == 1 else closed.append(h.value) or 0)); real = C.WinDLL
 C.WinDLL = lambda name, *a, **k: w if name == 'winmm' else real(name, *a, **k)
-def done(): time.sleep(11); print('opened', len(opens), 'closed', closed, flush=True); os._exit(0)
+def done(): time.sleep(11); print('opened', len(opens), 'closed', closed, 'given back', back.count(3), back.count(4), 'buffers', sum(isinstance(o, C.Array) and C.sizeof(o) == 640 for o in gc.get_objects()), flush=True); os._exit(0)
 threading.Thread(target=done, daemon=True).start(); sys.argv = ['ear.py', '--config', sys.argv[1] + '/c.json', '--models', sys.argv[1]]; runpy.run_path(EAR, run_name='__main__')
 `.replace('EAR', () => JSON.stringify(path.join(here, '../../bin/joint-voice/helper/ear.py')));
   const p = spawn(process.env.PAB_TEST_PYTHON || 'python', ['-c', code, dir], { windowsHide: true }); let out = '', err = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d); await new Promise(ok => p.once('close', ok)); if (/no numpy/.test(out)) return t.skip('numpy is not installed');
-  const l = out.trim().split(/\r?\n/); assert.deepEqual(l.slice(0, -1).map(x => JSON.parse(x).ev).filter(e => e !== 'start' && e !== 'words' && e !== 'again'), ['ready', 'gone', 'back'], out + err); assert.equal(l.at(-1), 'opened 5 closed [1, 4]', out + err);
+  const l = out.trim().split(/\r?\n/); assert.deepEqual(l.slice(0, -1).map(x => JSON.parse(x).ev).filter(e => e !== 'start' && e !== 'words' && e !== 'again'), ['ready', 'gone', 'back'], out + err); assert.equal(l.at(-1), 'opened 5 closed [3, 4] given back 21 50 buffers 100', out + err);
 });
 test('a microphone that is gone is named in the status until it is back, and it goes on', windows, async t => {
   const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 0, ev: 'gone' }], [2500, { n: 0, ev: 'back' }], [2700, { n: 1, ev: 'start' }], [2900, { n: 1, ev: 'words', text: 'One, are you there' }]));

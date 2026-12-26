@@ -41,7 +41,7 @@ def microphone():
     class F(C.Structure): _pack_ = 1; _fields_ = [('t', W.WORD), ('c', W.WORD), ('r', W.DWORD), ('b', W.DWORD), ('a', W.WORD), ('bits', W.WORD), ('x', W.WORD)]
     class H(C.Structure): _fields_ = [('d', C.c_void_p), ('n', W.DWORD), ('rec', W.DWORD), ('u', C.c_void_p), ('f', W.DWORD), ('l', W.DWORD), ('nx', C.c_void_p), ('rs', C.c_void_p)]
     class I(C.Structure): _fields_ = [('m', W.WORD), ('p', W.WORD), ('v', W.UINT), ('name', C.c_wchar * 32), ('fm', W.DWORD), ('ch', W.WORD), ('r', W.WORD)]
-    for f in ('waveInPrepareHeader', 'waveInAddBuffer'): getattr(w, f).argtypes = [C.c_void_p, C.c_void_p, W.UINT]
+    for f in ('waveInPrepareHeader', 'waveInUnprepareHeader', 'waveInAddBuffer'): getattr(w, f).argtypes = [C.c_void_p, C.c_void_p, W.UINT]
     for f in ('waveInStart', 'waveInReset', 'waveInClose'): getattr(w, f).argtypes = [C.c_void_p]
     def connect(): # the open microphone and its buffers, or why not
         dev = 0xFFFFFFFF # Windows' default microphone
@@ -53,8 +53,12 @@ def microphone():
             dev = hit[0]
         h = C.c_void_p(); bufs = []
         if w.waveInOpen(C.byref(h), W.UINT(dev), C.byref(F(1, 1, R, R * 2, 2, 16, 0)), 0, 0, 0): return 'could not open the microphone'
-        for _ in range(50): b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)); w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)); bufs.append((b, x))
-        w.waveInStart(h); return h, bufs
+        for _ in range(50):
+            b = C.create_string_buffer(N * 2); x = H(d=C.addressof(b), n=N * 2); bufs.append((b, x))
+            if w.waveInPrepareHeader(h, C.byref(x), C.sizeof(x)) or w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)): break
+        else:
+            if not w.waveInStart(h): return h, bufs
+        close(h, bufs); return 'the microphone could not be started'
     def record(h, bufs): # until it gives nothing any more
         k = 0; last = time.time()
         while True:
@@ -65,7 +69,15 @@ def microphone():
             if x.rec < N * 2: return # handed back unfilled: the microphone is gone
             last = time.time(); yield np.frombuffer(b.raw, '<i2').astype(np.float32) / 32768; x.f &= ~1; k = (k + 1) % len(bufs)
             if w.waveInAddBuffer(h, C.byref(x), C.sizeof(x)): return
-    def close(h, bufs): w.waveInReset(h); w.waveInClose(h) # the buffers have to live until then
+    kept = [] # what Windows didn't take back: it may still write into these buffers, so they are never freed
+    def close(h, bufs):
+        done = []
+        def work():
+            r = [w.waveInReset(h)] + [w.waveInUnprepareHeader(h, C.byref(x), C.sizeof(x)) for _, x in bufs]; r.append(w.waveInClose(h))
+            if not any(r): done.append(True)
+        t = threading.Thread(target=work, daemon=True); t.start(); t.join(2) # with the device gone, this could hang
+        if not done: kept.append((h, bufs))
+        if len(kept) >= 50: stop('the microphone could not be closed any more')
     now = connect(); away = False
     if isinstance(now, str): stop(now) # at the start, that is a wrong setting
     while True:
@@ -73,7 +85,7 @@ def microphone():
             if away: away = False; say(ev='back')
             yield f
         if not away: away = True; say(ev='gone')
-        t = threading.Thread(target=close, args=now, daemon=True); t.start(); t.join(2) # with the device gone, this could hang
+        close(*now); now = None
         while True: # quiet in the meantime, so that a line that was cut off comes to its end
             for _ in range(50): time.sleep(N / R); yield np.zeros(N, np.float32)
             now = connect()
