@@ -132,6 +132,20 @@ async function endAll() {
   return all;
 }
 
+function selectedOwnedTools(tools) {
+  const owned = new Set(engine.ours());
+  if (!Array.isArray(tools) || new Set(tools).size !== tools.length || tools.some(id=>typeof id!=='string'||!owned.has(id))) throw new Error('Only tools listed in setup’s own installation records can be removed.');
+  return tools;
+}
+function retained(kept) {
+  if(fs.existsSync(backups())) kept.push('Backups from earlier updates stay in '+backups());
+  const letter=path.join(app.getPath('documents'),'Portable AI Bus instructions.txt');
+  if(fs.existsSync(letter)) kept.push('The text for your assistant stays in '+letter);
+  if(fs.existsSync(DATA)) kept.push('Setup’s own notes, including project and tool names, stay in '+DATA);
+}
+async function removeOwnedTools(tools,gone,kept,trouble){
+  if(tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) { if (r.status === 'removed') gone.push(r.id); else trouble.push(r); kept.push(...(r.kept ?? [])); } } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
+}
 const ACTIONS = {
   begin() {
     // The file of the last update has done its work.
@@ -145,6 +159,14 @@ const ACTIONS = {
   catalog: () => engine.catalog(),
   models: () => engine.models({ url: MODELS }),
   ours: () => engine.ours(),
+  places: () => engine.places(),
+  removeTools: (tools) => alone(async () => {
+    if(read().bus)throw new Error('Uninstall the recorded bus first before removing its tools separately.');
+    selectedOwnedTools(tools);
+    const gone=[],kept=[],trouble=[];
+    await removeOwnedTools(tools,gone,kept,trouble);retained(kept);
+    return {gone,kept,trouble,left:[],stays:engine.places(),busRemoved:false};
+  }),
   folder: (dir) => files.folderProblem(chosen(dir)) || ownData(chosen(dir)) || elsewhere(chosen(dir)) || (files.mayWrite(chosen(dir)) ? '' : 'You may not create files there. Choose another folder, for example C:\\Portable AI Bus.'),
   async browse(title, start) {
     const r = await dialog.showOpenDialog(win, { title, defaultPath: start || undefined, properties: ['openDirectory', 'createDirectory', 'promptToCreate'] });
@@ -296,6 +318,7 @@ const ACTIONS = {
   /** roots: the projects that the user saw by name. */
   uninstall: ({ data, shared, tools, roots: seen = [] }) => alone(async () => {
     const state = read(), gone = [], kept = [], trouble = [], home = path.join(state.bus, 'Setup');
+    selectedOwnedTools(tools);
     // First everything that could stop the removal, then the changes.
     files.mustRead(state.bus);
     found = await engine.detect();
@@ -309,15 +332,14 @@ const ACTIONS = {
     files.checkRemoval(state.bus, app.isPackaged && sameFolder(home, path.dirname(process.execPath)) ? 'Setup/' : '');
     if (data && roots.some((root) => !seen.some((x) => sameFolder(x, root)))) throw new Error('Nothing was removed, because the bus was just started in another project. Look at the list again, then uninstall.');
     try {
-      if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) kept.push('what the bus saved in your projects');
+      if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) for(const root of roots) kept.push('What the bus saved in '+path.join(root,'.ai-bus'));
       if (data) for (const root of away) kept.push(`what the bus saved in ${root}, because this folder can't be reached now`);
       const shelf = path.join(app.getPath('home'), '.portable-ai-bus');
-      if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('your shared specialists');
+      if (shared) { for (const name of ['talent-v1', 'talent-v1.initialized']) fs.rmSync(path.join(shelf, name), { recursive: true, force: true }); gone.push('your shared specialists'); } else kept.push('Your shared specialists stay in '+path.join(shelf,'talent-v1'));
       if (fs.existsSync(path.join(shelf, 'credentials'))) kept.push(`the bus's own keys in ${shelf}`);
-      if (fs.existsSync(backups())) kept.push(`Backups from earlier updates stay in ${backups()}`);
       const left = await takeBusAway();
-      if (tools.length) try { for (const r of await engine.uninstall(tools, { on: tell })) { if (r.status === 'removed') gone.push(r.id); else trouble.push(r); kept.push(...(r.kept ?? [])); } } catch (error) { trouble.push(...tools.map((id) => ({ id, reason: error.message }))); }
-      return { gone, kept, trouble, left };
+      await removeOwnedTools(tools,gone,kept,trouble);retained(kept);
+      return { gone, kept, trouble, left, stays:engine.places(),busRemoved:true };
     } catch (error) { throw new Error(`${error.message}${gone.length ? ` Already removed: ${gone.join(', ')}.` : ''}`); }
   })
 };

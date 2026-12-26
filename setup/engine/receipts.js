@@ -29,6 +29,8 @@ function load(o){
 }
 const read=o=>load(o).state;
 function ours(o){return Object.keys(read(o).tools)}
+// Only locations explicitly present in valid installer receipts, never guesses.
+function places(o){return Object.fromEntries(Object.entries(read(o).tools).map(([id,list])=>[id,[...new Set(list.flatMap(r=>[r.root,r.path,r.file].filter(place).map(p=>p===r.root?p:path.dirname(p))))]]))}
 /** Lets only one setup window at a time work on this. Windows itself gives it back when the program ends, however it ends. */
 async function take(name){
   const id=crypto.createHash('sha256').update(path.resolve(real(path.dirname(name)),path.basename(name)).toLowerCase()).digest('hex').slice(0,32);
@@ -127,4 +129,4 @@ async function removeFiles(rec){
   try{fs.rmdirSync(root)}catch{/* the same */}
   return fs.existsSync(root)&&fs.readdirSync(root).length?[root]:[];
 }
-module.exports={folder,read,ours,locked,take,snapshot,removeFiles,same};
+module.exports={folder,read,ours,places,locked,take,snapshot,removeFiles,same};

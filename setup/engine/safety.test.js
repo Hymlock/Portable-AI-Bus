@@ -405,3 +405,11 @@ test('install consent preflight rejects unknown, missing and incomplete dependen
   }
   assert.equal(api.installConsent(['bus','node'],['node']),'');
 });
+test('receipt places show only absolute recorded paths, unowned tool removal runs nothing',async t=>{
+ const o=fixture(t),p=o.inventory.paths;let invoked=0;
+ o.run=async(cmd,args)=>{invoked++;if(args.includes('Git.Git')){if(args[0]==='install')p['git.exe']={path:file(path.join(o.stateDir,'owned/git.exe')),version:'1'};else{fs.unlinkSync(p['git.exe'].path);delete p['git.exe'];}}return {code:0}};
+ assert.equal((await api.install(['git'],o))[0].status,'installed');
+ assert.deepEqual(api.places(o),{git:[path.join(o.stateDir,'owned')]});
+ const before=invoked;assert.equal((await api.uninstall(['gh'],o))[0].status,'skipped');assert.equal(invoked,before);
+ assert.equal((await api.uninstall(['git'],o))[0].status,'removed');assert.deepEqual(api.places(o),{});
+});

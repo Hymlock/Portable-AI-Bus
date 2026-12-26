@@ -14,7 +14,7 @@ function readReport(text){
   return {finished:lines.at(-1)==='finished',items};
 }
 const {models,lookup,directory,download,checkedFile,partOf,dropPart}=require('./downloads');
-const {locked,ours,removeFiles,same}=require('./receipts');
+const {locked,ours,places,removeFiles,same}=require('./receipts');
 const {change,fail}=require('./packages');
 const {installTree,settle,clear,connected}=require('./private');
 const nameOf=id=>items.get(id)?.name||lookup(id)?.name||id;
@@ -172,7 +172,7 @@ async function uninstall(ids,o={}){
       if(rec.kind==='package'){
         if(!items.has(id)||!(Object.hasOwn(kits,id)?kits[id]:[id,...(id==='voice'?['python']:[])]).includes(rec.key)||!items.has(rec.key))fail('Setup can\'t read its own note about this tool, so it left it alone.');
         const pc=await detect(o),now=pc.have[rec.key],tool=items.get(rec.key).name;
-        if(rec.key==='python'&&id==='voice')kept.push('Python, because other programs may use it');
+        if(rec.key==='python'&&id==='voice')kept.push('Python'+(rec.path&&path.isAbsolute(rec.path)?' in '+path.dirname(rec.path):'')+', because other programs may use it');
         else if(now){
           // The bus window for VS Code gets a new folder with every version.
           if(rec.key!=='ext'&&(!same(now.path||'.',rec.path||'.')||(rec.method==='npm')!==(now.how==='npm'))){
@@ -207,4 +207,4 @@ async function uninstall(ids,o={}){
   ordered.forEach(({i},n)=>{results[i]=rows[n]});
   return results;
 }
-module.exports={detect,catalog,models,install,installConsent,readReport,verify,ours,uninstall,run};
+module.exports={detect,catalog,models,install,installConsent,readReport,verify,ours,places,uninstall,run};
