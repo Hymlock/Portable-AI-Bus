@@ -179,7 +179,7 @@
       },
       {
         "command": "portableAiBus.startHarness",
-        "title": "Portable AI Bus: Start Server"
+        "title": "Portable AI Bus: Start Only the Server"
       },
       {
         "command": "portableAiBus.stopHarness",
