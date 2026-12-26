@@ -175,3 +175,15 @@ test('standard npm shims use Node directly and a bare batch file stays unknown',
     assert.match(workerSummary(name,[{type:'brain',seat:name}],()=>true,'not signed in'),/Started\. Not signed in\. Run /);
   }
 });
+test('console-only installation starts successfully when the brains folder is absent', async t => {
+  const { base, root } = setup(t);
+  const install=path.join(root,'.ai-bus');
+  fs.mkdirSync(install);
+  fs.cpSync(path.join(__dirname,'..','dist'),path.join(install,'bin'),{recursive:true});
+  fs.cpSync(path.join(__dirname,'..','scripts'),path.join(install,'scripts'),{recursive:true});
+  assert.equal(fs.existsSync(path.join(install,'brains')),false);
+  const result=spawnSync(process.execPath,[path.join(install,'scripts','bus-up.js'),'--root',root,'--console','claude','--brains','none'],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,HOME:base,USERPROFILE:base}});
+  assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
+  assert.doesNotMatch(result.stdout,/brain:[a-z]+\s+started/);
+  assert.equal(processesForRoot(listNodeProcesses(),root).filter(x=>x.type==='brain'||x.type==='supervisor').length,0);
+});

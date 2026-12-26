@@ -122,6 +122,7 @@ export class HarnessServer {
   private readonly principals = new Map<string, Principal>();
   private readonly seatTokenPaths = new Map<string, string>();
   private seatSync?: Promise<void>;
+  private seatSyncFailure?: string;
   private readonly leases = new Map<string, WorkerLease>();
   private leaseWrite: Promise<void> = Promise.resolve();
   private leaseTimer?: NodeJS.Timeout;
@@ -270,8 +271,10 @@ export class HarnessServer {
    * only after the new key exists. No rotation, worker launch or roster mutation. */
   private refreshSeatCredentials() {
     if (this.seatSync || this.stopping || !this.server || !this.ownsLock) return;
+    let failureKey = "roster";
     this.seatSync = (async () => {
       const agents = (await this.mailbox.snapshot()).agents;
+      failureKey = "endpoint";
       const endpoint = await this.readJsonFile<Record<string, unknown>>(this.endpointPath);
       if (endpoint.instanceId !== this.instanceId || endpoint.pid !== process.pid ||
           endpoint.coordinationRoot !== this.workspaceRoot || !Array.isArray(endpoint.seats))
@@ -279,13 +282,23 @@ export class HarnessServer {
       if (this.stopping) return;
       for (const agent of agents) if (!this.seatTokenPaths.has(agent)) {
         if (this.stopping) return;
+        failureKey = "seat:" + agent;
         await this.provisionSeat(agent);
       }
       if (this.stopping) return;
       const seats = agents.filter(agent => this.seatTokenPaths.has(agent));
+      failureKey = "publish";
       if (JSON.stringify(endpoint.seats) !== JSON.stringify(seats))
         await this.atomicJson(this.endpointPath, { ...endpoint, seats });
-    })().catch(() => this.audit({ event: 'seat_provision_failed', instanceId: this.instanceId }).catch(() => undefined))
+      this.seatSyncFailure = undefined;
+    })().catch(async () => {
+      // Retry every sweep, audit once per failed stage/seat until recovery. Never log exception text.
+      if (this.seatSyncFailure === failureKey) return;
+      try {
+        await this.audit({ event: 'seat_provision_failed', instanceId: this.instanceId });
+        this.seatSyncFailure = failureKey;
+      } catch { /* retry the audit on the next sweep */ }
+    })
       .finally(() => { this.seatSync = undefined; });
   }
 

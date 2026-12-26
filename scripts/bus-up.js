@@ -426,7 +426,7 @@ const signIns = Promise.all(brainSeats.map(checkSignIn));
 
 /** Says which worker can't work at all. It only looks for the programs and starts none, so it costs nothing. */
 async function missingPrograms() {
-  if (!samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
+  if (!brainSeats.length || !samePath(brainFile, path.join(REPO, 'brains', 'agent-seat.js'))) return;
   const { providerConfigs } = require(brainFile);
   const { resolveChain } = require(path.join(DIST, 'brain', 'providers.js'));
   for (const seat of brainSeats) {
