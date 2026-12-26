@@ -54,5 +54,16 @@ for(const [id,[bytes,version]] of Object.entries(measured)){
   if(process.arch==='x64'||id==='hear')Object.assign(items.get(id),{size:bytes/1e9,sizeVersion:version,
     sizeBasis:items.get(id).how.startsWith('@')?'npm unpacked':'download'});
 }
-const catalog = () => rows.map(([id]) => ({...items.get(id)}));
-module.exports = {items,kits,catalog};
+// Include every potential bundled dependency, even if a prior install may already satisfy it.
+const runtime = {id:'vc-runtime',name:'Microsoft Visual C++ runtime (if needed)',source:'https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist',licence:'Microsoft terms'};
+function acceptance(id){
+  const item=items.get(id);
+  if(!item||id==='bus'||id==='other')return [];
+  const deps=[item,...(kits[id]||[]).map(k=>items.get(k))];
+  if(id==='sky')deps.push(items.get('cpp'),...kits.cpp.map(k=>items.get(k)));
+  if(id==='voice')deps.push(items.get('python'),runtime);
+  if(id==='comfy')deps.push(runtime);
+  return deps.map(({id,name,source,licence})=>({id,name,source,licence}));
+}
+const catalog = () => rows.map(([id]) => ({...items.get(id),acceptance:acceptance(id)}));
+module.exports = {items,kits,catalog,acceptance};

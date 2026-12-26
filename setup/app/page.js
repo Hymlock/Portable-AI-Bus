@@ -15,7 +15,7 @@ function build(catalog) {
   const facts = Object.fromEntries(catalog.map((c) => [c.id, c]));
   for (const g of GROUPS) {
     g.i = g.i.filter((i) => !i.fromList);
-    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? i.s ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', page: facts[i.id]?.source ?? '' });
+    for (const i of g.i) Object.assign(i, { s: i.own || i.use ? 0 : facts[i.id]?.size ?? i.s ?? null, src: facts[i.id]?.source ?? '', lic: facts[i.id]?.licence ?? '', acceptance: facts[i.id]?.acceptance ?? [], page: facts[i.id]?.source ?? '' });
     if (g.list) g.i = g.i.flatMap((i) => [i, ...models.items.filter((m) => i.use && m.use === i.use).map((m) => ({
       id: m.id, n: m.name, d: m.text, s: m.files.reduce((a, f) => a + f.bytes, 0) / 1e9, p: i.id, g: m.gpuGb ?? 0, m: 1, fromList: 1, lic: m.licence, about: m.gpuFrom !== 'maker', page: m.licensePage ?? m.page, src: m.page, free: m.business !== false, kind: m.group ?? m.use }))]);
   }
@@ -47,6 +47,7 @@ function block() {
 const USES_GIT = ['comfy', 'cpp'];
 const needs = () => { if (!has('git') && !on('git') && USES_GIT.some(on)) S.on.push('git'); };
 function toggle(id) {
+  S.licence = false;
   if (on(id)) { const drop = [id]; for (let k = 0; k < drop.length; k++) drop.push(...kids(drop[k]).map((i) => i.id)); S.on = S.on.filter((x) => !drop.includes(x)); }
   else { for (let i = BY[id]; i; i = BY[i.p]) if (!on(i.id) && !has(i.id)) S.on.push(i.id); }
   needs();
@@ -68,14 +69,14 @@ function where() {
   return `<div class="field"><h2>Do you want your models in a different location?</h2><p style="margin:0">Models are large files, and they haven't been downloaded yet. If you change nothing, setup will save yours (${gb(m.reduce((a, i) => a + i.s, 0))}) in <b>${best}:\\AI Models</b>${sorted.length > 1 ? ', because that drive has the most free space' : ''}.</p><label for="drv">Save my models in</label><select id="drv">${sorted.map((d, k) => `<option value="${d}" ${!S.own && d === S.drive ? 'selected' : ''}>${d}:\\AI Models (${Math.round(free(d))} GB free${k ? '' : ', suggested'})</option>`).join('')}<option value="own" ${S.own ? 'selected' : ''}>Another folder that I choose</option></select>${S.own ? `<label for="dir">Folder for my models</label><div class="pick"><input id="dir" autocomplete="off" spellcheck="false" value="${esc(S.dir)}" placeholder="${best}:\\My models">${btn('browse', 'Browse…')}</div><span id="dirmsg" role="status" class="warn">${esc(S.dirMsg)}</span>` : ''}</div>`;
 }
 const dirProblem = () => (S.own && picks().some((i) => i.m && i.id !== 'hear') && !(/^[a-z]:\\[^<>:"|?*]/i.test(S.dir) && drives().includes(S.dir[0].toUpperCase())) ? `Type a folder on a drive of this computer, for example ${roomy()}:\\My models.` : '');
-const licensed = () => picks().filter((i) => !i.own && !i.use && i.id !== 'bus' && i.id !== 'ext');
+const licensed = () => [...new Map(picks().filter(i => !i.own && i.id !== 'bus').flatMap(i => i.fromList ? [{id:i.id,name:i.n,source:i.page || i.src,licence:i.lic}] : i.acceptance || []).map(i=>[i.id,i])).values()];
 const P = [
   () => `<h1>Welcome to the Portable AI Bus</h1><p>The bus lets different AI assistants work together on one project on your computer. You choose which ones, and you can add more later.</p><p>Setup checks your computer, then shows one list with everything you can add. <b>You choose first. Nothing is installed until you press Install.</b></p><div class="field"><h2>Where do you want the bus installed?</h2><p style="margin:0">This is the folder for the program itself. Your projects stay where they are. If you're not sure, keep this one.</p><label for="busdir">Folder for the bus</label><div class="pick"><input id="busdir" autocomplete="off" spellcheck="false" value="${esc(S.bus)}">${btn('browse', 'Browse…')}</div><span id="busmsg" role="status" class="warn">${esc(S.busMsg)}</span><label class="tick" for="icon"><input type="checkbox" id="icon" ${S.icon ? 'checked' : ''}> Put an icon on my desktop</label><p class="dim" style="margin:0;font-size:14px">You don't need the icon to use the bus. It opens a small window where you can start or pause the bus and add more tools. You can also start the bus from your assistant's chat, from VS Code or by typing a command.</p></div><p>If you only want the bus itself, skip the choices. You can open this setup again later to add more.</p><p>${btn('skip', 'Skip and install only the bus', '', S.busMsg)}</p><p class="dim" style="margin-top:22px">Free and open source, under the MIT license.</p>`,
   () => `<h1>${S.pc ? 'Your computer is ready' : 'Checking your computer…'}</h1><p>Setup only looks. It changes nothing here.</p>${S.note ? `<p class="warn">${esc(S.note)}</p><p>${btn('recheck', 'Check again')}</p>` : ''}<ul class="checks">${(S.pc ? facts() : ['Windows', 'Processor', 'Memory', 'Graphics card', 'Free space', 'Already installed'].map((n) => [n, 'Checking…'])).map((f) => `<li class="${S.pc ? '' : 'wait'}"><span class="ok">${S.pc ? '✓' : ''}</span><b>${f[0]}</b><span>${esc(f[1])}</span></li>`).join('')}</ul>${S.pc ? `<p>${verdict()}</p>` : ''}`,
   () => `<h1>Choose what to install</h1><p>Tick everything you want now. At the end of the list, you choose who installs it: this setup, or an AI assistant you already use.</p><div class="quick">${btn('all', 'Tick all tools, no models')}${btn('none', 'Clear my ticks')}</div>${GROUPS.map((g) => `<section><h2>${g.t}</h2>${g.d ? `<p class="dim">${g.d}</p>` : '<p></p>'}${g.list ? `<div class="note">${models.from === 'online' ? `<b>Model list updated ${esc(new Date(models.updated + 'T12:00').toLocaleDateString('en-US', { dateStyle: 'long' }))}</b><br>Setup reads this list online each time it opens, so new models show up without a new version of setup.` : '<b>The online model list can\'t be reached right now.</b><br>You are seeing the list that came with setup, so newer models may be missing. You can look for them in ComfyUI\'s Manager.'}</div>` : ''}${g.i.map((i) => (i.fromList && kids(i.p)[0] === i ? '<div class="ex"><b>Example models available</b><br><span class="dim">You can also choose other models in ComfyUI itself.</span></div>' : '') + row(i)).join('')}</section>`).join('')}<section id="who"><h2>Who should install it?</h2><p></p><div class="two"><div><h3>This setup</h3><p>It downloads and installs everything you ticked, in the usual places. This is the easiest way.</p><ol><li>Check your choices on the next page.</li><li>Press Install.</li><li>Setup does the rest.</li></ol>${btn('next', 'Use this setup', 'go', block())}${block() ? `<p class="warn" style="margin:8px 0 0">${block()}</p>` : ''}</div><div><h3>Your own AI assistant</h3><p>Choose this if your computer is set up in its own way, for example with tools in special folders. Your assistant can look at that first and fit the install to it.</p><p>You need an assistant that can already run commands on this computer, such as Claude Code or Codex.</p><ol><li>Get a ready-made text that lists what you ticked.</li><li>Paste it into your assistant.</li><li>It shows you a plan and waits for your yes.</li><li>Setup follows along, checks the result and shows you how to start the bus.</li></ol>${btn('text', 'Get the text for my assistant')}</div></div></section>`,
   () => {
     const l = picks(), n = need(), all = licensed(), unknown = l.some((i) => i.s === null);
-    return `<h1>Check your choices</h1><p>Nothing has been installed yet. Go back to change anything.</p><table class="sum">${l.map((i) => `<tr><td>${esc(i.n)}${i.id === 'bus' ? ` <span class="dim">in ${esc(S.bus)}</span>` : ''}${i.m ? ' <span class="dim">(model)</span>' : ''}</td><td>${i.own ? 'You install it' : i.s === null ? 'Size not known' : gb(i.s) || 'Included'}</td></tr>`).join('') || '<tr><td>Everything you chose is already installed.</td><td></td></tr>'}<tr><td><b>Space needed</b></td><td><b>${unknown ? 'At least ' : ''}${gb(Object.values(n).reduce((a, b) => a + b, 0)) || 'None'}</b></td></tr></table>${where()}${l.filter((i) => i.fromList && !i.free).map((i) => `<p class="warn">${esc(i.n)} may not be used for paid or business work.</p>`).join('')}${all.length ? `<div class="field"><h2>Licenses</h2><p style="margin:0">Each program and model comes from its own maker and has its own license: ${all.map((i) => link(i.page || i.src, `${i.n}${i.lic ? ` (${i.lic})` : ''}`)).join(', ')}.</p><label class="tick" for="lic"><input type="checkbox" id="lic" ${S.licence ? 'checked' : ''}> I accept the licenses of what I chose</label></div>` : ''}<p class="dim">Windows may ask you to allow some of these programs. It names the program each time.</p>`;
+    return `<h1>Check your choices</h1><p>Nothing has been installed yet. Go back to change anything.</p><table class="sum">${l.map((i) => `<tr><td>${esc(i.n)}${i.id === 'bus' ? ` <span class="dim">in ${esc(S.bus)}</span>` : ''}${i.m ? ' <span class="dim">(model)</span>' : ''}</td><td>${i.own ? 'You install it' : i.s === null ? 'Size not known' : gb(i.s) || 'Included'}</td></tr>`).join('') || '<tr><td>Everything you chose is already installed.</td><td></td></tr>'}<tr><td><b>Space needed</b></td><td><b>${unknown ? 'At least ' : ''}${gb(Object.values(n).reduce((a, b) => a + b, 0)) || 'None'}</b></td></tr></table>${where()}${l.filter((i) => i.fromList && !i.free).map((i) => `<p class="warn">${esc(i.n)} may not be used for paid or business work.</p>`).join('')}${all.length ? `<div class="field"><h2>Licenses</h2><p style="margin:0">Each program and model comes from its own maker and has its own license: ${all.map((i) => link(i.source, `${i.name}${i.licence ? ` (${i.licence})` : ''}`)).join(', ')}.</p><label class="tick" for="lic"><input type="checkbox" id="lic" ${S.licence ? 'checked' : ''}> I accept the licenses of what I chose</label></div>` : ''}<p class="dim">Windows may ask you to allow some of these programs. It names the program each time.</p>`;
   },
   () => {
     if (S.asst) {
@@ -224,11 +225,11 @@ async function detect() {
   draw();
 }
 async function install(basic = false, notes = null) {
-  if (basic) { S.on = []; S.basic = true; if (!S.pc) await detect(); if (!S.pc) { S.step = 1; draw(1); return; } }
-  const l = picks(); if (l.some((i) => i.id === 'other')) S.state.other = true;
+  if (basic) { S.licence = false; S.on = []; S.basic = true; if (!S.pc) await detect(); if (!S.pc) { S.step = 1; draw(1); return; } }
+  const l = picks(), accepted = basic ? ['node'] : S.licence ? licensed().map(i => i.id) : []; if (l.some((i) => i.id === 'other')) S.state.other = true;
   S.jobs = l.filter((i) => !i.own).map((i) => i.id); S.state = { other: S.state.other }; S.results = null; S.notes = notes; S.progress = null; S.stopping = false; S.asst = false; S.step = 4; draw(1);
   let results = [];
-  try { if (S.jobs.length) results = await call('install', { ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: Boolean(S.state.other) }); } catch (error) { results = S.jobs.map((id) => ({ id, status: 'failed', reason: error.message })); }
+  try { if (S.jobs.length) results = await call('install', { ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: Boolean(S.state.other), accepted }); } catch (error) { results = S.jobs.map((id) => ({ id, status: 'failed', reason: error.message })); }
   await finish(results);
 }
 async function finish(results) {
@@ -283,6 +284,7 @@ function textDialog() {
   $('#txt').value = text;
   const onward = async () => {
     $('#dlg').close(); if (again) return;
+    S.licence = false;
     S.jobs = picks().filter((i) => !i.own && !i.use).map((i) => i.id); S.state = { other: on('other') || S.state.other }; S.report = null; S.results = null; S.text = text; S.asst = true; S.step = 4; draw(1);
     try { await call('handOver', { text, ids: S.jobs, bus: S.bus, icon: S.icon, modelDir: modelDir(), other: on('other') }); } catch (error) { ask('The copy couldn\'t be saved', esc(error.message), 'OK', () => {}, 'Close'); }
     follow();
@@ -303,11 +305,11 @@ async function openPanel() {
 }
 const A = {
   next() { S.step++; draw(1); if (S.step === 1 && !S.pc) detect(); }, back() { S.step--; draw(1); }, recheck: detect,
-  install: () => install(), skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js (free, MIT license) if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
-  retry() { const notes = S.notes; S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.by = false; if (S.on.includes('sky')) S.on.push('cpp'); return install(false, notes); }, goon: end,
-  all() { for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.on = []; draw(); },
+  install: () => { if (licensed().length && !S.licence) return; const notes = S.retryNotes; S.retryNotes = null; return install(false, notes); }, skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js (free, MIT license) if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
+  retry() { S.retryNotes = S.notes; S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.licence = false; if (S.on.includes('sky') && !has('cpp') && !on('cpp')) S.on.push('cpp'); needs(); S.step = 3; draw(1); }, goon: end,
+  all() { S.licence = false; for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.licence = false; S.on = []; draw(); },
   text: textDialog, check() { ask('Has your assistant finished?', 'Setup now looks for each tool. Anything that is missing is listed, and you can let setup install it.', 'Check now', check, 'Not yet'); },
-  async back2() { clearInterval(timer); S.asst = false; await call('handBack'); S.step = 2; draw(1); },
+  async back2() { clearInterval(timer); S.asst = false; await call('handBack'); S.step = 2; S.licence = false; draw(1); },
   async voicecopy() { await call('copy', $('#sayvoice').textContent); $('#saidvoice').textContent = 'Copied'; },
   async saycopy() { await call('copy', $('#say').textContent); $('#said').textContent = 'Copied'; },
   open: (b) => call('open', b.dataset.url), close: () => call('close'),
@@ -348,7 +350,7 @@ document.addEventListener('click', (e) => { const b = e.target.closest('#app [da
 document.addEventListener('change', (e) => {
   const { id, checked, value, dataset } = e.target;
   if (dataset.t) { toggle(dataset.t); draw(); } else if (dataset.b) { const t = team(), me = t.find((i) => i.id === S.me) ?? t[0] ?? BY.claude; S.bg = ticked(me).map((i) => i.id).filter((x) => x !== dataset.b); if (checked && S.bg.length < 2 && spare(me).some((i) => i.id === dataset.b)) S.bg.push(dataset.b); draw(); } else if (id === 'icon') S.icon = checked; else if (id === 'lic') { S.licence = checked; draw(); } else if (id === 'me') { S.me = value; S.bg = []; draw(); }
-  else if (id === 'drv') { S.own = value === 'own'; if (!S.own) S.drive = value; S.dirMsg = ''; draw(); if (S.own) $('#dir').focus(); }
+  else if (id === 'drv') { S.licence = false; S.own = value === 'own'; if (!S.own) S.drive = value; S.dirMsg = ''; draw(); if (S.own) $('#dir').focus(); }
   else if (id === 'u-data' || id === 'u-shared') S.rm[id.slice(2)] = checked; else if (id.startsWith('u-t-')) { const x = id.slice(4); S.rm.tools = S.rm.tools.filter((y) => y !== x); if (checked) S.rm.tools.push(x); }
 });
 document.addEventListener('input', (e) => {
