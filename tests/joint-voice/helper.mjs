@@ -1,4 +1,4 @@
-// The real helper with stand-ins for everything outside it: no sound, no microphone, no PowerShell, no other program.
+import { createRequire } from 'node:module'; // The real helper with stand-ins for everything outside it: no sound, no microphone, no PowerShell, no other program.
 import fs from 'node:fs'; import net from 'node:net'; import os from 'node:os'; import path from 'node:path'; import test from 'node:test'; import assert from 'node:assert/strict'; import { spawn, spawnSync } from 'node:child_process'; import { pathToFileURL } from 'node:url';
 import { because, whenEnded } from '../../bin/joint-voice/helper/limits.mjs'; import { Unheard } from '../../bin/joint-voice/helper/turns.mjs';
 const here = import.meta.dirname, bridge = path.join(here, '../../bin/joint-voice/helper/bridge.mjs'), nap = ms => new Promise(r => setTimeout(r, ms));
@@ -20,12 +20,13 @@ async function start(t, ear, sound = 1e9, more = {}, idle = 60, set = () => []) 
   fs.writeFileSync(file, JSON.stringify({ assistants: [{ id: 'a', name: 'One', app: 'AppOne' }, { id: 'b', name: 'Two', app: 'AppTwo' }], default: 'a', unheardSeconds: 1, ...more }));
   const gate = `console.log('ready ' + process.pid); let t; require('node:readline').createInterface({ input: process.stdin }).on('line', l => { if (l === 'quit') process.exit(0); const c = l.split(' ')[0]; if (c === 'level') t ??= Date.now(); console.log(l + ' ' + (c === 'level' ? (Date.now() - t > ${sound} ? '0.5' : '0') : c === 'running' ? 'yes' : 'ok')); })`;
   fs.writeFileSync(pre, `import cp from 'node:child_process'; import { syncBuiltinESMExports } from 'node:module'; const { spawn, execFile } = cp, node = (s, o) => spawn(process.execPath, ['-e', s], { ...o, env: { ...process.env, NODE_OPTIONS: '' } });
-    cp.spawn = (c, a, o) => c === 'powershell' ? node(${JSON.stringify(gate)}, o) : String(a[0]).endsWith('ear.py') ? node(${JSON.stringify(ear)}, o) : spawn(c, a, o);
+    const pass = 'const fs = require("node:fs"), path = require("node:path"), [to, folder] = ARGS, f = n => path.join(folder, n); fs.appendFileSync(f("pass.log"), "started" + String.fromCharCode(10)); setInterval(() => { if (!fs.existsSync(folder) || fs.existsSync(f("stop"))) process.exit(); fs.writeFileSync(f("microphone-state.new"), (to === "Broken" ? "failed" : fs.existsSync(f("microphone-muted")) ? "muted" : "on") + " " + process.pid + " " + Date.now()); fs.renameSync(f("microphone-state.new"), f("microphone-state")); }, 50); process.on("uncaughtException", () => {});';
+    cp.spawn = (c, a, o) => a.some(x => String(x).endsWith('pass.ps1')) ? node(pass.replace('ARGS', () => JSON.stringify([a[a.indexOf('-To') + 1], a[a.indexOf('-Folder') + 1]])), o) : c === 'powershell' ? node(${JSON.stringify(gate)}, o) : String(a[0]).endsWith('ear.py') ? node(${JSON.stringify(ear)}, o) : spawn(c, a, o);
     cp.execFile = (c, a, o, f) => c === 'powershell' ? execFile(process.execPath, ['-e', 'console.log(1)'], { ...o, env: { ...process.env, NODE_OPTIONS: '' } }, f) : execFile(c, a, o, f); syncBuiltinESMExports();`);
   const p = spawn(process.execPath, [bridge, 'on', '--dir', dir, '--config', file, '--for', '60', '--idle', String(idle), '--apps', ...set(dir)], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '--import ' + pathToFileURL(pre).href } });
   let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); const ended = new Promise(ok => p.once('close', ok));
   t.after(async () => { fs.writeFileSync(path.join(dir, 'stop'), ''); const slow = setTimeout(() => p.kill(), 8000); await ended; clearTimeout(slow); await nap(600); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
-  return { ended, out: () => out, state: () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')); } catch { return null; } }, hints: () => { try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')).hints); } catch { return null; } } };
+  return { dir, ended, out: () => out, state: () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')); } catch { return null; } }, hints: () => { try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')).hints); } catch { return null; } } };
 }
 const say = (...events) => events.map(([ms, e]) => `setTimeout(() => console.log(${JSON.stringify(JSON.stringify(e))}), ${ms});`).join('') + 'process.stdin.resume();', windows = { skip: process.platform !== 'win32' && 'the helper needs Windows' };
 test('a microphone that does not open: never on, with the precise reason', windows, async t => { const h = await start(t, 'console.error("could not open the microphone"); process.exitCode = 2'); assert.equal(await h.ended, 1); assert.match(h.out(), /Stopped: Windows did not open the microphone .+\. All sound is back\./); assert.doesNotMatch(h.out(), /On\. Listening/); });
@@ -49,6 +50,8 @@ Case 'same' 'mine' 'old' $false; Case 'restarted' 'mine' 'new' $false; Case 'unc
 });
 test('a turn is marked with its time, and it shows when the user has spoken since', windows, async t => {
   const from = Date.now(), h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'What do you think' }], [6000, { n: 2, ev: 'start' }]), 1e9, { noName: ['a', 'b'], firstWaitSeconds: 1 });
+  const { waitForTurn } = createRequire(import.meta.url)('../../bin/joint-voice.js'), turn = () => waitForTurn('Two', { state: h.dir });
+  await until(() => h.state()?.open === 'One'); const got = await turn(); assert.equal(got.text, 'Your turn. Answer aloud now.', JSON.stringify(h.state())); assert.match((await turn()).text, /^No turn is coming/);
   const p = await until(() => h.state()?.passed); assert.ok(p, h.out()); assert.deepEqual([p.n, p.to, p.spoken], [1, 'Two', 1]); assert.ok(p.at > from && p.at <= Date.now()); assert.equal(h.state().spoken, 1); const after = await until(() => h.state()?.spoken === 2 && h.state()); assert.deepEqual(after?.passed, p);
 });
 test('a turn note carries the time the turn passed, and is not sent once the user has spoken since', windows, () => {
@@ -130,4 +133,19 @@ sys.argv = [ear, '--config', d + '/c.json', '--models', d, '--file', d + '/a.raw
   const all = () => out.split(/\r?\n/).slice(0, -1).filter(l => l[0] === '{').map(l => JSON.parse(l)); await until(() => out.startsWith('no numpy') || p.exitCode !== null || all().some(e => e.ev === 'words') && all().filter(e => e.ev === 'piece').length >= 15, 40000); if (out.startsWith('no numpy')) return t.skip('needs numpy');
   const nums = x => x.match(/\d+/g).map(Number), words = all().find(e => e.ev === 'words'), pieces = all().filter(e => e.ev === 'piece'); assert.ok(words, err + out); assert.match(words.text, /^w0 .* \.\.\. .*w79$/); assert.equal(words.ends.length, 1); assert.ok(!nums(words.ends[0]).includes(9)); assert.ok(nums(words.text).length < 52);
   pieces.forEach((e, i) => assert.deepEqual([e.line, e.k], [1, i])); const last = nums(pieces.at(-1).text).at(-1); for (let n = 0; n < last - 6; n++) assert.ok(pieces.some((e, i) => i && nums(e.text).includes(n) && nums(pieces[i - 1].text).includes(n)), `second ${n}: ${pieces.map(e => e.text).join(' | ')}`); assert.ok(last > 65, String(last));
+});
+// "Mute microphone": the file decides, and pass.ps1 (a stand-in here) says what it passes on.
+const muted = h => fs.existsSync(path.join(h.dir, 'microphone-muted')), virtual = to => ({ virtualMicrophone: to });
+test('"mute microphone" mutes both, what is said then counts for nothing, "unmute microphone" gives them back', windows, async t => {
+  const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'Mute microphone.' }], [3500, { n: 2, ev: 'start' }], [3700, { n: 2, ev: 'words', text: 'One, what do you think?' }], [4300, { n: 3, ev: 'start' }], [4500, { n: 3, ev: 'words', text: 'Mute microphone.' }], [5500, { n: 4, ev: 'start' }], [5700, { n: 4, ev: 'words', text: 'I need microphone.', second: 'Unmute microphone.' }]), 1e9, virtual('Cable'));
+  assert.ok(await until(() => h.state()?.muted), h.out()); assert.ok(muted(h)); assert.match(fs.readFileSync(path.join(h.dir, 'microphone-for'), 'utf8'), new RegExp('^' + h.state().pid + ' ')); await nap(3000); assert.deepEqual([h.state().mute.n, h.state().mute.muted], [1, true]); assert.equal(h.state().muted, true); assert.equal(h.state().open, null); assert.equal(h.state().spoken, 1);
+  assert.ok(await until(() => h.state()?.muted === false)); assert.ok(!muted(h)); assert.ok(await until(() => h.state().mute.n === 2 && !h.state().mute.muted)); assert.equal(h.state().open, null); assert.deepEqual(h.hints(), []); assert.equal(fs.readFileSync(path.join(h.dir, 'pass.log'), 'utf8'), 'started\n');
+});
+test('it ends while muted: the mute ends with it, and nothing can be muted while it is off. A mute that did not happen is not counted', windows, async t => {
+  const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'One, mute the microphone' }]), 1e9, virtual('Broken'));
+  assert.ok(await until(() => h.hints()?.some(x => /^It is not certain that the microphones are muted/.test(x))), h.out()); assert.ok(muted(h)); assert.equal(h.state().mute, undefined); fs.writeFileSync(path.join(h.dir, 'stop'), ''); await h.ended; assert.ok(!muted(h)); assert.ok(!fs.existsSync(path.join(h.dir, 'microphone-for')));
+  assert.match(spawnSync(process.execPath, [bridge, 'mute', '--dir', h.dir], { encoding: 'utf8' }).stdout, /^Joint voice is off/); assert.ok(!muted(h));
+});
+test('without a virtual microphone in the settings, "mute microphone" does nothing', windows, async t => {
+  const h = await start(t, say([0, { n: 0, ev: 'ready' }], [1500, { n: 1, ev: 'start' }], [1700, { n: 1, ev: 'words', text: 'Mute microphone.' }])); assert.ok(await until(() => h.state()?.spoken === 1), h.out()); await nap(1000); assert.ok(!h.state().muted && !muted(h) && !fs.existsSync(path.join(h.dir, 'pass.log')));
 });

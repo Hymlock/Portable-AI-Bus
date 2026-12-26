@@ -22,6 +22,7 @@ export function pieces(frames, max = 2500, look = 500) { const out = []; let i =
   while (frames.length - i > max) { let cut = i + max, best = Infinity; for (let k = i + max - look; k < i + max; k++) { const e = loud(frames[k]); if (e < best) { best = e; cut = k; } } cut = Math.max(cut, i + 1); out.push(frames.slice(i, cut)); i = cut; } out.push(frames.slice(i)); return out; }
 
 const plain = w => w === "can't" ? 'can' : w === "won't" ? 'will' : w.replace(/(n't|'s|'ll|'d)$/, ''); // didn't: did
+const STRAY = new Set("i'm im i the".split(' '));
 const ARTICLE = /^(a|an|the|another|every|each|my|your|its)$/;
 const QUIET = /\b(?:(?:stay|be|keep) (?:quiet|silent)|say nothing|(?:don't|do not) (?:answer|say anything|speak)|wait|hold on|stop)\b/;
 // Who a line is for. Several sentences may each name someone: all of them are meant, except one who is only told to keep quiet.
@@ -29,12 +30,14 @@ export function addressed(text, assistants, self = null) {
   const byAlias = new Map();
   for (const a of assistants) if (a.id !== self) for (const w of [a.name.toLowerCase(), ...(a.aliases || [])]) byAlias.set(w, a.id);
   const isCanonical = w => assistants.some(a => a.id !== self && a.name.toLowerCase() === w);
+  const isAWord = id => assistants.some(a => a.id === id && (a.alsoAWord ?? /^dot$/i.test(a.name)));
   let result = [], quiet = [];
   const to = (ids, sentence) => { const hush = QUIET.test(sentence.toLowerCase()); for (const id of ids) { result = result.filter(x => x !== id); quiet = quiet.filter(x => x !== id); (hush ? quiet : result).push(id); } };
   for (const sentence of text.split(/(?<=[.?!;])\s+/)) {
     const toks = [...sentence.toLowerCase().matchAll(/([a-z']+)([^a-z']*)/g)].map(m => ({ w: m[1], after: m[2] }));
     if (!toks.length) continue;
     let i = 0; while (i < toks.length && FILLER.has(toks[i].w)) i++;
+    if (STRAY.has(toks[i]?.w) && toks[i + 1] && isCanonical(toks[i + 1].w) && /,/.test(toks[i + 1].after) && !(ARTICLE.test(toks[i].w) && isAWord(byAlias.get(toks[i + 1].w)))) i++; // "I'm Claude, what is next?": speech recognition puts a word before the name now and then
     const hits = []; let j = i, and = false;
     while (j < toks.length) {
       if (byAlias.has(toks[j].w)) { hits.push(byAlias.get(toks[j].w)); j++; if (toks[j]?.w === 'and' && byAlias.has(toks[j + 1]?.w)) { j++; and = true; } else if (!byAlias.has(toks[j]?.w)) break; } else break;

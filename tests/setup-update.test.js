@@ -37,6 +37,15 @@ test('an update keeps who plans, builds and reviews, and brings back a cut-off p
   assert.equal(JSON.parse(fs.readFileSync(inBus(root, 'runtime/mailbox/state.json'), 'utf8')).createdAt, JSON.parse(mail).createdAt);
 });
 
+test('the small window offers the start of the microphone helper only in a project with the spoken mute', { skip: process.platform !== 'win32' }, (t) => {
+  const root = project(t), file = inBus(root, 'joint-voice.json');
+  assert.deepEqual(tool('microphone', root), { uses: false });
+  for (const virtualMicrophone of ['', false]) { fs.writeFileSync(file, JSON.stringify({ virtualMicrophone })); assert.deepEqual(tool('microphone', root), { uses: false }); }
+  fs.writeFileSync(file, JSON.stringify({ virtualMicrophone: 'CABLE Input' }));
+  const seen = tool('microphone', root); // only looks, and changes nothing in Windows
+  assert.equal(seen.uses, true); assert.equal(typeof seen.on, 'boolean');
+});
+
 test('an update that is refused changes no program', async (t) => {
   const root = project(t), program = inBus(root, 'bin/mailbox.js');
   const refused = (words) => { fs.writeFileSync(program, OLD); assert.match(tool('update', root).error ?? '', words); assert.equal(fs.readFileSync(program, 'utf8'), OLD); };

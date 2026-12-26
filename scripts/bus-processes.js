@@ -237,9 +237,16 @@ const JOINT_VOICE_FILES = [
   'helper/end.ps1',
   'helper/gate.ps1',
   'helper/limits.mjs',
+  'helper/pass.ps1',
+  'helper/Pass.cs',
+  'helper/PassFiles.cs',
+  'helper/Setup.cs',
+  'helper/microphone.ps1',
   'helper/switch.mjs',
   'helper/turns.mjs',
   'relay/chime.py',
+  'vbcable/README.txt',
+  'vbcable/VBCABLE_Driver_Pack46.zip',
   'voice/voice.py'
 ];
 

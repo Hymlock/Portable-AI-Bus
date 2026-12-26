@@ -51,6 +51,7 @@ async function setup(t, settings) {
   await fs.writeFile(path.join(root, '.ai-bus', 'capabilities.json'), JSON.stringify({ version: 1, capabilities: [{ id: 'joint-voice.on', command: 'node', allowedSeats: ['claude'] }] }));
   if (settings !== null) {
     await fs.writeFile(path.join(root, '.ai-bus', 'joint-voice.json'), JSON.stringify({
+      virtualMicrophone: false, // this owner has decided against the spoken mute
       python: process.execPath,
       node: process.execPath,
       models: path.join(root, 'models'),
@@ -66,6 +67,42 @@ async function setup(t, settings) {
   const calls = async () => (await fs.readFile(path.join(state, 'calls.txt'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
   return { root, helper, state, ask, calls };
 }
+
+test('the spoken mute is offered until the owner has decided, and every step says what comes next', async (t) => {
+  const { microphone, signIn } = require('../bin/joint-voice.js');
+  const { root, ask } = await setup(t, { virtualMicrophone: undefined });
+  const file = path.join(root, '.ai-bus', 'joint-voice.json'), read = async () => JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.match((await ask('on')).text, /spoken mute isn't set up.*microphone look.*microphone without/); await ask('off');
+  let asked = [];
+  const answers = (value) => async (program, args) => { asked.push(args.join(' ')); return { code: 0, output: typeof value === 'string' ? value : JSON.stringify(value) }; };
+  const go = (what, name, value) => microphone(what, name, { root, platform: 'win32', shell: answers(value) });
+  const steam = { speaker: 'Speakers (Steam Streaming Microphone)', usedBy: [] }, cable = { speaker: 'CABLE Input (VB-Audio Virtual Cable)', usedBy: [] };
+  assert.match((await go('look', '', { ok: true, found: [steam, cable] })).text, /use "CABLE Input/);
+  assert.match((await go('look', '', { ok: true, found: [{ ...cable, usedBy: ['OBS'] }] })).text, /in use by OBS.*offer VB-CABLE/);
+  asked = [];
+  const before = await go('install', undefined, {});
+  assert.equal(before.code, 1); assert.deepEqual(asked, []); // nothing starts before the owner has agreed
+  for (const words of ['made by VB-Audio', 'www.vb-cable.com', 'VB-CABLE is a donationware, all participations are welcome.', 'Companies need licences']) assert.ok(before.text.includes(words), words);
+  assert.match((await go('install', '--yes', { ok: true, speaker: cable.speaker, defaultsKept: true })).text, /installed.*use "CABLE Input/);
+  assert.equal((await go('use', cable.speaker, { ok: false, why: 'Nothing came out.' })).code, 1); assert.equal((await read()).virtualMicrophone, undefined);
+  assert.equal((await go('use', cable.speaker, 'no JSON')).code, 1); assert.equal((await read()).virtualMicrophone, undefined);
+  assert.match((await go('use', cable.speaker, { ok: true })).text, /Shall the microphone helper start when you sign in/);
+  assert.equal((await read()).virtualMicrophone, cable.speaker); assert.deepEqual((await read()).assistants.map((item) => item.switchMicrophone), ['next call', 'next call']);
+  assert.doesNotMatch((await ask('on')).text, /spoken mute/); await ask('off');
+  assert.match((await signIn('on', { root, platform: 'win32', shell: answers('is on') })).text, /^On: .*does not listen, record or mute/);
+  assert.match(asked.at(-1), /--headless .*bridge\.mjs" "microphone" "--config"/);
+  assert.match((await signIn('off', { root, platform: 'win32', shell: answers('is off') })).text, /^Off: .*may have to be started again/);
+  assert.equal((await signIn('off', { root, platform: 'win32', shell: answers('is on') })).code, 1);
+  // Removing a bus takes away its own entry and lets its helper go, but never that of another project.
+  const state = path.join(root, 'state'), release = path.join(state, 'microphone-release'), there = () => fs.access(release).then(() => true, () => false);
+  await fs.mkdir(state, { recursive: true }); await fs.writeFile(path.join(state, 'microphone-state'), 'on 1 1');
+  await signIn('forget', { root, state, platform: 'win32', shell: answers('is off') }); assert.equal(await there(), false);
+  assert.ok(asked.at(-1).includes(path.join(root, '.ai-bus', 'joint-voice.json')));
+  await signIn('forget', { root, state, platform: 'win32', shell: answers('own\nis off') }); assert.equal(await there(), true);
+  await go('without', '', 'is off'); assert.equal((await read()).virtualMicrophone, false);
+  assert.doesNotMatch((await ask('on')).text, /spoken mute/);
+  assert.equal((await signIn('on', { root, platform: 'win32', shell: answers('is on') })).code, 1); // of no use then
+});
 
 test('nobody says Off who could not look: a helper from another place, or one in the older folder', async (t) => {
   const { root, helper, state, ask } = await setup(t, null);
@@ -425,4 +462,40 @@ test('the rules are not sent to a seat with a background worker', async (t) => {
   await fs.mkdir(path.join(root, '.ai-bus', 'runtime'), { recursive: true });
   await fs.writeFile(path.join(root, '.ai-bus', 'runtime', 'brain-codex.progress.json'), JSON.stringify({ pid: process.pid, phase: 'listening' }));
   assert.match((await ask('on')).text, /Two was not sent the rules.*codex-voice/);
+});
+
+test('waiting for a turn: one fresh turn is given out once, never an old one, and it says when none is coming', async (t) => {
+  const { waitForTurn } = require('../bin/joint-voice.js');
+  const state = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-turn-'));
+  t.after(() => fs.rm(state, { recursive: true, force: true }));
+  const file = path.join(state, 'status.json');
+  // Each step of the clock shows the next state. null: the file is gone.
+  const run = async (states, { lives = () => true, limitMs = 3000 } = {}) => {
+    let clock = 0, step = 0;
+    const put = async () => { const now = states[Math.min(step++, states.length - 1)]; if (now) await fs.writeFile(file, JSON.stringify(now)); else await fs.rm(file, { force: true }); };
+    await put();
+    const answer = await waitForTurn('dot', { state, limitMs, stepMs: 100, now: () => clock, sleep: async (ms) => { clock += ms; await put(); }, lives });
+    return answer.text;
+  };
+  const at = (spoken, n, open, turn) => ({ since: 1, spoken, open, passed: n ? { n, to: 'Dot', asked: spoken } : undefined, turn: { asked: spoken, talking: false, on: open, line: [], ...turn } });
+  const claude = (spoken, n) => at(spoken, n, 'Claude', { line: ['Dot'] }), dot = (spoken, n) => at(spoken, n, 'Dot'), talk = (spoken, n) => at(spoken, n, null, { talking: true, on: null, line: ['Dot'] });
+  assert.equal(await run([claude(4, 0), claude(4, 0), dot(4, 1), dot(4, 1)]), 'Your turn. Answer aloud now.');
+  // The same turn again, as after a second call or from the question before: not given out twice.
+  assert.match(await run([dot(4, 1)]), /^No turn is coming/);
+  assert.match(await run([dot(4, 1), talk(5, 1), claude(5, 1), dot(5, 2)]), /^Your turn\..*answer what was said last\.$/);
+  // A turn for the question before, never used, while a new line opened Dot directly.
+  assert.match(await run([{ ...dot(6, 9), passed: { n: 9, to: 'Dot', asked: 5 } }]), /^No turn is coming/);
+  // A cough while it waits: more sound, but the same question, so the turn is still good.
+  assert.match(await run([{ ...dot(6, 10), spoken: 7 }]), /^Your turn/);
+  // Still being opened: it isn't heard yet.
+  assert.match(await run([at(6, 3, null, { on: 'Dot' })]), /^Not yet/);
+  assert.match(await run([at(6, 2, null, { on: 'Dot' })]), /^Not yet/);
+  assert.match(await run([talk(7, 3)]), /^Not yet/);
+  // The owner then spoke to Claude alone, or said "stop".
+  assert.match(await run([claude(8, 3), talk(9, 3), at(9, 3, 'Claude')]), /^No turn is coming/);
+  assert.match(await run([claude(8, 3), talk(9, 3), at(9, 3, null)]), /^No turn is coming/);
+  assert.match(await run([dot(9, 4)], { lives: () => false }), /^Joint voice is off/); // left over from a crash
+  assert.match(await run([claude(9, 4), null, claude(9, 4), dot(9, 5)]), /^Your turn/); // unreadable for a moment
+  assert.match(await run([claude(9, 5), null]), /^Joint voice is off/);
+  assert.equal((await waitForTurn('../x', { state })).code, 2);
 });

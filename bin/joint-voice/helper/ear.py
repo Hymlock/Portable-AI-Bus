@@ -1,9 +1,10 @@
 """Listens to the microphone on this PC and prints one JSON line per event. Nothing is saved or sent anywhere.
 ready: the microphone gives sound blocks   silent: ten seconds of nothing but zeros, as from a blocked or muted microphone   sound: after that, there is sound after all
 start: speech began   again: speech went on after a short pause   words: the line so far, after a pause ('' for a cough)
+second: a short line about a microphone, understood once more (see mutePhrase)
 When a line gets longer than 50 seconds, its middle is left out of the words. ends: then, what was said last, on its own. piece: 15 seconds of such a line, every 5 seconds, so that nothing in it goes unseen
 n: counts every start and again; words carry the n they belong to, so late ones can be told apart. Any failure here ends the program, and with it the helper."""
-import argparse, collections, ctypes as C, inspect, json, os, pathlib, sys, queue, threading, time
+import argparse, collections, ctypes as C, inspect, json, os, pathlib, re, sys, queue, threading, time
 import numpy as np
 from ctypes import wintypes as W
 from faster_whisper import WhisperModel
@@ -21,10 +22,18 @@ names = ' and '.join(a['name'] for a in json.loads(pathlib.Path(args.config).rea
 own = pathlib.Path(args.models) # the folder of the model itself works too. Without tokenizer.json the library would fetch one from the internet
 model = WhisperModel(str(own) if all((own / n).is_file() for n in ('model.bin', 'config.json', 'tokenizer.json')) else args.model, device='cpu', compute_type='int8', cpu_threads=6, download_root=args.models, local_files_only=True)
 CAN_CAP = 'max_new_tokens' in inspect.signature(model.transcribe).parameters # older versions of the library can't
-def hear(a, **k): # waiting: since when the recognizer has been at it. The cap is far more than anybody says in that time: sometimes it repeats itself without end
+def hear(a, expect='', **k): # waiting: since when the recognizer has been at it. The cap is far more than anybody says in that time: sometimes it repeats itself without end
     if CAN_CAP: k['max_new_tokens'] = 30 + 8 * len(a) // R
-    waiting[0] = time.time(); s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, **k, initial_prompt='A conversation with assistants called ' + names + '.'); text = ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8); waiting[0] = None; return text
+    waiting[0] = time.time(); s, _ = model.transcribe(a, language='en', beam_size=1, without_timestamps=True, condition_on_previous_text=False, **k, initial_prompt='A conversation with assistants called ' + names + '.' + expect); text = ' '.join(x.text.strip() for x in s if x.no_speech_prob < .8); waiting[0] = None; return text
 hear(np.zeros(R, np.float32))
+# Any loud sound could be speech, so a voice detector that comes with the recognizer has the last word: a door, keys or a cough must not silence an assistant. It takes about a millisecond.
+# heard: the newest 0.64 s, or less after a pause, so that what was said before it doesn't count again. Without the detector (older versions of the library), loudness alone decides, as before.
+heard = collections.deque(maxlen=32)
+try:
+    from faster_whisper.vad import get_vad_model
+    detect = get_vad_model(); detect(np.zeros(N * 32, np.float32))
+    def speech(): a = np.concatenate(heard); return int((np.asarray(detect(np.pad(a, (N * 32 - len(a), 0)))) > .7).sum()) >= 5 # at least 0.16 s of voice
+except Exception: speech = lambda: True
 
 def microphone():
     w = C.WinDLL('winmm')
@@ -70,7 +79,9 @@ def work():
         while not jobs.empty(): job = jobs.get() or job # only the newest line matters. None: there is a piece
         if job:
             v, frames, cut = job
-            if not cut: more = dict(text=understand(frames))
+            if not cut:
+                more = dict(text=understand(frames)) # second: a short line that ends in "microphone" may be an order to mute it, whose first word is easily misheard. So it is looked at again, expecting that order
+                if len(more['text'].split()) <= 6 and re.search(r'microphones?\W*$', more['text'], re.I): more['second'] = hear(np.concatenate(frames), expect=' Mute microphone. Unmute microphone.')
             else: # understood apart, so that the two sides of the gap can't make up a sentence. With few words at the end, a cut one could be among them: then a second, shorter look has to agree
                 end = understand(frames[HEAD:]); more = dict(text=(understand(frames[:HEAD]) + ' ... ' + end).strip(' .'), ends=[end] + ([understand(frames[-1000:])] if len(end.split()) <= 12 else []))
             say(only=v, ev='words', **more)
@@ -78,7 +89,7 @@ def work():
         if pieces and jobs.empty(): jobs.put(None)
 threading.Thread(target=recognize, daemon=True).start()
 def piece(frames): global k; pieces.append((lines, k, list(frames))); k += 1; jobs.put(None)
-lines = k = grown = 0; before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; recent = collections.deque(maxlen=250) # a second of lead-in keeps a short name before a pause
+lines = k = grown = 0; before = collections.deque(maxlen=50); line = []; talking = asked = False; loud = still = 0; cold = 99; recent = collections.deque(maxlen=250) # a second of lead-in keeps a short name before a pause
 listening = False; zeros = 0 # None once there was any sound
 for f in practice() if args.file else microphone():
     if not listening: listening = True; say(ev='ready') # only now is it sure that the microphone works
@@ -88,11 +99,13 @@ for f in practice() if args.file else microphone():
             if zeros >= 500: say(ev='sound')
             zeros = None
         if zeros == 500: say(ev='silent')
-    v = float(np.sqrt((f ** 2).mean())); recent.append(v); hot = v > max(.01, 3 * float(np.percentile(recent, 10))) # a steady noise, such as a fan, stops counting as speech within seconds
+    v = float(np.sqrt((f ** 2).mean())); recent.append(v); heard.append(f); hot = v > max(.01, 3 * float(np.percentile(recent, 10))) # a steady noise, such as a fan, stops counting as speech within seconds
     if waiting[0] and time.time() - waiting[0] > args.limit: print('the recognizer took too long', file=sys.stderr, flush=True); os._exit(4)
     if not talking:
-        before.append(f); loud = loud + 1 if hot else 0
-        if loud >= 4: talking = True; asked = False; still = 0; line = list(before); before.clear(); lines += 1; k = grown = 0; say(True, ev='start')
+        before.append(f); loud = loud + 1 if hot else 0; cold = 0 if loud >= 4 else cold + 1
+        if cold < 15: # it was loud less than 0.3 s ago
+            if not speech(): continue
+            talking = True; asked = False; still = 0; line = list(before); before.clear(); lines += 1; k = grown = 0; say(True, ev='start')
         continue
     line.append(f)
     if len(line) > LONG: # keep the first 10 s, where the name is, and the last 40 s. Otherwise, after minutes without a pause, understanding the line takes too long
@@ -100,6 +113,6 @@ for f in practice() if args.file else microphone():
         elif grown % 250 == 0: piece(line[-750:])
         grown += 1; del line[HEAD]
     still = 0 if hot else still + 1
-    if hot and asked and still == 0: asked = False; say(True, ev='again')
-    if still * 20 >= args.quiet and not asked: asked = True; jobs.put((turn[0], list(line), grown > 0))
-    if still * 20 >= 1500: talking = False; loud = 0; before.clear() # the line is over
+    if hot and asked and speech(): asked = False; say(True, ev='again')
+    if still * 20 >= args.quiet and not asked: asked = True; heard.clear(); jobs.put((turn[0], list(line), grown > 0))
+    if still * 20 >= 1500: talking = False; loud = 0; cold = 99; heard.clear(); before.clear() # the line is over

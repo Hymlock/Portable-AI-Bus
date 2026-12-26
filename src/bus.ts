@@ -624,6 +624,11 @@ export class WorkspaceBus {
     if (await this.serverRunsElsewhere(root)) {
       throw new Error('The server of this bus still runs in another window or program. End it there first. Nothing was deleted.');
     }
+    // The microphone helper of joint voice may start when the user signs in. That entry must not outlive its bus.
+    if (process.platform === 'win32' && await this.exists(path.join(paths.busDir, 'joint-voice.json'))) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      await require(path.join(this.context.extensionUri.fsPath, 'bin', 'joint-voice.js')).signIn('forget', { root }).catch(() => undefined);
+    }
     if (ownership?.suspendedFiles) {
       const restoreFiles = this.trustedOwnedFiles(ownership.managedFiles, ownership.suspendedFiles);
       await this.restoreSuspendedOverlay(root, restoreFiles);

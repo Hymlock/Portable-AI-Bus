@@ -31,3 +31,18 @@ test('when the helper ends, no waiting question goes out any more', async () => 
 test('an answer that is too late, or to another question, does not count', async () => {
   const late = switchThat(Infinity); let r = ''; late.q.later = () => 0; late.q.ask('open A').then(() => r = 'taken', () => r = 'refused'); await late.c.to(3300); late.q.answer('open A ok'); await null; await null; assert.equal(r, 'refused'); assert.equal(late.log.length, 1); // the timer itself is late here
   const other = switchThat(Infinity); r = ''; other.q.ask('silence A').then(() => r = 'taken', () => r = 'refused'); other.q.answer('silence AB ok'); await null; await null; assert.equal(r, 'refused'); assert.equal(other.log[0][0], 'broken'); });
+
+// Added: one step is 0.2 s. [steps, the one whose turn it is, the one who has had its turn]
+import { Added } from '../../bin/joint-voice/helper/turns.mjs';
+const heard = (...spec) => { const a = new Added(), out = []; let was = null; let k = 0; for (const [n, on, had] of spec) for (let i = 0; i < n; i++) { k++; const now = a.tick(!!on, { claude: !!had }).join('+') || '-'; if (now !== was) out.push([was = now, +(k * .2).toFixed(1)]); } return out; };
+test('the first adds two more answers before the next one begins: both are heard, then the next one has the floor alone', () => assert.deepEqual(heard([10, 0, 0], [30, 0, 1], [15, 0, 0], [20, 0, 1], [10, 0, 0], [20, 1, 0]), [['-', .2], ['claude', .8], ['-', 17.2]]));
+test('what the first still adds never takes the turn away: once the next one speaks, it is heard alone, also over the first', () => assert.deepEqual(heard([10, 0, 0], [20, 1, 1], [5, 0, 1], [10, 1, 1]), [['-', .2], ['claude', .8], ['-', 2.2]]));
+test('after the next one has finished, the first may add something, but is never opened in the middle of a sentence', () => { assert.deepEqual(heard([20, 1, 0], [30, 0, 0]), [['-', .2], ['claude', 5.6]]); assert.deepEqual(heard([20, 1, 1], [30, 0, 1], [10, 0, 0]), [['-', .2], ['claude', 10.8]]); });
+test('a short sound, such as a notification, is not an answer: the first goes on at once', () => assert.deepEqual(heard([10, 0, 1], [10, 0, 0], [5, 0, 1], [1, 1, 1], [10, 0, 1]), [['-', .2], ['claude', 2.8], ['-', 5.2], ['claude', 5.4]]));
+
+// A few words first, the real answer later. [steps, first, next], with 3 s of quiet and 10 s after a short answer
+const patient = (...spec) => { const h = new Handover(); h.reset(3000, 10000); let k = 0; for (const [n, f, x] of spec) for (let i = 0; i < n; i++) { k++; const r = h.tick(!!f, !!x); if (r) return [r, +(k * .2).toFixed(1)]; } return null; };
+test('"Let me check" does not pass the turn: the next one\'s quick reply stays silenced, and it comes after the real answer', () => { assert.deepEqual(patient([6, 1, 0], [4, 0, 0], [8, 0, 1], [18, 0, 0], [60, 1, 0], [30, 0, 0]), ['the first finished', 22.2]); });
+test('no real answer comes: the next one has its turn after 10 s. After a longer answer it is 3 s, and it may begin a little sooner', () => { assert.deepEqual(patient([6, 1, 0], [90, 0, 0]), ['the first finished', 11.2]); assert.deepEqual(patient([15, 1, 0], [90, 0, 0]), ['the first finished', 6]); assert.deepEqual(patient([15, 1, 0], [3, 0, 0], [30, 0, 1]), ['the next one has begun', 4]); });
+import { Lost } from '../../bin/joint-voice/helper/turns.mjs';
+test('an answer that nobody could hear is reported once, a short sound and an audible one are not', () => { const l = new Lost(), run = (n, s, x) => Array.from({ length: n }, () => l.tick(s, x)).filter(Boolean).length; assert.equal(run(4, true, true), 0); assert.equal(run(50, false, true), 0); assert.equal(run(50, true, true), 1); l.reset(); assert.equal(run(5, true, true), 1); });

@@ -28,6 +28,13 @@ function fixture(t) {
     ['bin/joint-voice/helper/end.ps1', 'joint-voice/helper/end.ps1'],
     ['bin/joint-voice/helper/gate.ps1', 'joint-voice/helper/gate.ps1'],
     ['bin/joint-voice/helper/limits.mjs', 'joint-voice/helper/limits.mjs'],
+    ['bin/joint-voice/helper/pass.ps1', 'joint-voice/helper/pass.ps1'],
+    ['bin/joint-voice/helper/Pass.cs', 'joint-voice/helper/Pass.cs'],
+    ['bin/joint-voice/helper/PassFiles.cs', 'joint-voice/helper/PassFiles.cs'],
+    ['bin/joint-voice/helper/Setup.cs', 'joint-voice/helper/Setup.cs'],
+    ['bin/joint-voice/helper/microphone.ps1', 'joint-voice/helper/microphone.ps1'],
+    ['bin/joint-voice/vbcable/README.txt', 'joint-voice/vbcable/README.txt'],
+    ['bin/joint-voice/vbcable/VBCABLE_Driver_Pack46.zip', 'joint-voice/vbcable/VBCABLE_Driver_Pack46.zip'],
     ['bin/joint-voice/helper/switch.mjs', 'joint-voice/helper/switch.mjs'],
     ['bin/joint-voice/helper/turns.mjs', 'joint-voice/helper/turns.mjs'],
     ['bin/joint-voice/relay/chime.py', 'joint-voice/relay/chime.py'],
@@ -150,7 +157,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(manifest.commit, f.head);
   assert.match(manifest.commit, /^[0-9a-f]{40}$/);
   assert.equal(manifest.dirty, false);
-  assert.equal(Object.keys(manifest.files).length, 41);
+  assert.equal(Object.keys(manifest.files).length, 48);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.ok(manifest.files['foreign-text.js']);
   assert.equal(Object.keys(manifest.scripts).length, 9);

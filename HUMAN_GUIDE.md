@@ -207,6 +207,7 @@ These things should happen only after you have said yes, and an assistant should
 - making a new specialist, or giving one new notes to remember. A task for a specialist that you have already approved needs no new yes
 - turning credits and demerits on or off (your yes to the first hire turns both on, unless you have already made a choice)
 - letting an assistant start joint voice
+- installing VB-CABLE for the spoken mute, and letting its helper start with Windows
 - letting assistants run a new command through the bus
 - throwing away unread messages in bulk
 
@@ -354,6 +355,10 @@ On a Mac or on Linux you can still talk with one voice assistant at a time: mute
 With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. We strongly recommend headphones: through speakers, the microphone can take the assistants' voices for yours, and then the wrong one may answer, or joint voice never goes quiet. We haven't tested it with speakers. If you use a screen reader, wear headphones, because the microphone can take its voice for yours too.
 
 **Example:** You say "Activate joint voice" and hear a sound twice. You ask, "Claude, what is left to do?" and only Claude is heard. You say "Stop", and everyone is silent until you speak again. You say "End joint voice", and the normal sound comes back. If you can't hear the sounds, ask your assistant: "Is joint voice on?"
+
+You can also say "mute microphone" and "unmute microphone", if you want that. It needs a virtual microphone. Your assistant asks once, looks for one that you already have, and otherwise offers VB-CABLE, which comes with the bus and is installed only after your yes. VB-CABLE is made by VB-Audio ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. If you don't use joint voice, none of this is installed or started.
+
+**Example:** You say "Mute microphone" and hear a tone. You talk with someone in the room, and the assistants hear nothing. You say "Unmute microphone", hear another tone, and go on. If you hear no tone, say it again. Joint voice itself still listens on your PC while the microphone is muted, because it has to hear the second phrase.
 
 It stays on for as long as you use it. It ends by itself after an hour in which you haven't named an assistant and none has answered, with a sound two minutes before. A television that an assistant answers can keep it on. It is off only when you have heard the end sound.
 

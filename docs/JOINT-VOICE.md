@@ -17,6 +17,7 @@ It is optional and **off by default**. It never starts by itself.
 - Each assistant's voice call open in its own program. Two assistants in one program can't be
   silenced separately.
 - Python with `faster-whisper`, and a speech model on the PC. The Windows setup program can install both: tick "Joint voice" and "Small English speech model". The bus itself, without setup, installs neither.
+- Only if you want to mute the microphone by voice: a virtual microphone, see [below](#mute-the-microphone-by-voice). Everything else works without one.
 - Headphones are strongly recommended, but not required. Through speakers, the microphone can pick up the
   assistants' voices and take them for yours. That can wake the wrong assistant, or keep joint voice from ever going
   quiet. We haven't tested it with speakers.
@@ -39,6 +40,7 @@ It understands English only. You need Python 3.9 or newer and Node.js 22 or newe
 4. Name the seat that may turn it on, see below. It must be an assistant that can run commands.
 5. Start the bus. Open every assistant's voice call, and let each one say something.
 6. Say "Activate joint voice" to that seat, or write it. A sound plays twice when it is on.
+   The first time, your assistant also asks whether you want to say "mute microphone". You can say no, or do it later.
 7. With `rules` set, ask the seat for `joint-voice.status` until every assistant has confirmed them.
 8. Try it: a question to each one by name, one without a name, one to two of them, and one where you interrupt.
 9. Say "End joint voice" when you are done. It is off only when you have heard the end sound. If you don't hear it, say it again after a short pause, or ask any assistant on the bus to turn it off. Then check that you hear every assistant again. Hanging up doesn't end it while the assistant's program stays open.
@@ -52,6 +54,8 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
 - `node`: the full path of `node.exe`
 - `models`: the full path of the folder you downloaded the speech model into, or of the model's own folder
 - `microphone`: the beginning of its name in Windows. Empty means the Windows standard microphone
+- `virtualMicrophone`: the playback side of the virtual microphone for the spoken mute, for example `CABLE Input (VB-Audio Virtual Cable)`. The guided steps fill it in. Empty means not decided yet, and `false` means not wanted
+- `switchMicrophone` on an assistant, for the spoken mute: `true` if its program changes the microphone during a call, `"next call"` if only when a call starts. The guided steps fill it in
 - `assistants`: at least two, each with its own `id`, `name`, `aliases` (single words in small letters) and `app` (the program's name without `.exe`)
 - `noName`: who answers, and in which order, when you name nobody. It holds the `id` of each, and so does `default`
 - `limits`: `quietMinutes` (it ends when you haven't named an assistant and none has answered for this long; 60 unless you change it), `warnMinutes`
@@ -66,6 +70,9 @@ in. Without that file, `on` refuses. The file is private to your workspace; don'
   "onTurn": { "command": ["FULL PATH OF node.exe", "PROJECT/.ai-bus/bin/worker-client.js", "send", "--root", "PROJECT", "--seat", "claude", "--to", "codex-voice", "--preserve-baton", "--subject", "VOICE TURN {turn}, {time}", "--body", "It is your turn now."] }
   ```
 
+- `onMute` on an assistant, optional: a fixed command like `onTurn`, run each time the spoken mute goes on or off, so that the assistant knows why it hears nothing. `{mute}` becomes
+  "microphone muted since 15:10:16" or "microphone on again since 15:10:32"
+- `sounds`, optional: your own sound files for `on`, `warn`, `off`, `mute` and `unmute`, and the `speaker` to play them on. Empty means the standard ones
 - `rules` on an assistant, optional: `{ "from": "claude", "to": "codex-voice" }`, two seats of this bus. Give the voice call its own seat: a background
   worker with the same seat would take its mail, and the rules aren't sent then. Each time joint voice is
   turned on, the bus mails that assistant how to behave on the call, because a new call starts without knowing it.
@@ -128,23 +135,101 @@ Rules for seats:
 - Report what the command printed. Don't say it is on or off before that.
 - If the owner says that joint voice went off by itself, run `status` and read out the reason.
 
+## Mute the microphone by voice
+
+This is optional, and joint voice works without it. With it you can say:
+
+| You say | What happens |
+| --- | --- |
+| "Mute microphone" | The assistants get silence instead of your microphone. A tone plays when it has taken effect. |
+| "Unmute microphone" | They hear you again. Another tone plays. |
+
+Say the phrase on its own, in English. An assistant's name before it, "please", and "the", "my" or "your" are fine, as in "Claude, please mute my microphone".
+If you hear no tone, it hasn't taken effect: say it again. It works only while joint voice is on, and nothing but your "unmute
+microphone" switches the microphone on again during that time. Ending joint voice, for whatever reason, also ends the mute. You can also ask an assistant in writing
+to unmute. It then runs `node .ai-bus/bin/joint-voice/helper/bridge.mjs unmute`.
+
+While it is muted, joint voice itself still listens on your PC, because it has to hear "unmute microphone" and "End joint voice".
+The mute covers the assistants in your settings. Other programs that use your real microphone still hear you.
+
+### How it works
+
+Each assistant's program listens to a virtual microphone, and a small helper passes your real microphone on to it. When you mute,
+the helper passes on silence. It doesn't record: the sound only goes through memory and is never saved or sent anywhere else.
+While the helper passes your microphone on, any other program that listens to that virtual microphone hears you too.
+
+### Setting it up
+
+You need a virtual microphone. When you turn on joint voice for the first time, your assistant asks once whether you want this.
+If you say no, nothing is installed or started, and it isn't offered again. If you say yes, it goes through these steps with you:
+
+1. **Look.** It looks for a virtual microphone that you already have, and asks whether joint voice may use it.
+2. **Try.** It plays a short tone into that one and checks that it comes out again. You don't hear the tone. If the virtual microphone is in use, it asks you to close
+   that program first. It doesn't change the volume of a device that you already had.
+3. **Or install VB-CABLE,** if you have none or don't want to use it. The package comes with the bus, but nothing installs it until you agree. Windows then asks you
+   as well, and only you can press Yes. VB-Audio recommends a restart of Windows afterwards.
+4. **Start the calls again.** In each assistant's own microphone list, choose what Windows uses, for example "Same as system".
+   Turn joint voice off and on once, then start each voice call again. ChatGPT changes its microphone during a call. Claude changes it only when a call starts.
+5. **Choose whether the helper starts with Windows,** see below.
+
+The commands behind these steps, for your assistant:
+
+```bash
+node .ai-bus/bin/joint-voice.js microphone look
+node .ai-bus/bin/joint-voice.js microphone use "NAME"
+node .ai-bus/bin/joint-voice.js microphone install
+node .ai-bus/bin/joint-voice.js microphone without
+```
+
+`install` alone only says what it would do. It installs after your yes, with `--yes`. `without` turns the spoken mute off again and stops offering it.
+
+### Start the microphone helper with Windows
+
+Some assistants take the virtual microphone only when their voice call starts, so the helper has to be there before the call.
+
+- **On:** the helper starts when you sign in to Windows. Until you turn on joint voice, it only passes your microphone on
+  during calls. It doesn't listen for words, record or mute.
+- **Off:** nothing starts with Windows. After a restart, you may have to end a voice call and start it again before "mute microphone"
+  works in it.
+
+It is off until you choose. If you used the setup program, you can change it in its small window, which shows the choice only for a project with the spoken mute. Or tell your
+assistant, which runs `node .ai-bus/bin/joint-voice.js sign-in on`, `off` or `status`. Removing the bus from the project also removes this entry.
+
+### VB-CABLE
+
+VB-CABLE is a virtual microphone made by VB-Audio, not by us: [www.vb-cable.com](https://www.vb-cable.com).
+**VB-CABLE is a donationware, all participations are welcome.** If it's useful to you, please support VB-Audio there.
+
+- It is optional. The bus carries VB-Audio's basic package unchanged, in `.ai-bus/bin/joint-voice/vbcable`, with its licence inside.
+- **Companies and other organisations** need licences from VB-Audio if their users can't see or support VB-CABLE. Read
+  [VB-Audio's licence page](https://vb-audio.com/Services/licensing.htm) before you use it there or pass it on.
+- **To remove it:** first tell your assistant that you don't want the spoken mute any more, so that it runs `microphone without`, and end the voice calls. Then open Windows Settings, Apps,
+  remove "VBCABLE, The Virtual Audio Cable", and restart. Removing the bus doesn't remove VB-CABLE.
+- Afterwards, check your standard speaker and microphone under Settings, System, Sound.
+
 ## Who is heard
 
 - You start speaking: every assistant is silenced.
 - You name one: only that one is heard.
 - You name nobody: they are heard one after the other, in the `noName` order.
-- You say "stop": nobody is heard until you speak again.
+- Several answer in turn: the first can speak more than once. It is still heard after the turn has passed on, until the next one begins to speak. Then only that one is heard. When it has finished, the one before it can add something.
+- The first says only a few words, such as "Let me check": the next one waits up to 10 seconds for the real answer. `shortAnswerWaitSeconds` sets this for each assistant.
+- An assistant goes on speaking while another one has the floor: it is not heard, and the log says so, so that it can say it again. The sound itself is not kept.
+- Only speech silences the assistants, not a door or a keyboard. A voice from a TV still counts as speech.
+- "Error monitor on" and "error monitor off" set `monitor` in `status.json`. The helper itself reports nothing aloud.
+- You say "stop": nobody is heard, whatever you say, until you say a name again. Your words still reach the assistants, and joint voice stays on.
 
 A television that an assistant answers can keep it on, also after you have left.
 
-An assistant that can check its mail should wait for the note that the one before has finished,
+An assistant that answers after another one should wait for its turn,
 because whatever it says while silenced is lost.
 
 ## Privacy and limits
 
 - While it is on, a program on this PC listens to the microphone and turns all speech in the room into text, to find
   names and the stop phrase. It saves and sends neither the sound nor the text. When it is off, it doesn't listen.
-- The assistants' own calls go on as usual: each company hears you, whoever's turn it is.
+- The assistants' own calls go on as usual: each company hears you, whoever's turn it is, unless you have muted the microphone by voice.
+- With the spoken mute, a helper passes your microphone on to the assistants' programs. It saves no sound and sends none over the internet. It can go on doing this for a running call after joint voice has ended, so that the call doesn't lose your voice.
 - With `rules` set, the assistants are asked to write down their spoken answers as bus messages, and an answer can repeat what you
   said. Other assistants read these messages, so their companies get them too. They stay in `.ai-bus`, archive included, until you delete them.
 - A small log with times, turns, the assistants' names and errors stays in the folder `.portable-ai-bus/joint-voice` in

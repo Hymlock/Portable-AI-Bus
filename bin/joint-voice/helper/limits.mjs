@@ -54,3 +54,23 @@ export function whenEnded(p, done, pass = () => {}) {
   let said = '', over = false; const finish = () => { if (!over) { over = true; done(because(said)); } };
   p.stderr.on('data', d => { pass(d); said = (said + d).slice(-4000); }); p.once('error', () => { said += 'could not be started'; finish(); }); p.once('close', finish); p.once('exit', () => setTimeout(finish, 1000).unref());
 }
+
+// "Error monitor on" and "error monitor off", also with a name first or as "turn on the error monitor". Gives true, false, or null when the line says something else.
+// The recognizer also hears "error" as "air" or "arrow".
+export function monitorPhrase(text, assistants = []) {
+  let t = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const names = assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(x => x.toLowerCase()); const first = t.split(' ')[0]; if (names.includes(first)) t = t.slice(first.length).trim();
+  const m = /^(?:please )?(?:(?:turn|switch) (?:(on|off) )?)?(?:the )?(?:error|errors|air|arrow) monitor(?:ing)?(?: (on|off))?(?: please)?$/.exec(t);
+  return m && !m[1] !== !m[2] ? (m[1] ?? m[2]) === 'on' : null;
+}
+
+// "Mute microphone" and "unmute microphone", also with a name first. Gives 'off' or 'on' for the microphones, or null.
+// second: what the recognizer understood when it was told to expect these words (see ear.py). That alone is not enough, because then it also hears them in "move the microphone". The first try has to sound like it: "we use the microphone", "I need microphone".
+// Only a clear "unmute" switches them on. "Mute microphone" while they are off does nothing: whoever says it twice wants to be sure that nobody hears them.
+export function mutePhrase(text, assistants = [], muted = false, second = '') {
+  const names = assistants.flatMap(a => [a.name, ...(a.aliases ?? [])]).map(x => x.toLowerCase());
+  const plain = t => { t = t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); if (names.includes(t.split(' ')[0])) t = t.slice(t.split(' ')[0].length).trim(); return t; };
+  const order = t => { const m = /^(?:please )?(un ?|on )?mute (?:the |my |your )?(?:microphones?|mic|mike)(?: please)?$/.exec(t); return m && (m[1] ? 'on' : 'off'); };
+  const first = plain(text), alike = !/\?\s*$/.test(text) && /^(?:\p{L}+ ){1,4}microphones?$/u.test(first) && /\b(?:un|on)?(?:mute|use|used|uses|mused|muse|unused|unuse|need|needs|he s|please)\b/.test(first);
+  const got = order(first) ?? (alike ? order(plain(second ?? '')) : null); return got === (muted ? 'on' : 'off') ? got : null;
+}

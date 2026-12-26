@@ -89,6 +89,18 @@ proves transfer integrity, nothing more.
 > materials and a licence allowlist, preserve required notices, and treat every port, CommonLib
 > and SKSE component separately.
 
+## VB-CABLE
+
+`bin/joint-voice/vbcable/VBCABLE_Driver_Pack46.zip` is the basic VB-CABLE package of VB-Audio (Vincent Burel), unchanged, from [www.vb-cable.com](https://www.vb-cable.com).
+SHA-256: `bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90`. It is not covered by this repository's MIT licence.
+
+VB-CABLE is a donationware, all participations are welcome.
+
+[VB-Audio's licence page](https://vb-audio.com/Services/licensing.htm), read on 26 December 2026, allows passing the package on as it is together with an application, and installing it from
+an application's own installer, as long as users can tell that it is VB-Audio's and can donate. The bus therefore names VB-Audio and the address before it installs anything, installs only after the user's yes,
+and leaves VB-Audio's own entry in the list of Windows apps. VB-CABLE A+B and C+D may not be passed on, and aren't here.
+Companies and other organisations whose users can't see or support VB-CABLE need licences from VB-Audio.
+
 ## Language Model worker boundary
 
 The optional LM worker is an **explicit, user-started**, turn-bounded client of `vscode.lm`. It is not a background autonomous agent. Portable AI Bus does not implement unsupported silent `sendRequest` loops against chat UIs (Kilo, Codex, Claude Code, etc.).

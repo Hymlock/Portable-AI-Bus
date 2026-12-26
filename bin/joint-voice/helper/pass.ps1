@@ -1,0 +1,9 @@
+# Runs the passing-on of the microphone (see Pass.cs and PassFiles.cs), without a window. Joint voice starts it and it goes off with joint voice, except while a program would hear nothing without it.
+#   pass.ps1 -To <speaker side of the virtual microphone> -Folder <folder> [-From <microphone>] [-Apps <a,b>] [-Switch <a>] [-Keep <b>]     device names as Windows shows them, or how they begin. Without -From: Windows' own default
+#   -Apps: the assistants' programs. -Switch: those of them that follow Windows' own choice of microphone per app; they are set to the virtual one and back again. -Keep: those that take it only when a call starts; they keep the virtual one until Windows shuts down
+# Files in the folder: "microphone-for" names the joint voice it runs for (its process id). "microphone-muted" means muted. "microphone-state" says what is passed on now: "on", "muted", "waiting" or "failed", the process id, the time, and which of the programs still record from another microphone. "microphone-release" gives all of them their own microphone back and ends this.
+param([Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Folder, [string]$From = '', [string]$Apps = '', [string]$Switch = '', [string]$Keep = '')
+$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+$one = New-Object Threading.Mutex($false, 'Local\joint-voice-pass'); try { if (-not $one.WaitOne(0)) { 'already running'; exit } } catch [Threading.AbandonedMutexException] {} # its owner was killed, and it is ours now
+Add-Type -Path (Join-Path $PSScriptRoot 'Pass.cs'), (Join-Path $PSScriptRoot 'PassFiles.cs') -ReferencedAssemblies System
+exit [PassFiles]::Go($From, $To, $Folder, [string[]]@($Apps -split ',' | Where-Object { $_ }), [string[]]@($Switch -split ',' | Where-Object { $_ }), [string[]]@($Keep -split ',' | Where-Object { $_ }))

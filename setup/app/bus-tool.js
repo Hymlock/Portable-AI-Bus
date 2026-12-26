@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // What the setup window does with the bus of one project. It runs in the user's own Node.js, prints one line of JSON and ends.
-//   node bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop> --root "<project>" [--console seat] [--brains a,b|none] [--to folder]
+//   node bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop|microphone> --root "<project>" [--console seat] [--brains a,b|none] [--to folder] [--set on|off]
 // Adding, updating and removing is the VS Code extension's own code, so both ways do the same and own the same files.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -121,6 +121,15 @@ async function main() {
     case 'pause': mustHave(); mailbox(root, 'halt', '--reason', 'Paused in the setup window', '--force'); return say(status(root));
     case 'resume': mustHave(); mailbox(root, 'resume'); return say(status(root));
     case 'stop': if (has) stop(); return say(status(root));
+    // Only for a project that has the spoken mute. "text" says what on or off means.
+    case 'microphone': {
+      let name = '';
+      try { name = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'joint-voice.json'), 'utf8').replace(/^\uFEFF/, '')).virtualMicrophone || ''; } catch { /* no joint voice here */ }
+      if (!has || !String(name).trim()) return say({ uses: false });
+      const answer = await require(path.join(BUS, 'bin', 'joint-voice.js')).signIn(option('--set') ?? 'status', { root });
+      if (answer.code) throw new Error(answer.text);
+      return say({ uses: true, on: answer.text.startsWith('On'), text: answer.text });
+    }
     case 'backup': mustHave(); return say({ backup: backup(root, option('--to')) });
     case 'remove': {
       if (!has) return say({ state: 'none' });
@@ -135,7 +144,7 @@ async function main() {
       for (const name of made) try { fs.rmdirSync(path.join(root, name)); } catch { /* it holds something, so it stays */ }
       return say({ state: 'none', backup: saved });
     }
-    default: throw new Error('usage: bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop> --root PROJECT');
+    default: throw new Error('usage: bus-tool.js <running|status|add|update|remove|backup|start|pause|resume|stop|microphone> --root PROJECT');
   }
 }
 main().catch((error) => { say({ error: String(error?.message ?? error) }); process.exitCode = 1; });

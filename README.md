@@ -4,7 +4,7 @@ Portable AI Bus lets different AI assistants work together on one project on you
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.13.1.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.14.0.
 
 **Ready to install?** On Windows, download the setup program from [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and see [how it works](#with-the-setup-program-windows). On a Mac or Linux, or to do it yourself, install it [with VS Code](#with-vs-code) or [without](#without-vs-code).
 
@@ -15,7 +15,7 @@ If you don't use a terminal, skip to [Install](#install).
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
 ```bash
-git clone --branch v0.13.1 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
+git clone --branch v0.14.0 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
 npm ci
 npm run compile
@@ -77,7 +77,7 @@ Setup then leads you through it, and you make the choices and accept the license
 
 **To do it yourself:**
 
-1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.13.1.exe`. Ask your assistant to compare the file's SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.13.1.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
+1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.14.0.exe`. Ask your assistant to compare the file's SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.14.0.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
 2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install. If unsure, choose just one assistant. You can add more later.
 3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
 
@@ -416,6 +416,8 @@ It is off until the owner writes its settings and names the one assistant that m
 
 When it starts, the bus sends the rules of the call to each assistant that the settings name for this, and `status` shows whether that assistant has confirmed them. It can't wake an assistant that isn't reading its mail, so you may have to tell that one to check.
 
+You can also say "mute microphone" and "unmute microphone", if you want that. It needs a virtual microphone. Your assistant asks once, looks for one that you already have, and otherwise offers VB-CABLE, which comes with the bus and is installed only after your yes. VB-CABLE is made by VB-Audio ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. If you don't use joint voice, none of this is installed or started. See [mute the microphone by voice](docs/JOINT-VOICE.md#mute-the-microphone-by-voice).
+
 It needs Python with `faster-whisper` and a speech model already on the computer. Headphones are strongly recommended: through speakers, the microphone can pick up the assistants' voices and take them for yours, which can wake the wrong assistant or keep joint voice from ever going quiet. We haven't tested it with speakers. Two assistants that share one program can't be silenced separately. The bus turns your speech into text on your computer and doesn't save it. If you let the bus send the assistants their call rules, it asks them to post their spoken answers as bus messages; this depends on each assistant following the rules. Every assistant with an open call still hears you and handles your speech by its own company's rules, and an answer that you don't hear still uses up its allowance. See [joint voice](docs/JOINT-VOICE.md).
 
 ## Settings in VS Code
@@ -493,5 +495,5 @@ npm ci
 npm test
 ```
 
-Please report problems on this repository's Issues page. The license is [MIT](LICENSE).
+Please report problems on this repository's Issues page. The license is [MIT](LICENSE). VB-CABLE, in `bin/joint-voice/vbcable`, isn't part of it: it belongs to VB-Audio and has [its own licence](docs/PROVENANCE.md#vb-cable).
 

@@ -2,7 +2,7 @@
   python relay/chime.py [folder of the running helper] [part of a speaker's name, for tests]      on its own: a sound twice when the helper is on, another when it ends"""
 import sys, os, json, time, wave, tempfile, ctypes as C
 from ctypes import wintypes as W
-d = C.create_unicode_buffer(260); C.windll.kernel32.GetWindowsDirectoryW(d, 260); MEDIA = os.path.join(d.value, 'Media'); START, WARN, END = (os.path.join(MEDIA, f) for f in ('chimes.wav', 'Windows Exclamation.wav', 'Windows Hardware Remove.wav')); w = C.WinDLL('winmm')
+d = C.create_unicode_buffer(260); C.windll.kernel32.GetWindowsDirectoryW(d, 260); MEDIA = os.path.join(d.value, 'Media'); START, WARN, END, MUTED, UNMUTED = (os.path.join(MEDIA, f) for f in ('chimes.wav', 'Windows Exclamation.wav', 'Windows Hardware Remove.wav', 'Speech Off.wav', 'Speech On.wav')); w = C.WinDLL('winmm')
 class F(C.Structure): _pack_ = 1; _fields_ = [('t', W.WORD), ('c', W.WORD), ('r', W.DWORD), ('b', W.DWORD), ('a', W.WORD), ('bits', W.WORD), ('x', W.WORD)]
 class H(C.Structure): _fields_ = [('d', C.c_void_p), ('n', W.DWORD), ('rec', W.DWORD), ('u', C.c_void_p), ('f', W.DWORD), ('l', W.DWORD), ('nx', C.c_void_p), ('rs', C.c_void_p)]
 class O(C.Structure): _fields_ = [('m', W.WORD), ('p', W.WORD), ('v', W.UINT), ('name', C.c_wchar * 32), ('fm', W.DWORD), ('ch', W.WORD), ('r', W.WORD), ('s', W.DWORD)]

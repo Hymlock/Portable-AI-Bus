@@ -19,15 +19,15 @@ npm run check:release
 npm run package
 ```
 
-This makes `portable-ai-bus-0.13.1.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
+This makes `portable-ai-bus-0.14.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.13.1.vsix
+sha256sum portable-ai-bus-0.14.0.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.13.1.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.13.1.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.14.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.14.0.vsix`.
 
 ## Install
 
@@ -36,7 +36,7 @@ In PowerShell: `Get-FileHash portable-ai-bus-0.13.1.vsix`. On a Mac: `shasum -a 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.13.1.vsix
+code --install-extension portable-ai-bus-0.14.0.vsix
 ```
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
@@ -78,7 +78,7 @@ Files in the bus's folder that you changed are moved to "Kept files" in that fol
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.13.1.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.14.0.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 
@@ -163,6 +163,8 @@ This deletes saved work and can't be undone. If you may need the messages or the
 | Instruction and `docs/ai-*.md` files that the bus made and nobody has changed since | Those that you changed, and all files that were there before |
 | The bus's own lines in `.git/info/exclude`, except the one for a kit that stays | Your project's files and Git history |
 
+If you installed VB-CABLE for the spoken mute, it stays too. Remove it in Windows under Settings, Apps, "VBCABLE, The Virtual Audio Cable", then restart. The entry that starts the microphone helper with Windows is removed with the bus.
+
 If you used joint voice, its small log stays in the folder `.portable-ai-bus/joint-voice` in your user folder. You can delete that folder.
 
 The command stops only a server that this VS Code window started. It doesn't end background workers, so do that first.
@@ -186,7 +188,7 @@ You need Windows, an unpacked copy of [Electron](https://github.com/electron/ele
 node setup/build.cjs --electron path/to/electron --makensis path/to/makensis.exe --out path/to/an/empty/folder
 ```
 
-It makes `Portable-AI-Bus-Setup-0.13.1.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
+It makes `Portable-AI-Bus-Setup-0.14.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
 
 ## Release folder with the Skyrim kit
 
@@ -199,7 +201,7 @@ npm run distribution -- --devkit-root path/to/SKSEDevKit --out path/to/new-folde
 
 The first line only counts files and bytes. The second copies the kit to `devkit`, builds the `.vsix` and writes `manifest.json` with the size and SHA-256 of every file. The new folder must be empty or not exist yet. `--vsix PATH` copies a finished file instead and doesn't test it, so use exactly the one that you tested. Links that lead out of the kit are refused.
 
-The tool doesn't check licenses, and it doesn't add missing tools. Pass on only what you are allowed to.
+The tool doesn't check licenses, and it doesn't add missing tools. Pass on only what you are allowed to. The bus also carries VB-CABLE. If you pass it on, keep the package unchanged and keep the credit, see [provenance](PROVENANCE.md#vb-cable).
 
 ## Build Skyrim plugins
 

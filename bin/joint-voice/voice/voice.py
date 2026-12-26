@@ -20,7 +20,7 @@ def settings():
     except FileNotFoundError: raise No('there is no settings file yet')
     except (ValueError, KeyError, TypeError) as x: raise No(f'the settings file has a mistake ({type(x).__name__})')
     if not A or not all(isinstance(v, str) and PLAIN.fullmatch(v) for n in names for v in n): raise No('a name, id or app in the settings is not plain text')
-    for p in [c.get('node'), c.get('python')] + [a.get('onTurn', c.get('onTurn') or {}).get('command', [None])[0] for a in A]:
+    for p in [c.get('node'), c.get('python')] + [a.get('onTurn', c.get('onTurn') or {}).get('command', [None])[0] for a in A] + [a['onMute']['command'][0] for a in A if a.get('onMute')]:
         if p is not None and not (os.path.isabs(p) and p.lower().endswith('.exe') and os.path.isfile(p)): raise No('a program in the settings is not the full path of an .exe file')
     if not c.get('node'): raise No('the settings do not say where node.exe is')
     return c
@@ -199,15 +199,17 @@ def run(c):
         h = start(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace'); turn = 0; notes = Notes()
         def drain():
             for l in iter(lambda: h.stdout.readline(4000), ''): said.append(l.strip()); print(l.strip(), file=log)
-        r = threading.Thread(target=drain, daemon=True); r.start(); started = False; warned = None
+        r = threading.Thread(target=drain, daemon=True); r.start(); started = False; warned = None; mute = {}
         while h.poll() is None:
             x = chime.state(STATUS)
             if isinstance(x, dict) and x.get('pid') == h.pid:
                 if x.get('until') and not started: started = True; note('on'); write(answer(args.id), 'on', 'Joint voice is on.' + opened + later); play('on', chime.START, 2)
                 if (x.get('passed') or {}).get('n', 0) > turn: turn = x['passed']['n']; pass_on(c, x['passed'], note, notes)
                 if x.get('warned') and x['warned'] != warned: warned = x['warned']; note('warning'); play('warn', chime.WARN)
+                if (x.get('mute') or {}).get('n', 0) > mute.get('n', 0): mute = x['mute']; play('mute', chime.MUTED) if mute['muted'] else play('unmute', chime.UNMUTED); tell_mute(c, mute, note, notes)
             if cancelled(): touch(STOP)
             time.sleep(.05)
+        if mute.get('muted'): [t.join(6) for t in tell_mute(c, dict(mute, muted=False, at=time.time() * 1000), note, notes)] # it ended with joint voice
         notes.end()
         r.join(2); why = next((m[1] for l in reversed(said) if (m := re.match(r'Stopped: (.+?)\. ', l + ' '))), 'it was turned off' if h.returncode == 0 else 'the helper stopped unexpectedly'); left = closed(); full = not left; note('off:', why, '|', left or 'all sound is back')
         if started: chime.play(s.get('off') or chime.END, 1, s.get('speaker'))
@@ -215,8 +217,12 @@ def run(c):
 def pass_on(c, p, note, notes): # one note for the next in line each time the one before has finished: a fixed program with its arguments, never through a shell
     name = p['to']; a = next((a for a in c['assistants'] if a['name'] == name), None); note('turn passed to', name); t = a and a.get('onTurn', c.get('onTurn'))
     if t: threading.Thread(target=send, args=(t, a, p['n'], note, notes, p['at'] / 1000, lambda: (read(STATUS) or {}).get('spoken') == p['spoken']), daemon=True).start()
-def send(t, a, turn, note, notes, at=None, current=lambda: True): # {turn} counts from 1 each time joint voice is turned on, and {time} is the time of day when the turn passed, so an old note can be told from a new one. Never tried twice: two notes could make it answer twice
-    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']).replace('{turn}', str(turn)).replace('{time}', time.strftime('%H:%M:%S', time.localtime(at))) for p in t['command']]
+def tell_mute(c, m, note, notes): # to every assistant with "onMute", as soon as the mute has really gone on or off
+    text = f"microphone {'muted' if m['muted'] else 'on again'} since {time.strftime('%H:%M:%S', time.localtime(m['at'] / 1000))}"; note(text); all = [threading.Thread(target=send, args=(a['onMute'], a, m.get('n', 0), note, notes, m['at'] / 1000), kwargs={'mute': text}, daemon=True) for a in c['assistants'] if a.get('onMute')]
+    for t in all: t.start()
+    return all
+def send(t, a, turn, note, notes, at=None, current=lambda: True, mute=''): # {turn} counts from 1 each time joint voice is turned on, and {time} is the time of day when the turn passed, so an old note can be told from a new one. Never tried twice: two notes could make it answer twice
+    cmd = [str(p).replace('{name}', a['name']).replace('{id}', a['id']).replace('{turn}', str(turn)).replace('{time}', time.strftime('%H:%M:%S', time.localtime(at))).replace('{mute}', mute) for p in t['command']]
     if args.practice and os.environ.get('JOINT_VOICE_TEST_NOTES') != '1': return note('practice, not sent:', json.dumps(cmd))
     if not current(): return note(f"note for {a['name']} not sent: the user has spoken since") # or it is ending, or that can't be told
     try: p = notes.start(cmd, t.get('folder'))

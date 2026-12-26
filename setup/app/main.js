@@ -139,6 +139,7 @@ function selectedOwnedTools(tools) {
   return tools;
 }
 function retained(kept) {
+  if(fs.existsSync(path.join(process.env.ProgramFiles || 'C:\\Program Files','VB','CABLE'))) kept.push('VB-CABLE by VB-Audio stays, if you have it. You can remove it in Windows under Settings, Apps: "VBCABLE, The Virtual Audio Cable"');
   if(fs.existsSync(backups())) kept.push('Backups from earlier updates stay in '+backups());
   const letter=path.join(app.getPath('documents'),'Portable AI Bus instructions.txt');
   if(fs.existsSync(letter)) kept.push('The text for your assistant stays in '+letter);
@@ -256,6 +257,8 @@ const ACTIONS = {
   }),
   pause: (root) => alone(() => busTool('pause', root)),
   resume: (root) => alone(() => busTool('resume', root)),
+  /** The start of joint voice's microphone helper at sign-in: "on", "off", or only look. */
+  microphone: (root, set) => { mustKnow(root); if (![undefined, 'on', 'off'].includes(set)) throw new Error('Choose on or off.'); return set ? alone(() => busTool('microphone', root, '--set', set)) : busTool('microphone', root); },
   addProject: (root) => alone(async () => { const answer = await busTool('add', root, '--to', backups()); remember(root); return answer; }),
   updateProject: (root) => alone(() => { mustKnow(root); return busTool('update', root, '--to', backups()); }),
   removeProject: (root, keep) => alone(async () => {
@@ -333,6 +336,8 @@ const ACTIONS = {
     files.checkRemoval(state.bus, app.isPackaged && sameFolder(home, path.dirname(process.execPath)) ? 'Setup/' : '');
     if (data && roots.some((root) => !seen.some((x) => sameFolder(x, root)))) throw new Error('Nothing was removed, because the bus was just started in another project. Look at the list again, then uninstall.');
     try {
+      // What the bus saved in a project may stay, but nothing of it may go on starting with Windows.
+      if (works) for (const root of roots) await busTool('microphone', root, '--set', 'forget').catch(() => kept.push(`The entry "Portable AI Bus microphone" in the Windows Task Scheduler, if joint voice made one for ${root}`));
       if (data) for (const root of roots) { await busTool('remove', root); forget(root); gone.push(`what the bus saved in ${root}`); } else if (roots.length) for(const root of roots) kept.push('What the bus saved in '+path.join(root,'.ai-bus'));
       if (data) for (const root of away) kept.push(`what the bus saved in ${root}, because this folder can't be reached now`);
       const shelf = path.join(app.getPath('home'), '.portable-ai-bus');

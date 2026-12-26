@@ -1,6 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert'; import { addressed, Floor } from '../../bin/joint-voice/extension/core.js';
 const A = [{ id: 'claude', name: 'Claude', aliases: ['cloud', 'clawed'] }, { id: 'dot', name: 'Dot', aliases: ['dots'], alsoAWord: true }, { id: 'nova', name: 'Nova' }];
 for (const [t, want] of [
+  ["I'm Claude, I'm happy with any answers.", ['claude']], ["I'm Claude.", []], ['The dot, it moves.', []], ['Ask Claude, please.', []],
   ['Claude, what is the status?', ['claude']], ['Hey Dot, can you hear me?', ['dot']], ['Okay cloud, go ahead.', ['claude']], ['What do you think, Dot?', ['dot']], ['Is that finished Claude?', ['claude']], ['Claude said the build is done.', []],
   ['What did Claude say?', []], ['Save it to the cloud.', []], ['Dot and Claude, say hello.', ['dot', 'claude']], ['Dot, stay quiet. Claude, carry on.', ['claude']], ['Everyone, introduce yourselves.', ['claude', 'dot', 'nova']],
   ['Can both of you hear me?', ['claude', 'dot', 'nova']], ['And what about the second one?', []], ['Put a dot on the map.', []], ['I was talking to Dot.', []]]) test(t, () => assert.deepEqual(addressed(t, A), want));

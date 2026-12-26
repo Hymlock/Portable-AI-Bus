@@ -1,0 +1,39 @@
+// For microphone.ps1: finds virtual microphones, tries one with a short tone that nobody hears, and keeps Windows' default devices as they were.
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
+public class Pair { public string Speaker, Microphone, SpeakerId, MicrophoneId; }
+public static class VirtualMic {
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IE { [PreserveSig] int Enum(int f, int m, out IC c); [PreserveSig] int Default(int f, int r, out ID d); }
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IC { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out ID d); }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ID { [PreserveSig] int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); [PreserveSig] int OpenPropertyStore(int a, out IP p); [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); }
+  [StructLayout(LayoutKind.Sequential)] struct PK { public Guid f; public int p; } [StructLayout(LayoutKind.Sequential)] struct PV { public short t; short a, b, c; public IntPtr p; IntPtr q; }
+  [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IP { [PreserveSig] int a(out int n); [PreserveSig] int b(int i, out PK k); [PreserveSig] int GetValue(ref PK k, out PV v); }
+  [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface EV { [PreserveSig] int a(); [PreserveSig] int b(); [PreserveSig] int c(); [PreserveSig] int d(); [PreserveSig] int Set(float v, ref Guid g); }
+  [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IPol { [PreserveSig] int a(); [PreserveSig] int b(); [PreserveSig] int c(); [PreserveSig] int d(); [PreserveSig] int e(); [PreserveSig] int f(); [PreserveSig] int g(); [PreserveSig] int h(); [PreserveSig] int i(); [PreserveSig] int j(); [PreserveSig] int SetDefault([MarshalAs(UnmanagedType.LPWStr)] string id, int role); }
+  static IE E() { return (IE)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))); }
+  static List<ID> All(int flow) { IC c; int n; E().Enum(flow, 1, out c); c.GetCount(out n); var l = new List<ID>(); for (int i = 0; i < n; i++) { ID d; c.Item(i, out d); l.Add(d); } return l; }
+  static string Text(ID d, string f, int p) { IP s; PV v; d.OpenPropertyStore(0, out s); var k = new PK { f = new Guid(f), p = p }; return s.GetValue(ref k, out v) == 0 && v.t == 31 ? Marshal.PtrToStringUni(v.p) ?? "" : ""; }
+  static string Name(ID d) { return Text(d, "a45c254e-df1c-4efd-8020-67d146a850e0", 14); }
+  static string Device(string n) { int i = n.IndexOf('('); return i < 0 ? n : n.Substring(i); }
+  static string Id(ID d) { string s; d.GetId(out s); return s; }
+  // A virtual device hangs on no real port: Windows lists its driver under ROOT.
+  static bool Virtual(ID d) { return Text(d, "b3f8fa53-0004-438e-9003-51a46e139bfc", 2).IndexOf(".ROOT\\", StringComparison.OrdinalIgnoreCase) >= 0; }
+  /** Whatever goes into the speaker side should come out of the microphone side. Whether it does, only Try tells. */
+  public static List<Pair> List() { var l = new List<Pair>(); var mics = All(1); foreach (var s in All(0)) { if (!Virtual(s)) continue; foreach (var m in mics) if (Virtual(m) && Device(Name(m)) == Device(Name(s)) && Name(s).IndexOf("16 ch", StringComparison.OrdinalIgnoreCase) < 0 && Name(s).IndexOf("16ch", StringComparison.OrdinalIgnoreCase) < 0) l.Add(new Pair { Speaker = Name(s), Microphone = Name(m), SpeakerId = Id(s), MicrophoneId = Id(m) }); } return l; }
+  public static void Full(Pair p) { for (int f = 0; f < 2; f++) foreach (var d in All(f)) { var id = Id(d); if (id != p.SpeakerId && id != p.MicrophoneId) continue; object o; var g = typeof(EV).GUID; if (d.Activate(ref g, 23, IntPtr.Zero, out o) == 0) { var z = Guid.Empty; ((EV)o).Set(1f, ref z); } } }
+  public static string[] Defaults() { var l = new List<string>(); for (int f = 0; f < 2; f++) for (int r = 0; r < 3; r++) { ID d; l.Add(E().Default(f, r, out d) == 0 ? Id(d) : ""); } return l.ToArray(); }
+  /** true: they are as they were. Devices that are gone meanwhile are left alone. */
+  public static bool Back(string[] was) { var now = Defaults(); bool all = true; for (int i = 0; i < 6; i++) if (was[i] != "" && now[i] != was[i]) { all = false; ((IPol)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")))).SetDefault(was[i], i % 3); } return all; }
+
+  [StructLayout(LayoutKind.Sequential, Pack = 1)] struct F { public short t, c; public int r, b; public short a, bits, x; } [StructLayout(LayoutKind.Sequential)] struct H { public IntPtr d; public int n, rec; public IntPtr u; public int f, l; public IntPtr nx, rs; }
+  [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, int id, ref F f, IntPtr a, IntPtr b, int c); [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr x, int n); [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr x, int n); [DllImport("winmm.dll")] static extern int waveInStart(IntPtr h); [DllImport("winmm.dll")] static extern int waveInReset(IntPtr h); [DllImport("winmm.dll")] static extern int waveInClose(IntPtr h); [DllImport("winmm.dll")] static extern int waveInGetNumDevs();
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int waveInGetDevCapsW(IntPtr id, byte[] caps, int n);
+  /** Plays a tone into it for 0.6 s after 0.8 s of silence. {how much quieter it came out in dB, how many ms later}, or null: nothing came out. */
+  public static double[] Try(Pair p) {
+    const int R = 44100; int dev = -1; for (int i = 0; i < waveInGetNumDevs(); i++) { var b = new byte[80]; if (waveInGetDevCapsW((IntPtr)i, b, 80) != 0) continue; var n = System.Text.Encoding.Unicode.GetString(b, 8, 64).Split('\0')[0]; if (n != "" && p.Microphone.StartsWith(n)) dev = i; } if (dev < 0) return null;
+    var tone = new short[R * 2]; for (int i = R * 8 / 10; i < R * 14 / 10; i++) tone[i] = (short)(8000 * Math.Sin(2 * Math.PI * 1000 * i / R));
+    var f = new F { t = 1, c = 1, r = R, b = R * 2, a = 2, bits = 16 }; IntPtr h; int size = Marshal.SizeOf(typeof(H)), bytes = R * 2 * 5 / 2; if (waveInOpen(out h, dev, ref f, IntPtr.Zero, IntPtr.Zero, 0) != 0) return null;
+    var x = new H { d = Marshal.AllocHGlobal(bytes), n = bytes }; var q = Marshal.AllocHGlobal(size); Marshal.StructureToPtr(x, q, false); waveInPrepareHeader(h, q, size); waveInAddBuffer(h, q, size);
+    Pass.End = false; Pass.Muted = null; Pass.Told = null; var t = new Thread(delegate() { try { Pass.Run("", p.Speaker, tone); } catch {} }) { IsBackground = true }; waveInStart(h); t.Start(); Thread.Sleep(2300); Pass.End = true; t.Join(2000); waveInReset(h); int got = Marshal.ReadInt32(q, IntPtr.Size + 4) / 2; var a = new short[Math.Max(got, 1)]; if (got > 0) Marshal.Copy(x.d, a, 0, got); waveInClose(h);
+    double best = 0; int at = -1; const int W = R / 100; var level = new double[got / W]; for (int w = 0; w < level.Length; w++) { double c = 0, s = 0; for (int i = 0; i < W; i++) { c += a[w * W + i] * Math.Cos(2 * Math.PI * 1000 * i / R); s += a[w * W + i] * Math.Sin(2 * Math.PI * 1000 * i / R); } level[w] = Math.Sqrt(c * c + s * s) * 2 / W; best = Math.Max(best, level[w]); }
+    if (best < 5) return null; for (int w = 0; w < level.Length && at < 0; w++) if (level[w] > best / 2) at = w; return new[] { 20 * Math.Log10(best / 8000), at * 10 - 800.0 }; }
+}

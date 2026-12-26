@@ -30,3 +30,16 @@ test('in the middle of a line that is too long, the phrase counts when it is sai
   for (const x of ['End joint voice. Actually, wait.', 'What do I say? End joint voice?', 'Do not. End joint voice.', "Don't end joint voice.", 'We fix it in joint voice.']) assert.equal(run(pieces(talk(40, { 8: x, 9: x, 20: x }))), false, x);
   assert.equal(run([0, 1, 4, 5].map((k, i) => ({ line: i < 2 ? 1 : 2, k, text: P }))), false, 'two different lines');
 });
+import { monitorPhrase } from '../../bin/joint-voice/helper/limits.mjs';
+test('the error monitor is switched by its own words only', () => { const A = [{ name: 'Claude', aliases: ['cloud'] }, { name: 'Dot' }];
+  for (const t of ['Error monitor on.', 'Claude, turn on the error monitor.', 'Cloud, error monitoring on, please', 'Switch the error monitor on']) assert.equal(monitorPhrase(t, A), true, t); for (const t of ['Error monitor off', 'Dot, turn off the error monitor', 'Air monitor off.']) assert.equal(monitorPhrase(t, A), false, t);
+  for (const t of ['Error monitor', 'Is the error monitor on?', 'Turn the error monitor on when we are done', 'Turn off joint voice', 'Turn on the error monitor off', '']) assert.equal(monitorPhrase(t, A), null, t); });
+import { mutePhrase } from '../../bin/joint-voice/helper/limits.mjs';
+test('mute and unmute the microphone: misheard ones by a second look, "unmute" only when it is clear, and never by "mute"', () => {
+  const A = [{ name: 'Claude', aliases: ['cloud'] }, { name: 'Dot' }], M = 'Mute microphone.', U = 'Unmute microphone.', p = (t, muted = false, second = '') => mutePhrase(t, A, muted, second);
+  for (const t of [M, 'Claude, mute the microphone', 'Please mute my microphone', 'mute mic']) { assert.equal(p(t), 'off', t); assert.equal(p(t, true), null, t); }
+  for (const t of [U, 'Un-mute microphone', 'On mute the microphone.', 'Dot, unmute my microphone']) { assert.equal(p(t, true), 'on', t); assert.equal(p(t), null, t); }
+  for (const t of ['We use the microphone.', 'Please microphone.', 'Claude, you need microphone.', 'He\'s the microphone.', 'Mused microphone.']) { assert.equal(p(t, false, M), 'off', t); assert.equal(p(t), null, t); assert.equal(p(t, true, M), null, t); }
+  for (const t of ['Unused microphone.', 'Claude, I need microphone.']) assert.equal(p(t, true, U), 'on', t);
+  for (const t of ['Move the microphone.', 'New microphone.', 'My microphone.', 'Did you use a microphone?', 'What does the microphone do?', 'Mute voice.', 'Unmute voice.', 'Is my microphone on?', '']) for (const m of [false, true]) for (const s of ['', M, U]) assert.equal(p(t, m, s), null, t);
+});

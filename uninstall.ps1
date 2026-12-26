@@ -67,6 +67,11 @@ function Start-SelfDeleteBundle([string]$targetPath) {
   Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cleanupScript -WindowStyle Hidden | Out-Null
 }
 
+# The microphone helper of joint voice may start at sign-in. That entry must not outlive its bus.
+if (Test-Path (Join-Path $bundleRoot "joint-voice.json")) {
+  & node (Join-Path $bundleRoot "bin\joint-voice.js") sign-in forget --root $repoRoot | Out-Null
+}
+
 if (Test-Path $manifestPath) {
   $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
   if (Test-Path $markerPath) {
