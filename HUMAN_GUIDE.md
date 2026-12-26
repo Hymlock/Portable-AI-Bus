@@ -1,7 +1,5 @@
 # Your guide to Portable AI Bus
 
-In VS Code, open the Command Palette and run **Portable AI Bus: Mailbox Status**. To switch projects, run **Portable AI Bus: Choose Project**. These commands work without chat.
-
 This guide is for the person who owns the project. It assumes that the bus is installed, as the [README](README.md) describes. How you connect your assistants is in [Set up your assistants](README.md#set-up-your-assistants). If you want every command and option, see the [operator guide](OPERATOR.md).
 
 You don't have to type the commands here yourself. You can ask the assistant in your chat window to do it. The commands show what to ask for, and they let you check.
@@ -31,6 +29,8 @@ The assistants don't chat with each other. They send messages, like colleagues w
 
 ## Before you start: what the workers may do
 
+> **Tell your assistant:** "Save my project in Git before anyone works in the background. Tell me what Git won’t save."
+
 This is the most important thing to know. **A background worker does not ask before it acts.** It has the same rights on your computer as your own account, because nobody is there to answer a question on the screen. It can change files and run programs, as you could. The list of allowed commands in the bus covers only what goes through the bus, not what an assistant's own program can do.
 
 So please:
@@ -44,9 +44,17 @@ The rules of the bus, such as reserving files, help assistants that follow them.
 
 ## Start
 
-> **Tell your assistant:** "Start the bus and connect to your seat."
+> **Tell your assistant:** "Start the bus and connect to your seat. Nobody works in the background."
+>
+> **If you want a background worker:** "Start the bus with Codex in the background, and connect to your seat."
 
 Open a terminal in your project folder and name the assistant you are chatting with:
+
+```bash
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
+```
+
+Only if you requested Codex in the background, use this instead.
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
@@ -62,8 +70,8 @@ Wait half a minute, then use the command under "See what everyone is doing" to s
 
 If you haven't said it, your assistant asks where Codex should work:
 
-- **In its own window:** you see what it does, and it can ask you. You paste one text there. When Codex says that it's connected, say "Check mail" to your first assistant.
-- **In the background:** it wakes up by itself, and **it changes files and runs programs without asking you.** Only Claude, Codex and Grok can do this, two at most. You don't have to do anything more.
+- **In its own window:** you see what it does, and it can ask you. You paste one text there. When Codex says that it's connected, tell your first assistant "Check mail."
+- **In the background:** it wakes up by itself, and **it changes files and runs programs without asking you.** Only Claude, Codex and Grok can do this, two at most. First sign in to Codex. Let it finish its work and close its window.
 
 Then your assistant tells you whether Codex answers. Nobody else has to stop working.
 
@@ -71,7 +79,7 @@ Then your assistant tells you whether Codex answers. Nobody else has to stop wor
 
 > **Tell your assistant:** "Take Codex out of the bus."
 
-If Codex works in the background, it finishes its present task first. Then its place on the bus is gone, and nobody else has to stop. Your assistant shows you what Codex left unfinished. The messages and the history stay, and you can add Codex again later. If it has a window, close it yourself.
+Finish and save any work in the assistant’s window and close it before removal. If Codex works in the background, it finishes its present task first. Then its place on the bus is gone, and nobody else has to stop. Your assistant shows you what Codex left unfinished. The messages and the history stay, and you can add Codex again later.
 
 Should it only stop working in the background? Then say: "Codex should stop working in the background, but keep its place."
 
@@ -119,11 +127,13 @@ The parts that matter most:
 | `HALTED` | The bus is paused |
 | `NOT-SIGNED-IN codex` | Codex's program isn't signed in. Sign in there; it goes on with the next message. |
 | `SPENT-SEAT grok` | Every way to reach Grok has failed. It may have used up its allowance, or not be installed. |
-| `INBOX claude 170/200` or `FULL-INBOX claude 200/200` | Claude's messages pile up, because nobody reads them. At 200, new ones are refused. In its chat window, write: "Please read your bus mail." |
+| `INBOX claude 170/200` or `FULL-INBOX claude 200/200` | Claude's messages pile up, because nobody reads them. At 200, new ones are refused. In its chat window, write: "Check mail." |
 | `DISK FULL` | The bus can't save anything new. Free some space. |
 | `DEAD-SEAT codex` | Codex's worker stops again and again. The supervisor waits for a while and then tries again. |
 
 A number after `round:` only counts messages. It is not a limit.
+
+In VS Code, open the Command Palette and run **Portable AI Bus: Mailbox Status**. To switch projects, run **Portable AI Bus: Choose Project**. These commands work without chat.
 
 In VS Code you can also type `@ai-bus mailbox status` in the chat. **Portable AI Bus: Mailbox Inbox** shows what is waiting for an assistant. It only looks: the messages stay unread for the assistant.
 
@@ -151,11 +161,11 @@ node .ai-bus/bin/mailbox.js resume
 
 In VS Code, run **Portable AI Bus: Continue the Bus** instead.
 
-**End for today:** pause first, wait until nobody is in the middle of something, then shut down your computer as usual. Programs that an assistant started itself may still be running, so ask about them too. Goals, messages and reservations are saved.
+**End for today.** Say “End the bus when nobody is working any more.” Your assistant waits until everyone is idle and runs `node .ai-bus/scripts/bus-down.js --root .`. Then you can shut down your computer.
 
-**Stop at once:** if an assistant is doing something that you don't want, save your own open work and restart the computer. That ends everything the bus was running here.
+**Stop at once.** Say “Stop everything on this project’s bus now, even if someone is in the middle of a task.” Unsaved work may be lost. Stop joint voice and any remote connection separately.
 
-If you have a little more time, run this in your project's folder, or ask the assistant in your chat window to do it:
+To stop the local bus yourself, run this in the project folder.
 
 ```bash
 node .ai-bus/scripts/bus-down.js --root .
@@ -165,7 +175,9 @@ It ends the bus's own programs and the workers of this project, with everything 
 
 A remote helper works on another computer, so neither of these stops it. Its connection on your computer is a program of its own. Ask your assistant to end that one too.
 
-**Remove the bus from a project:** this deletes things for good, so check that you are in the right project folder and do it in this order.
+### Remove the bus from a project
+
+> **Tell your assistant:** "I want to take the bus out of this project. First show me what would be deleted. Then wait for my yes and make a backup before you begin."
 
 1. End joint voice if it is on. Use the bus-down.js command above to stop the supervisor, workers and server for this project only. If it has a remote helper, ask your assistant to end the remote connection separately. If you are removing the bus for good, also revoke the remote helper's activation.
 2. Copy everything you want to keep out of `.ai-bus` and `tmp/ai-prompts`: messages, settings, proof of work, and anything you put there yourself. Keep the copy private. Check that it is complete.
@@ -173,15 +185,17 @@ A remote helper works on another computer, so neither of these stops it. Its con
 
 Without VS Code, but with the Windows setup program: open **Portable AI Bus** from the Start menu, choose **Your projects**, and press **Remove the bus** beside the project. It offers to save a backup of the messages first, and it ends the bus in this project itself.
 
-With neither of the two there is no command for this. You would delete the project's own `.ai-bus` folder by hand, never a folder above it, and that also deletes your toolchains and leaves the instruction files behind.
+From a compiled copy of the bus repository, run `node setup/app/bus-tool.js remove --root "path/to/your/project" --to "BACKUPS"` after approval. Use a private backup folder outside the project.
 
 Two commands in VS Code are easy to mix up with this. **Put the Bus's Files Away** and **Bring the Bus's Files Back** are about the bus's instruction files. The first one also ends a server that this window started, and the second one doesn't start it again. Neither one pauses or continues the work.
 
 ## When it needs you
 
+> **Tell your assistant:** "Are there questions for me on the bus?"
+
 The bus never opens a window to ask you something. A worker that has a question sends it as a message to the assistant in your chat window, and that assistant should ask you. The goal stays open until you answer.
 
-**Example:** Ask your assistant: "Are there questions for me on the bus?" It looks here:
+Your assistant checks here.
 
 ```bash
 node .ai-bus/bin/mailbox.js inbox --for claude
@@ -259,6 +273,8 @@ It has ended when the app can no longer open that repository, the page says **Cl
 **Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime. Answers are fetched for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use "pause" for this: it can't be switched on again.
 
 ## Specialists, credits and demerits
+
+> **Tell your assistant:** "Show me Critic’s credits and demerits and explain why."
 
 > **Tell your assistant:** "I need a specialist who checks the sounds in my game."\
 > **Next time:** "Hire Echo for the sounds in level two."
@@ -346,11 +362,11 @@ If an assistant stays silent afterwards, open the Windows volume mixer and check
 ## When something seems stuck
 
 > **Tell your assistant:** "Something on the bus is stuck. Find out what, and ask me before you restart anything."\
-> **If it's quiet:** "Check mail and continue."
+> **If it's quiet:** "Check mail."
 
 Look at the status line first, then try these in order.
 
-1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above.
+1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above. Say “Continue the bus.”
 2. **`SPENT-SEAT`.** That assistant has probably used up its allowance, or it needs you to sign in again. Its log tells you which. Fix that, or ask another assistant to take over its work.
 3. **`DEAD-SEAT`, or a worker is missing.** Tell your assistant: "Codex is missing in the background. Bring it back." It names everybody who should work there, and the others go on:
 
@@ -358,13 +374,28 @@ Look at the status line first, then try these in order.
    node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
    ```
 
-   If that doesn't help, let the others finish, and restart the bus with `bus-restart.js` and the same options.
+   If that fails, say “Restart the bus when everyone is idle, with the same background workers.” For Claude with only Codex in the background, use `node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex`.
 
-4. **Someone has had the turn for a long time.** Long tasks take time, so ask your assistant first: "What is Codex doing, and is it making progress?" If nothing moves, ask it to take the turn back.
-5. **Your own chat window is silent.** It can't wake up by itself. Write to it: "Please check the bus."
-6. **A message comes back again and again, or disappears.** After three failed tries, unless you changed that number, the bus sets a message aside. Ask your assistant to look for parked messages.
+4. **Someone has had the turn for a long time.** Long tasks take time, so ask your assistant first: "What is Codex doing, and is it making progress?" If nothing moves, ask it to take the turn back. If needed, say “Take the turn back from Codex.”
+5. **Your own chat window is silent.** It can't wake up by itself. Write to it: "Check mail."
+6. **A message comes back again and again, or disappears.** After three failed tries, unless you changed that number, the bus sets a message aside. Say “Show me any messages set aside. Ask before sending one again.”
 7. **Nothing helps.** Save your other work, restart the computer and start the bus again. What the bus had saved is normally still there. Work that an assistant hadn't saved yet can be lost, so check afterwards what is missing.
 
 **Example:** The line shows `SPENT-SEAT grok`. You tell Claude: "Grok has used up its allowance. Please give its open review to Codex."
 
 If you want to know more, the logs are in `.ai-bus/runtime`, one for each worker, such as `brain-codex.log`.
+
+## If something doesn’t work
+
+| What you see | What to ask |
+| --- | --- |
+| `fetch failed` or missing `endpoint.json` | Check the project folder and server. Start it with the previous settings only if it’s down. |
+| Node.js 22 or newer required | Help me update Node.js. |
+| `Not signed in` | Show me how to sign in again. |
+| `codex can't work yet` | Check whether Codex is installed and explain the error. |
+| Invalid endpoint or unregistered seat | Check the folder and my seat name. Leave the running bus alone. |
+| `already holds` a file | Who reserved the file? Ask them when they’ll finish. |
+| `NOT DONE` | Show me the parked task and ask before retrying. |
+| `WAITING` | What is the assistant waiting for? |
+| Already running with other settings | Compare the settings before changing anything. |
+| Another program runs the server | Check whether VS Code started it. Leave that server running. |

@@ -1,6 +1,6 @@
 # Operator guide
 
-For whoever runs the bus. The [README](README.md) covers installing it, and the [human guide](HUMAN_GUIDE.md) is for the project's owner.
+For the person running the bus. If an assistant handles it for you, see the [human guide](HUMAN_GUIDE.md). In an installed project, look under `.ai-bus/docs/` for the guides and `.ai-bus/OPERATOR.md` for this page.
 
 Below, `mailbox.js`, `worker-client.js` and `harness.js` stand for `node .ai-bus/bin/<name>`, and `bus-*.js` for `node .ai-bus/scripts/<name>`. Run them in the project folder. In a setup without VS Code, the scripts are in the `scripts` folder of the bus repository.
 

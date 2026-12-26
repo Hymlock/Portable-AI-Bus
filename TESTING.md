@@ -15,7 +15,7 @@ How to check a build of the bus, and how to check that it is installed and worki
 
 ## Check a build
 
-You need Node.js 22 or newer and Git. (Using the bus needs only Node.js 20; the test tools need more.)
+You need Node.js 22 or newer and Git.
 
 ```bash
 npm ci
@@ -90,6 +90,8 @@ So a good result on Linux says little about background workers on Windows. Run t
 On GitHub, `npm run check` and the `.vsix` check are set up for Windows, Ubuntu and macOS, for each pull request to `main`, each push to `main` or to a branch of an assistant (`codex/`, `claude/`, `grok/`), once a week and on demand. The VS Code tests are set up for Ubuntu only, once a week, on demand, or for a pull request with the label `vscode-tier`. macOS runs the automatic checks, not the VS Code integration tier; that is not proof of real use on a Mac.
 
 ## Check an installation
+
+> **Tell your assistant:** "Check whether the bus in this project is healthy. Change nothing. Explain what you find in plain words."
 
 Run these in your project folder.
 

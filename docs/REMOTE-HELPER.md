@@ -112,7 +112,7 @@ Save this as a rule if you can.
 Ask your assistant this. It is long, so that your assistant doesn't have to guess:
 
 ```text
-Connect a remote helper to the bus of this project. Read docs/RELAY-ACTIVATE.md, REMOTE-RELAY.md and REMOTE-HOST.md first.
+Connect a remote helper to this project. First read RELAY-ACTIVATE.md, REMOTE-RELAY.md and REMOTE-HOST.md in .ai-bus/docs.
 Repository: ADDRESS. Pull request: NUMBER. App name: NAME. App ID: NUMBER. Installation number: NUMBER. The key is in the private folder that you made. Never open or show it. Put the activation's files into that folder too, not into the project.
 The helper is HELPER, its GitHub account is ACCOUNT, and it gets the seat duet. Keep all present seats.
 Allow only public-documentation and public-source-code, and only research, analysis, code-review and documentation.
@@ -137,10 +137,12 @@ An answer is a report, not a fact. Let someone in your project check it.
 
 ## Every day
 
-- **After a restart of the computer,** start the bus as usual. The helper keeps its seat. The connection program doesn't start by itself. Ask: "Start the bus again, and check that the remote helper's seat is still listed. Then give me the line for the connection program, as OPERATOR.md describes under The connection to a remote helper."
-- **For a break,** press Ctrl+C in the connection program's window, and start it again later. New tasks wait. The bus fetches answers for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use the command `pause`: it can't be undone.
+- **After a restart of the computer,** start the bus as usual. The helper keeps its seat. The connection program doesn't start by itself. Ask: "Start the bus again, and check that the remote helper's seat is still listed. Then give me the line for the connection program, as .ai-bus/OPERATOR.md describes under The connection to a remote helper."
+- **For a break**, ask “Which window should I close and how do I start it again?” Press Ctrl+C in the connection program's window, and start it again later. New tasks wait. The bus fetches answers for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use the command `pause`: it can't be undone.
 
 ## Is it on?
+
+> **Tell your assistant:** "Is the remote helper connected? Is a task waiting for its answer?"
 
 Type this in the project's folder, or ask your assistant to do it:
 
@@ -151,6 +153,8 @@ node .ai-bus/bin/relay-activate.js status --root .
 It says whether the helper is on, how many tasks were sent and are waiting, what it may get, which page it uses, and whether the connection program is running. It can't see on GitHub whether the bus's app is still installed.
 
 ## End it for good
+
+> **Tell your assistant:** "Guide me through these four steps. Do step 4 only after I say yes."
 
 1. **Take the bus's access away.** On GitHub: your picture, **Settings**, **Applications**, **Installed GitHub Apps**. Beside your bus's app, press **Configure**, then **Uninstall**. If another project uses the same app, don't uninstall it. Under **Repository access**, take out only `helper-mailbox`.
 2. **Close the private page.** Then the bus sends nothing there and fetches nothing from it. People and apps that still have access can go on reading and writing there, so do steps 1 and 3 as well.

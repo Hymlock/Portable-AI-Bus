@@ -1,5 +1,7 @@
 # Reusable cross-project talent playbooks
 
+> **Tell your assistant:** "Write down what Echo learned for my next project. Leave out private details and show me the text before saving."
+
 Talents can accumulate **portable procedural experience**, without copying the private specialist memory of any project. This is a narrow extension of the existing owner-local talent directory, not another agent, score system, model training pipeline or shared project database.
 
 The design adapts [Agent Workflow Memory](https://proceedings.mlr.press/v267/wang25bx.html) (selectively retrieve routines learned from previous tasks), [Voyager](https://arxiv.org/abs/2305.16291) (skills and verification feedback that transfer to new settings), [Agentic Context Engineering](https://arxiv.org/abs/2510.04618) (incremental playbook revisions), and [LangGraph persistence](https://docs.langchain.com/oss/python/langgraph/persistence) (separate run-scoped state from durable cross-thread knowledge). Their measured results apply to their own benchmarks; they do not establish this implementation's effectiveness. Voyager's executable skill code is deliberately **not** imported here.

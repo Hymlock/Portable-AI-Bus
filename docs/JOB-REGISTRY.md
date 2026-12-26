@@ -1,5 +1,7 @@
 # Resource reservations and durable job evidence
 
+> **Tell your assistant:** "Reserve the graphics card on the bus before using it. Release it when the job finishes."
+
 The job registry coordinates **cooperating** commands across independent bus roots under the same OS user. It is local, does not start jobs, does not poll a GPU, and does not confer permission to run a tool. Existing capability grants still apply. No resource locking is imposed on capabilities without a declared resource list.
 
 Use one canonical lowercase resource name, **gpu**, for the single shared GPU. All GPU-capable Blender/ComfyUI/render/model invocations need to participate; two differently named resources do not conflict. Use other names for genuinely exclusive devices/workspaces, e.g. android-device. CPU-only jobs need no GPU reservation. A capability with an explicitly configured resources list is reserved before spawning, and releases on a clean success or proven pre-spawn launch failure only after the capability receipt is written. A timeout, cancellation, nonzero exit, or signal retains the lock as held: check the actual process tree / Comfy queue / external work before recovery. Merely enqueuing an asynchronous GPU job and exiting successfully is not a complete run: use the manual reservation workflow around the entire remote execution (or a polling capability that waits until terminal and validates the result). Direct nonparticipating hardware commands remain outside the registry's enforcement.

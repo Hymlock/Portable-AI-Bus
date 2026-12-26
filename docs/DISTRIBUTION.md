@@ -5,7 +5,7 @@ How to make the extension file, put the bus into a project, bring it up to date,
 There are two ways to use the bus, and they are updated differently:
 
 - **With VS Code:** the extension copies the whole bus into `.ai-bus` in your project. It runs from there.
-- **Without VS Code:** the bus runs from a copy of this repository. Your project's `.ai-bus` holds the commands, the messages and the settings.
+- **Without VS Code**, setup copies the bus into your project’s `.ai-bus` folder. It also holds private settings and messages.
 
 **Before an update, going back or removing, end the bus.** A pause isn't enough, because the server and other programs keep running and Windows may not let their files be replaced. The [operator guide](../OPERATOR.md#start-restart-end) shows how. Restarting the computer also ends it.
 
@@ -43,7 +43,11 @@ If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command 
 
 **Without VS Code:** run `npm ci` and `npm run compile` in a copy of this repository. Then `setup/app/bus-tool.js start` prepares the project and starts the bus, see the [README](../README.md#without-vs-code).
 
+> **Tell your assistant:** "Get Portable AI Bus from github.com/Hymlock/Portable-AI-Bus. Read its README and set it up here. Nobody works in the background."
+
 ## Back up first
+
+> **Tell your assistant:** "When everyone is idle, stop the bus and copy its folder to a private place outside the project."
 
 After ending the bus, copy its folder to a place outside the project. Use a new name each time.
 
@@ -128,6 +132,8 @@ node scripts/overlay-verify.js --root path/to/project --commit FULL_SHA --source
 
 ## Go back to the version before
 
+> **Tell your assistant:** "Back up the bus and tell me what I would lose by going back one version."
+
 End the bus first, and close the connection to a remote helper if there is one. Make a backup of how it is now, even if it doesn't work well.
 
 The safe way is to put back the older version together with the backup that you made while it was in use. An older version may also read the newer messages, but that isn't tested, so try it on a copy first. Versions before 0.3.1 refuse a newer mailbox.
@@ -140,9 +146,9 @@ The safe way is to put back the older version together with the backup that you 
 
 ## Remove
 
-> **Tell your assistant:** "I want to take the bus out of this project. First show me what would be deleted, and make a backup."
+> **Tell your assistant:** "I want to take the bus out of this project. First show me what would be deleted. Then wait for my yes and make a backup before you begin."
 
-*For the assistant:* this can't be undone. Show the list below, end the bus, and wait for a clear yes. Only the setup program and VS Code have a command for it, and the owner presses that button.
+Show what removal deletes. Wait for approval, stop the bus and back it up before removal.
 
 This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
 
@@ -163,7 +169,7 @@ The command stops only a server that this VS Code window started. It doesn't end
 
 The command and `/remove` in the chat ask before they delete anything.
 
-**Without VS Code:** end the bus. Move `.ai-bus/toolchains` elsewhere if you have a kit in it, delete `.ai-bus`, and take out the line for `.ai-bus` that you added to `.gitignore` or `.git/info/exclude`. Leave the other lines.
+From a compiled copy of the bus repository, run `node setup/app/bus-tool.js remove --root "path/to/your/project" --to "BACKUPS"` after approval. Use a private backup folder outside the project.
 
 **What may be left:**
 

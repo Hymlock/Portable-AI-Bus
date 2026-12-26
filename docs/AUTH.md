@@ -63,6 +63,8 @@ The bus goes to the next one if a way fails, whatever the reason. If it is only 
 
 ## API keys can cost extra
 
+> **Tell your assistant:** "Check for API keys where you start the bus. Tell me only their names. Never show the keys."
+
 A key is usually paid by use, on top of a subscription. Which sign-in a program prefers is up to its company and can change, so check its own settings if you are unsure.
 
 | If this is set where you start the bus | Then |
@@ -95,6 +97,8 @@ Three things you should know:
 The bus's own tokens are something else. They are made new at every start, are valid only on your computer, and let each worker use only its own seat. A remote helper has its own sign-in at GitHub, see [relay sign-in](REMOTE-RELAY-TOKEN.md).
 
 ## When a sign-in stops working
+
+> **Tell your assistant:** "Codex isn’t signed in. Check it and tell me what to do."
 
 The status line shows `NOT-SIGNED-IN` with the assistant's name, or `SPENT-SEAT` if it is out of credit. If the reason isn't clear, the log says more, for example `.ai-bus/runtime/brain-codex.log`.
 

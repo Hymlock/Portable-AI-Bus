@@ -1,5 +1,9 @@
 # Virtual production reward accounts
 
+> **Tell your assistant:** "Show me Echo’s credits and demerits and explain why."
+>
+> **To switch them off:** "Turn off credits and demerits in this project."
+
 Every enrolled named project specialist has its own project-local accounting record, starting at zero. Named specialists use specialist:id. General bus workers, whether local or remote, do not have credit/reputation accounts under the normal policy; their work evidence and coordination remain unchanged. Historic seat:id records are preserved for audit but omitted from the normal account list. A named specialist retains its cumulative account across approved role revisions; the exact current role revision is pinned on each award. These are virtual production points only. They are not money, billable model credits, provider usage limits, employee compensation, access rights, tool grants, publication authority, or authorization to perform additional work.
 
 ## Award verified work, not activity volume

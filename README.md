@@ -1,6 +1,6 @@
 # Portable AI Bus
 
-Portable AI Bus lets different AI assistants work together on one project on your computer. Any assistant that can run commands on your computer can take part, and you can add more later.
+Portable AI Bus lets different AI assistants work together on one project on your computer. A project is the folder containing your files. Any assistant that can run commands on your computer can take part, and you can add more later.
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
@@ -9,6 +9,8 @@ It is open source (MIT) and runs on Node.js. VS Code is optional. This page desc
 **Ready to install?** On Windows, download the setup program from [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and see [how it works](#with-the-setup-program-windows). On a Mac or Linux, or to do it yourself, install it [with VS Code](#with-vs-code) or [without](#without-vs-code).
 
 ## Try it in a few minutes, without an assistant
+
+If you don’t use a terminal, skip to [Install](#install).
 
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
@@ -45,8 +47,10 @@ The bus refuses the second request with an error, because "codex already holds l
 
 ## What you need
 
+On Windows, setup includes Node.js and can install an assistant.
+
 - **Node.js 22 or newer**, also for workers started from VS Code. The automatic tests use version 24.
-- **At least one signed-in assistant.** With two or three, they can share the work and check each other. [Set up your assistants](#set-up-your-assistants) shows how to install them, sign in and connect them.
+- **At least one signed-in assistant.** With two or three, they can share the work and check each other. [Set up your assistants](#set-up-your-assistants) shows how to install them, sign in and connect them. Claude Code requires a paid Claude plan or paid API access.
 - **VS Code 1.101 or newer**, only if you want the extension.
 - **A chat window that can run commands on your computer**, such as Claude Code, Codex or Grok's own program. An assistant's website alone can't take part directly. The separate way for an assistant on another computer is a [remote helper](docs/REMOTE-HELPER.md).
 
@@ -54,7 +58,7 @@ The bus refuses the second request with an error, because "codex already holds l
 
 Know this before you start:
 
-- **Workers in the background change files and run programs without asking you.** They have the same rights as your account. Commit your project to Git first, or try the bus in a copy. The [guide for people](HUMAN_GUIDE.md) says more about that.
+- **Workers in the background change files and run programs without asking you.** They have the same rights as your account. Try the bus in a copy of your project folder first, or commit your work if you use Git. The [guide for people](HUMAN_GUIDE.md) says more about that.
 - **They use your own accounts** with Claude, Codex or Grok, so they count against the limits of your plan or your bill.
 - **Messages are kept on your computer,** in the folder `.ai-bus`. Each assistant sends what it reads to its own company. A remote helper, if you turn one on, gets its messages through GitHub.
 - **You can take it out again.** [Remove](docs/DISTRIBUTION.md#remove) lists what is deleted and what stays.
@@ -62,6 +66,8 @@ Know this before you start:
 On Windows, the setup program is the easiest way. On a Mac or Linux, or if you like to do it yourself, take one of the two ways below it. If you have VS Code, take the one with VS Code, even if you chat in another window. It also gives your assistants their instructions.
 
 ### With the setup program (Windows)
+
+These instructions require an assistant that can work on your computer. If your chat can’t open local files, download setup yourself below.
 
 > **Tell your assistant:** "Go to github.com/Hymlock/Portable-AI-Bus, download the newest setup program, check that the file is complete, and open it for me."
 
@@ -71,9 +77,11 @@ Setup then leads you through it, and you make the choices and accept the license
 
 **To do it yourself:**
 
-1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.12.1.exe`. To check that the file is complete and unchanged, open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.12.1.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
-2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install.
+1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.12.1.exe`. Ask your assistant to compare the file’s SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.12.1.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
+2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install. If unsure, choose just one assistant. You can add more later.
 3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
+
+**Without a terminal**, open the Code tab in the Claude desktop app, choose your project folder and send the text there.
 
 You can let setup install what you ticked, or get a text for an assistant that you already use, so that it fits the install to your computer. The text tells your assistant to show the license of every selected tool and dependency and wait for your yes before installing.
 
@@ -128,7 +136,7 @@ One assistant is enough to begin. With a second one, one can do the work and the
 
 ### 1. Install and sign in
 
-Skip this for an assistant that you already use.
+If setup installed the assistant or you already use it, skip installation and make sure you’re signed in.
 
 > **Tell your assistant:** "Install Codex for me and tell me how to sign in."
 
@@ -150,7 +158,11 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 
 ### 2. The assistant you chat with
 
-> **Tell your assistant:** "Start the Portable AI Bus in this project and connect to your seat."
+> **Tell your assistant:** "Start the bus and connect to your seat. Nobody works in the background."
+>
+> **If you want a background worker:** "Start the bus with Codex in the background, and connect to your seat."
+
+If asked to run a command, check that it uses your bus folder. Ask what it does if unsure. You’re connected when your assistant confirms the bus is running and has checked its mail.
 
 *For the assistant:* use the seat that is already registered for you in this project, and never another assistant's. In a new project it is your own name in small letters: `claude`, `codex` or `grok`. The examples on this page use `claude` for the first assistant and `codex` for the second. Put the real names in their place.
 
@@ -160,7 +172,7 @@ If the project has a folder `.ai-bus`, look first whether the bus is running. Do
 node .ai-bus/bin/worker-client.js status --root . --seat claude
 ```
 
-If it answers, don't start it again. If it doesn't, start it. After `--brains`, name those whom the owner wants in the background, or write `none`:
+If the server answers, leave it running. Start it only if you confirm it is down. For a wrong seat, failed sign-in, missing client or unclear error, stop and report the error. Never replace a live bus. Name only the requested workers after `--brains`, or use `none`.
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
@@ -194,7 +206,7 @@ The bus must be running and not paused, as in step 2.
 node .ai-bus/scripts/bus-invite.js --root . --from claude --to codex
 ```
 
-Show the owner the prompt, word for word. They open Codex in the same project folder, paste it and send it. If Codex asks whether it may run the lines from it, they say yes. When they come back and say "Check mail", type the same line with `--check` at the end. It says whether Codex is connected. If the prompt is lost, or the old window is closed, use `--again`. A chat window can't wake up by itself, so the owner says "Check mail" there when something is waiting.
+Show the owner the prompt, word for word. They open Codex in the same project folder, paste it and send it. If Codex asks whether it may run the lines from it, they say yes. When they return, ask them to say "Check mail." Type the same line with `--check` at the end. It says whether Codex is connected. If the prompt is lost, or the old window is closed, use `--again`. A chat window can't wake up by itself, so the owner says "Check mail." when something is waiting.
 
 **In the background,** Codex must be installed and signed in, and its window must be closed. After `--brains`, name everybody who works there now, and the new one, two at most. Whoever you leave out stops after the present task:
 
@@ -210,7 +222,7 @@ The answer takes a minute or more. Mark what you have seen as read (`read --seqs
 
 > **Tell your assistant:** "Take Codex out of the bus."
 
-*For the assistant:* look first what it has reserved, with `node .ai-bus/bin/mailbox.js claims --root .` If Codex is in a window and has files there, it may be in the middle of a change. Then ask the owner before you go on, because others can change these files afterwards.
+*For the assistant:* look first what it has reserved, with `node .ai-bus/bin/mailbox.js claims --root .` If Codex is in a window and has files there, it may be in the middle of a change. Then ask the owner before you go on, because others can change these files afterwards. Have the owner finish and save work in the target window and close it before removing the seat.
 
 ```bash
 node .ai-bus/bin/mailbox.js init --root . --remove-agents codex
@@ -240,11 +252,15 @@ When you add a second assistant later, follow step 3 above. Everything that was 
 
 ### An assistant on another computer or in the cloud
 
-It can't use these commands. [Connect a remote helper](docs/REMOTE-HELPER.md) shows its own way.
+> **Tell your assistant:** "I want to connect a helper from the cloud to the bus. Lead me through .ai-bus/docs/REMOTE-HELPER.md, one step at a time, and tell me at each step what I have to do."
+
+Follow [Connect a remote helper](docs/REMOTE-HELPER.md).
 
 ## Start, restart and pause
 
-> **Every day:** "Start the bus and connect to your seat."\
+> **Tell your assistant:** "Start the bus and connect to your seat. Nobody works in the background."
+>
+> **If you want a background worker:** "Start the bus with Codex in the background, and connect to your seat."
 > **Pause:** "Pause the bus." Later: "Continue the bus."\
 > **Done for today:** "End the bus when nobody is working any more."
 
@@ -252,9 +268,15 @@ It can't use these commands. [Connect a remote helper](docs/REMOTE-HELPER.md) sh
 
 - **Start:** only if the bus isn't running yet. Always write `--brains`, with the names that the owner wants in the background, or `none`. Without it, both others start. Then read your mail. If the bus is still paused, ask whether to continue.
 - **Pause and end:** only when the owner says so. If a pause is refused because of unread mail, the owner's word is enough for `--force`.
-- **Before you end or restart it,** look at the status line below. `work:codex=pending` or `working` means that Codex isn't finished. The line can't see whether somebody in a window is busy, so ask the owner about those. Then end it with `node .ai-bus/scripts/bus-down.js --root .`
+- **Before stopping or restarting**, wait for `pending` and `working` to clear. Confirm with the owner that all chat windows are idle. Check status again immediately before running `node .ai-bus/scripts/bus-down.js --root .`. Restart with the same console seat and approved background list.
 
 Run these in your project folder. `--console` names the assistant whose chat window you are using: `claude`, `codex` or `grok`.
+
+```bash
+node .ai-bus/scripts/bus-up.js --root . --console claude --brains none
+```
+
+Only if you requested Codex in the background, use this instead.
 
 ```bash
 node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
@@ -270,11 +292,13 @@ This starts the local server, a background worker for each assistant that you na
 node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
 ```
 
-If the line contains `brains:codex`, the worker is running. When it starts, the bus also says whether Claude or Codex is signed in. For Grok, this shows with its first answer.
+With `--brains none`, expect no background workers. With Codex, if the line contains `brains:codex`, the worker is running. When it starts, the bus also says whether Claude or Codex is signed in. For Grok, this shows with its first answer.
 
 Restarting doesn't install anything. To update, first end the running parts of the bus, because they still use the old files. Then install the new version, as [distribution](docs/DISTRIBUTION.md) describes, and start the bus with the same options as before.
 
-If you changed the bus's own settings, restart it. This cuts off running tasks:
+> **Tell your assistant:** "Is a newer bus available? If so, wait until everyone is idle, stop the bus, back it up and follow .ai-bus/docs/DISTRIBUTION.md to update it."
+
+Wait for everyone to finish and recheck status. This restart example assumes Claude with Codex in the background. Keep your own console and complete worker list.
 
 ```bash
 node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex
@@ -332,6 +356,8 @@ A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
 ### Keep work moving in the background
 
+> **Tell your assistant:** "Who is working in the background? What is each one doing?"
+
 - **Background workers (on).** They wake up on mail, do the work and report back, without a chat window. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
 - **Supervisor (on).** It starts a worker again that has stopped unexpectedly. It leaves a worker alone that is only idle or has used up its allowance. If a worker stops again and again, it waits longer between tries and reports it. See [how the parts fit together](docs/PRODUCTION-HARNESS.md).
 - **Reminder for your chat window (optional).** Your own chat stops after each answer. `node .ai-bus/scripts/bus-tick.js --root . --seat claude` (or `codex`, `grok`) prints a status line every four minutes, and a chat program that can watch such output can use it to continue. A screen reader may read each line aloud, so let it run in a window that you don't have open. See the [plain-English guide](HUMAN_GUIDE.md).
@@ -342,7 +368,7 @@ A worker's log is in `.ai-bus/runtime`, for example `brain-codex.log`.
 
 Some steps on GitHub are yours alone: making the private page and the app, choosing the one repository, telling the helper what it may do, and giving your yes. The helper gets work only while the connection program runs, also after every restart of the computer. Later you say: "Ask the remote helper to review our public help pages."
 
-- **Remote helpers (off until you turn it on).** An assistant that runs in the cloud can take part through one private GitHub issue or pull request. Its answers come back as ordinary mail. Start with [remote connection](docs/REMOTE-CONNECTION.md) and [one-time activation](docs/RELAY-ACTIVATE.md).
+- **Remote helpers (off until you turn it on).** An assistant that runs in the cloud can take part through one private GitHub issue or pull request. Its answers come back as ordinary mail. See [Connect a remote helper](docs/REMOTE-HELPER.md).
 - **Shared results (off until you turn it on).** The other assistants in the project can read an answer that a remote helper sent. See [shared results](docs/SHARED-RELAY-RESULTS.md).
 
 ### Specialists, talents, credits and demerits
@@ -358,6 +384,8 @@ It asks you a few questions and shows you one proposal. Your one yes creates the
 - **Credits and demerits (off until your first hire).** Specialists earn virtual points for proven work. They can get demerits for poor work that they could have avoided, and a demerit always comes with a lesson. Hiring your first specialist turns both on. If you have already made a choice, including "off", it stays as it is, and you can also turn them on or off yourself. The points are not money and give no rights. See [credits and demerits](docs/REWARD-ACCOUNTS.md).
 
 ### Hire a specialist for a job
+
+> **Tell your assistant:** "Which specialist fits this job? Show me your proposal before hiring anyone."
 
 Ask your assistant to hire a specialist from your talent directory, and one command sets everything up: the role in this project, the lessons you have approved for it, its account for credits and demerits, and the job itself. A new specialist starts without any private notes from other projects. The first hire also turns on credits and demerits, unless you have already made a choice about them. A choice you made, including "off", stays as it is. A new specialist always needs your yes. For one that you have already approved, your assistant can book the task itself.
 

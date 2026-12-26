@@ -1,5 +1,7 @@
 # Owner-local reusable talent directory
 
+> **Tell your assistant:** "Do I have a specialist from another project who fits this job?"
+
 A talent is an explicitly enrolled, project-neutral **named role template**, not a human, model account, bus seat, project worker, or entitlement to run tools. The directory lets the owner find reusable specialists across project buses, compare independently earned virtual production points and quality, and select a new profile with clean project-only scope. It never automatically hires, launches, enrolls, sends work, or grants privileges.
 
 The owner-local registry is stored separately from any project under the current OS user's .portable-ai-bus/talent-v1. Newly created Windows catalog directories have inherited grants removed and current-user access set before writing data; the existing private-directory verifier refuses an insecure existing catalog. POSIX requires current-owner-only permissions. Never publish or copy this private catalog or project runtime into source repositories. It is protected against incomplete/lost state and concurrent write conflicts, with explicit operator reconciliation of interrupted locks. An OS user with direct access to the registry and all project evidence remains trusted; this is not a sandbox or remote authentication layer.
@@ -55,7 +57,6 @@ node dist/talent-directory.js revoke-link --root "D:\Project" --profile-id criti
 The link authorizes only verified aggregate reputation from that exact profile and workspace, not private content or project privileges. The local policy is in ignored runtime `.ai-bus/runtime/talent-links/<profile>.json`; the owner-local directory pins its digest against an opaque account key. Changing the file does not grant new scope. Missing or revoked links are skipped; changed policy or an invalid ledger refuses synchronization. Revocation retains previously earned aggregate history; explicitly linking the same unchanged policy again reactivates it. To repair an unpinned/interrupted activation, reconcile with the owner rather than automatically importing it.
 
 The host can call the exported async `syncLinkedProject(root, profileId?)` after a verified independent reward/demerit/correction, and during a normal local project check. It requires no repeated owner confirmation; this is standing approval for a bounded source. Supply the profile ID for payout/correction hooks, or omit it to check only existing link files in this root. It never scans unrelated project directories. Verify the reward ledger first and preserve its committed award independently of refresh failures; report a refresh failure and retry the exact same linked project later. Ranking reflects these refreshed, evidence-backed snapshots, not self-reported numbers. Manual explicitly confirmed sync remains available.
-
 
 ### Verified demerits and ranking
 

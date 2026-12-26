@@ -1,5 +1,7 @@
 # Deterministic bus outcome evaluation (read only)
 
+> **Tell your assistant:** "Find stalled work or tasks marked complete without proof. Change nothing."
+
 The existing harness authenticates calls, fences leases, stores decisions and request receipts, and logs events; these are separately observable from whether the intended deliverable actually works. The outcome evaluator provides a cheap repeatable diagnostic before a handoff, after a suspected stall, or before release. It does not evaluate artistic quality, execute any worker, claim paths, acknowledge messages, restart a process, or send data anywhere.
 
 From a compiled base repository:
