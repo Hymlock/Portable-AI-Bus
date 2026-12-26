@@ -94,7 +94,7 @@ test('the spoken mute is offered until the owner has decided, and every step say
   assert.match((await signIn('off', { root, platform: 'win32', shell: answers('is off') })).text, /^Off: .*may have to be started again/);
   assert.equal((await signIn('off', { root, platform: 'win32', shell: answers('is on') })).code, 1);
   // Only the project that has the entry in Windows may change it, and only then does the helper let go.
-  const state = path.join(root, 'state'), stays = path.join(state, 'microphone-stays'), there = () => fs.access(stays).then(() => true, () => false), other = 'is other C:\\Other one\\.ai-bus\\joint-voice.json';
+  const state = path.join(root, 'state'), stays = path.join(state, 'microphone-stays'), there = () => fs.access(stays).then(() => true, () => false), other = 'is other C:\\Other one';
   const sign = (what, answer) => signIn(what, { root, state, platform: 'win32', shell: answers(answer) });
   await sign('on', 'is on'); assert.equal(await there(), true);
   for (const what of ['status', 'off', 'forget']) { const got = await sign(what, other); assert.equal(got.code, 0); assert.equal(got.other, true); assert.match(got.text, /^Off for this project.*C:\\Other one\./); assert.equal(await there(), true); }
@@ -104,6 +104,52 @@ test('the spoken mute is offered until the owner has decided, and every step say
   await go('without', '', 'is off'); assert.equal((await read()).virtualMicrophone, false);
   assert.doesNotMatch((await ask('on')).text, /spoken mute/);
   assert.equal((await signIn('on', { root, platform: 'win32', shell: answers('is on') })).code, 1); // of no use then
+});
+
+test('Windows itself is asked whose sign-in entry it is, and any doubt changes nothing', { skip: process.platform !== 'win32' }, async (t) => {
+  const { signIn } = require('../bin/joint-voice.js'), { execFile } = require('node:child_process');
+  const { root } = await setup(t, { virtualMicrophone: 'CABLE Input' }), state = path.join(root, 'state'), elsewhere = path.join(root, 'other'); await fs.mkdir(elsewhere);
+  const entry = (dir) => `[pscustomobject]@{ Actions = @([pscustomobject]@{ Arguments = '--headless "node" "--config" "${dir}\\.ai-bus\\joint-voice.json" "--dir" "x"' }) }`;
+  // The real script runs, but the module with the real commands can't be loaded in it, and the entry has another name. So it can never reach the entry of whoever runs this test.
+  const go = (what, now) => { let did = ''; return signIn(what, { root, state, platform: 'win32', shell: (program, args) => new Promise((resolve) => {
+    const fake = `Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility; $PSModuleAutoLoadingPreference = 'None'; $script:e = ${now}; function Get-ScheduledTask { [CmdletBinding()]param($TaskPath, $TaskName) if ($script:e -is [scriptblock]) { & $script:e } elseif ($script:e) { $script:e } else { Write-Error 'none' -Category ObjectNotFound } }; `
+      + 'function Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess)]param([Parameter(ValueFromPipeline)]$x) process { [Console]::WriteLine("DID remove"); $script:e = $null } }; '
+      + 'function Register-ScheduledTask { [CmdletBinding()]param($TaskName, $Description, $Action, $Settings, $Trigger, [switch]$Force) [Console]::WriteLine("DID write force=$Force"); $script:e = [pscustomobject]@{ Actions = @($Action) } }; '
+      + 'function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]@{ Arguments = $Argument } }; function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) 1 }; function New-ScheduledTaskSettingsSet { param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $ExecutionTimeLimit) 1 }; if (Get-Module ScheduledTasks) { exit 9 }; ';
+    execFile(program, [...args.slice(0, -1), fake + args.at(-1).replaceAll('Portable AI Bus microphone', 'no real entry')], { windowsHide: true, encoding: 'utf8' }, (error, out) => { did = (out.match(/DID .*/g) ?? []).map((l) => l.trim()).join(); resolve({ code: error ? 1 : 0, output: out.trim() }); });
+  }) }).then((got) => ({ ...got, did })); };
+  const is = async (what, now, code, words, did = '') => { const got = await go(what, now); assert.equal(got.code, code, `${what} ${now} ${got.text}`); assert.match(got.text, words); assert.equal(got.did, did, `${what} ${now}`); };
+  await is('status', '$null', 0, /^Off: /); await is('on', '$null', 0, /^On: /, 'DID write force=False'); await is('on', entry(root), 0, /^On: /, 'DID write force=True'); await is('off', entry(root), 0, /^Off: /, 'DID remove');
+  // Another project's, also when its settings are missing or its drive is away.
+  const away = ['Q', 'Y', 'X', 'W'].find((l) => !require('node:fs').existsSync(`${l}:\\`));
+  for (const dir of [elsewhere, `${away}:\\Project`]) { await is('on', entry(dir), 1, /^Not changed: /); await is('off', entry(dir), 0, /^Off for this project/); }
+  await is('on', entry(path.join(root, 'gone')), 0, /^On: /, 'DID write force=True');
+  // Not to be read, or not ours: nobody's guess.
+  for (const now of ["{ Write-Error 'no access' -Category PermissionDenied }", "[pscustomobject]@{ Actions = @([pscustomobject]@{ Arguments = 'something else' }) }"]) for (const what of ['status', 'on', 'off', 'forget']) await is(what, now, 1, /did not confirm/);
+});
+
+test('every program gets back the microphone it had, and a doubtful answer from Windows never costs the note of it', { skip: process.platform !== 'win32' }, async (t) => {
+  const { execFileSync } = require('node:child_process'), dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-before-')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const code = path.join(__dirname, '..', 'bin', 'joint-voice', 'helper'), script = path.join(dir, 'try.ps1'), note = path.join(dir, 'before');
+  await fs.writeFile(script, `$ErrorActionPreference = 'Stop'; Add-Type -Path '${path.join(code, 'Pass.cs')}', '${path.join(code, 'PassFiles.cs')}' -ReferencedAssemblies System
+$cable = [Mics]::Full('cable'); $script:pids = 1, 2; $script:has = @{ 2 = @('own', '', 'own') }; $script:readFails = $false; $script:writeFails = @(); $script:there = $true
+[Before]::Running = { param($a) [int[]]$script:pids }; [Before]::There = { param($f) $script:there }
+[Before]::Read = { param($p) if ($script:readFails) { throw 'no answer' }; if ($script:has.ContainsKey($p)) { [string[]]@($script:has[$p]) } else { $null } }
+[Before]::Write = { param($p, $r, $f) if ($script:writeFails -contains $f) { throw 'refused' }; $script:has[$p][$r] = $f }
+function Fresh { $script:has = @{ 2 = @('own', '', 'own') }; $script:readFails = $false; $script:writeFails = @(); $script:there = $true; Remove-Item '${note}' -ErrorAction Ignore; [Before]::Load('${note}') }
+function Now($what) { [Console]::WriteLine("$what=" + ($script:has[2] -join '|').Replace($cable, 'CABLE') + ' note=' + [Before]::Has('App')) }
+Fresh; "silent process: $([Before]::Lend('App', 1, 'cable'))"; Now 'a'; "lend: $([Before]::Lend('App', 2, 'cable'))"; Now 'b'
+[Before]::Load('${note}'); "back after a restart: $([Before]::Back('App', 'cable'))"; Now 'c'
+Fresh; $script:readFails = $true; "lend unread: $([Before]::Lend('App', 2, 'cable'))"; Now 'd'
+Fresh; $null = [Before]::Lend('App', 2, 'cable'); $script:readFails = $true; "back unread: $([Before]::Back('App', 'cable'))"; Now 'e'; $script:readFails = $false; $script:pids = 1; "only silent processes: $([Before]::Back('App', 'cable'))"; Now 'f'; $script:pids = 1, 2
+$script:writeFails = 'own'; "refused, still there: $([Before]::Back('App', 'cable'))"; Now 'g'; $script:there = $false; "refused, gone: $([Before]::Back('App', 'cable'))"; Now 'h'
+Fresh; $null = [Before]::Lend('App', 2, 'cable'); $script:has[2][0] = 'new'; "user chose another: $([Before]::Back('App', 'cable'))"; Now 'i'
+Fresh; $script:has[2] = @($cable, $cable, $cable); $null = [Before]::Lend('App', 2, 'cable'); "user's own cable: $([Before]::Back('App', 'cable'))"; Now 'j'
+`);
+  const lines = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', windowsHide: true }).split(/\r?\n/).filter((l) => l && !/^(lend|back): (?!True|False)/.test(l));
+  assert.deepEqual(lines, ['silent process: False', 'a=own||own note=False', 'lend: True', 'b=CABLE|CABLE|CABLE note=True', 'back after a restart: True', 'c=own||own note=False',
+    'lend unread: False', 'd=own||own note=False', 'back unread: False', 'e=CABLE|CABLE|CABLE note=True', 'only silent processes: False', 'f=CABLE|CABLE|CABLE note=True',
+    'refused, still there: False', 'g=CABLE||CABLE note=True', 'refused, gone: True', 'h=|| note=False', 'user chose another: True', 'i=new||own note=False', "user's own cable: True", 'j=CABLE|CABLE|CABLE note=False']);
 });
 
 test('nobody says Off who could not look: a helper from another place, or one in the older folder', async (t) => {

@@ -23,9 +23,9 @@ public static class PassFiles {
       while (!quit) { try {
         bool joint = Joint(who), stay = File.Exists(stays), all = n++ % 8 == 0 || joint != before || sound != had; had = sound; /* everything only now and then: that costs much more than one look at the virtual one */ if (all) cable = Mics.Of(to); var uses = Mics.Uses(all ? null : cable); bool listened = false;
         if (joint && !before) { given.Clear(); quiet = 0; } if (!joint && (before || first)) { File.Delete(mute); foreach (var a in follow) on.Add(a); foreach (var a in keep) on.Add(a); } /* set back below, also if an earlier run couldn't */ before = joint; first = false;
-        if (all && (joint ? sound : stay)) foreach (var a in keep) { on.Add(a); foreach (var p in Process.GetProcessesByName(a)) using (p) if (given.Add(p.Id)) Before.Lend(a, p.Id, cable); } string others = "";
+        if (all && (joint ? sound : stay)) foreach (var a in keep) { on.Add(a); foreach (var p in Process.GetProcessesByName(a)) using (p) if (!given.Contains(p.Id) && Before.Lend(a, p.Id, cable)) given.Add(p.Id); } string others = "";
         foreach (var u in uses) { if (!u.Active || u.Pid == me) continue; var a = One(apps, NameOf(u.Pid)); if (u.Device == cable) { listened = true; if (a != null) on.Add(a); } else if (a != null) { if (joint && u.Device != cable && others.IndexOf(a) < 0) others += (others == "" ? "" : ",") + a; if (!(joint && One(follow, a) != null) && One(keep, a) == null && !Before.Has(a)) on.Remove(a); }
-          if (joint && sound && a != null && One(follow, a) != null && u.Device != cable && given.Add(u.Pid)) Before.Lend(a, u.Pid, cable); }
+          if (joint && sound && a != null && One(follow, a) != null && u.Device != cable && !given.Contains(u.Pid) && Before.Lend(a, u.Pid, cable)) given.Add(u.Pid); }
         if (all) not = others; if (all && !joint) foreach (var l in stay ? new[] { follow } : new[] { follow, keep }) foreach (var a in l) if (Before.Back(a, cable)) { if (l == keep) given.Clear(); if (!Listens(uses, cable, a)) on.Remove(a); }
         wanted = joint || listened; if (!wanted) { sound = false; Pass.End = true; }
         quiet = joint || on.Count > 0 || listened ? 0 : quiet + 1; if (quiet >= 10) { quit = true; Pass.End = true; } } catch (Exception x) { Console.WriteLine("watch: " + x.Message); } there.Set(); Thread.Sleep(400); } });
@@ -41,14 +41,22 @@ public static class Before {
   static string file; static readonly Dictionary<string, string[]> had = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
   public static void Load(string path) { lock (had) { file = path; had.Clear(); if (File.Exists(path)) foreach (var l in File.ReadAllLines(path)) { var t = l.Split('\t'); if (t.Length == 4) had[t[0]] = new[] { t[1], t[2], t[3] }; } } }
   static void Save() { var l = new List<string>(); foreach (var h in had) l.Add(h.Key + "\t" + string.Join("\t", h.Value)); File.WriteAllLines(file + ".new", l.ToArray()); if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file); }
+  // What Windows is asked, so that the tests can answer instead.
+  public static Func<int, string[]> Read = Mics.Roles; public static Action<int, int, string> Write = Mics.Set; public static Func<string, bool> There = Mics.There; public static Func<string, int[]> Running = Pids;
+  static int[] Pids(string app) { var l = new List<int>(); foreach (var p in Process.GetProcessesByName(app)) using (p) l.Add(p.Id); return l.ToArray(); }
   public static bool Has(string app) { lock (had) return had.ContainsKey(app); }
-  /** Written down first: if that fails, nothing is changed. */
-  public static void Lend(string app, int pid, string cable) { lock (had) { if (!had.ContainsKey(app)) { had[app] = Mics.Roles(pid); try { Save(); } catch { had.Remove(app); throw; } } Mics.Give(pid, cable); } }
-  /** True when nothing is left to give back. The choice outlives the program, and it can only be changed while the program runs. What the user has changed in the meantime stays. */
+  /** False: not done, and nothing was changed that isn't written down. Most programs have one process for sound and many without; those without are not touched. */
+  public static bool Lend(string app, int pid, string cable) { lock (had) { try {
+    var now = Read(pid); if (now == null) return false;
+    if (!had.ContainsKey(app)) { had[app] = now; try { Save(); } catch { had.Remove(app); throw; } }
+    for (int r = 0; r < 3; r++) Write(pid, r, Mics.Full(cable)); return true; } catch (Exception x) { Console.WriteLine("lend: " + x.Message); return false; } } }
+  /** True when nothing is left to give back. The choice outlives the program, and it can only be read and changed while its process for sound runs. What the user has changed in the meantime stays. The note goes only when Windows has confirmed each of the three. */
   public static bool Back(string app, string cable) { lock (had) {
-    string[] own; if (!had.TryGetValue(app, out own)) return true; string lent = Mics.Full(cable); var all = Process.GetProcessesByName(app); bool done = all.Length > 0;
-    foreach (var p in all) using (p) { var now = Mics.Roles(p.Id); for (int r = 0; r < 3; r++) if (Same(now[r], lent) && !Same(own[r], lent)) { Mics.Set(p.Id, r, own[r]); if (Same(Mics.Role(p.Id, r), lent)) { Mics.Set(p.Id, r, ""); /* that microphone is gone */ if (Same(Mics.Role(p.Id, r), lent)) done = false; } } }
-    if (done) { had.Remove(app); Save(); } return done; } }
+    string[] own; if (!had.TryGetValue(app, out own)) return true; string lent = Mics.Full(cable); int seen = 0; bool done = true;
+    foreach (var pid in Running(app)) try { var now = Read(pid); if (now == null) continue; seen++;
+      for (int r = 0; r < 3; r++) if (Same(now[r], lent) && !Same(own[r], lent) && !One(pid, r, own[r]) && !(own[r] != "" && !There(own[r]) && One(pid, r, ""))) done = false; } catch (Exception x) { done = false; Console.WriteLine("back: " + x.Message); }
+    if (!done || seen == 0) return false; had.Remove(app); try { Save(); } catch { had[app] = own; return false; } return true; } }
+  static bool One(int pid, int role, string full) { try { Write(pid, role, full); } catch (Exception x) { Console.WriteLine("back: " + x.Message); return false; } var now = Read(pid); return now != null && Same(now[role], full); }
   static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 }
 public class MicUse { public string Device; public int Pid; public bool Active; }
@@ -68,7 +76,7 @@ public static class Mics {
   [DllImport("combase.dll", PreserveSig = false)] static extern void RoGetActivationFactory([MarshalAs(UnmanagedType.HString)] string c, [In] ref Guid iid, [Out, MarshalAs(UnmanagedType.IInspectable)] out object f);
   [DllImport("combase.dll", PreserveSig = false)] static extern void WindowsCreateString([MarshalAs(UnmanagedType.LPWStr)] string s, uint n, out IntPtr h); [DllImport("combase.dll")] static extern int WindowsDeleteString(IntPtr h);
   static IPolicy P() { var g = typeof(IPolicy).GUID; object o; RoGetActivationFactory("Windows.Media.Internal.AudioPolicyConfig", ref g, out o); return (IPolicy)o; }
-  static List<ID> All(int flow) { IC c; int n; ((IE)(object)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")))).Enum(flow, 1, out c); c.GetCount(out n); var l = new List<ID>(); for (int i = 0; i < n; i++) { ID d; c.Item(i, out d); l.Add(d); } return l; }
+  static List<ID> All(int flow, int states = 1) { IC c; int n; ((IE)(object)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")))).Enum(flow, states, out c); c.GetCount(out n); var l = new List<ID>(); for (int i = 0; i < n; i++) { ID d; c.Item(i, out d); l.Add(d); } return l; }
   static string Name(ID d) { IP p; PV v; d.OpenPropertyStore(0, out p); var k = new PK { f = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), p = 14 }; p.GetValue(ref k, out v); return Marshal.PtrToStringUni(v.p) ?? ""; }
   static string Device(string name) { int i = name.IndexOf('('); return i < 0 ? name : name.Substring(i); }
   public static string Full(string id) { return @"\\?\SWD#MMDEVAPI#" + id + "#{2eef81be-33fa-4800-9670-1cd474972c3f}"; }
@@ -76,10 +84,12 @@ public static class Mics {
   public static string Of(string speaker) { foreach (var s in All(0)) { var name = Name(s); if (!name.StartsWith(speaker, StringComparison.OrdinalIgnoreCase)) continue; foreach (var m in All(1)) if (Device(Name(m)) == Device(name)) { string id; m.GetId(out id); return id; } } throw new Exception("no microphone side found for " + speaker); }
   /** of one microphone, or null: of all */
   public static List<MicUse> Uses(string only = null) { var l = new List<MicUse>(); foreach (var d in All(1)) { string s; d.GetId(out s); if (only != null && s != only) continue; var g = typeof(IMan).GUID; object o; ISess e; int n; if (d.Activate(ref g, 23, IntPtr.Zero, out o) != 0 || ((IMan)o).GetSessionEnumerator(out e) != 0) continue; e.GetCount(out n); for (int i = 0; i < n; i++) { object x; int st; uint p; e.GetSession(i, out x); ((ICtl)x).GetState(out st); ((ICtl)x).GetProcessId(out p); l.Add(new MicUse { Device = s, Pid = (int)p, Active = st == 1 }); } } return l; }
-  public static string Role(int pid, int role) { string s; return P().Get((uint)pid, 1, role, out s) == 0 ? s ?? "" : ""; }
-  public static string[] Roles(int pid) { return new[] { Role(pid, 0), Role(pid, 1), Role(pid, 2) }; }
-  public static string Given(int pid) { return Role(pid, 0); }
+  /** For Windows' three uses; "": its own default. Null: Windows knows no sound of this process. Any other answer is an error, never "none". */
+  public static string[] Roles(int pid) { var l = new string[3]; for (int r = 0; r < 3; r++) { string s; int hr = P().Get((uint)pid, 1, r, out s); if (hr == unchecked((int)0x80070057)) return null; Marshal.ThrowExceptionForHR(hr); l[r] = s ?? ""; } return l; }
+  public static string Given(int pid) { var l = Roles(pid); return l == null ? "" : l[0]; }
   /** full: as Roles gives it. Empty: Windows' own default again. */
-  public static void Set(int pid, int role, string full) { IntPtr h = IntPtr.Zero; if (full != "") WindowsCreateString(full, (uint)full.Length, out h); try { P().Set((uint)pid, 1, role, h); } finally { if (h != IntPtr.Zero) WindowsDeleteString(h); } }
+  public static void Set(int pid, int role, string full) { IntPtr h = IntPtr.Zero; if (full != "") WindowsCreateString(full, (uint)full.Length, out h); try { Marshal.ThrowExceptionForHR(P().Set((uint)pid, 1, role, h)); } finally { if (h != IntPtr.Zero) WindowsDeleteString(h); } }
+  /** Also when it is unplugged or switched off. */
+  public static bool There(string full) { foreach (var d in All(1, 15)) { string id; Marshal.ThrowExceptionForHR(d.GetId(out id)); if (string.Equals(Full(id), full, StringComparison.OrdinalIgnoreCase)) return true; } return false; }
   public static void Give(int pid, string id) { for (int role = 0; role < 3; role++) Set(pid, role, id == null ? "" : Full(id)); }
 }

@@ -299,15 +299,19 @@ const EFFECT = {
 function letGo(state) { try { fs.rmSync(path.join(state, 'microphone-stays'), { force: true }); } catch { /* the helper then stays until the user signs out */ } }
 /**
  * One PC has one microphone helper and at most one entry that starts it. That entry belongs to one project, and only that project may change it.
- * "forget" is for a bus that is being removed: the same as "off". An entry whose project is gone counts as nobody's.
+ * "forget" is for a bus that is being removed: the same as "off". Only an entry whose project folder is gone, on a drive that is there, counts as nobody's.
+ * If Windows can't say whose it is, nothing is changed.
  */
+// Two projects can't look and change at the same time. The lock goes with the process.
+const LOCK = "$one = New-Object Threading.Mutex($false, 'Local\\portable-ai-bus-sign-in'); try { if (-not $one.WaitOne(15000)) { throw 'busy' } } catch [Threading.AbandonedMutexException] {}; ";
 async function signIn(what, { root = process.cwd(), state = HOME, platform = process.platform, shell = run } = {}) {
   if (!Object.hasOwn(LIMIT_MS, what) && what !== 'forget') return say(2, 'Usage: joint-voice.js sign-in on|off|status [--root PATH]');
   if (platform !== 'win32') return say(what === 'on' ? 1 : 0, 'Off. This needs Windows.');
   const text = (value) => `'${String(value).replace(/'/g, "''")}'`;
   const file = path.join(path.resolve(root), '.ai-bus', 'joint-voice.json');
-  const look = `$t = Get-ScheduledTask -TaskName ${text(TASK)} -ErrorAction SilentlyContinue; $of = ''; if ($t -and "$($t.Actions[0].Arguments)" -match '"--config" "([^"]+)"') { $of = $Matches[1] }; `
-    + `$mine = $of -eq ${text(file)}; $other = $of -and -not $mine -and (Test-Path -LiteralPath $of); `;
+  const look = `$t = $null; try { $t = Get-ScheduledTask -TaskPath '\\' -TaskName ${text(TASK)} -ErrorAction Stop } catch { if ("$($_.CategoryInfo.Category)" -ne 'ObjectNotFound') { throw } }; `
+    + `$of = ''; $mine = $false; $other = $false; if ($t) { if ("$($t.Actions[0].Arguments)" -notmatch '"--config" "([^"]+)[\\\\/]\\.ai-bus[\\\\/]joint-voice\\.json"') { throw 'unknown entry' }; $of = $Matches[1]; `
+    + `$mine = $of -eq ${text(path.resolve(root))}; $other = -not $mine -and ((Test-Path -LiteralPath $of) -or -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($of)))) }; `;
   const tell = "if ($other) { \"is other $of\" } elseif ($mine) { 'is on' } else { 'is off' }";
   let change = '';
   if (what === 'off' || what === 'forget') change = 'if ($mine) { $t | Unregister-ScheduledTask -Confirm:$false }; ';
@@ -320,13 +324,13 @@ async function signIn(what, { root = process.cwd(), state = HOME, platform = pro
     // conhost --headless: without it, a window would open at every sign-in.
     change = `if (-not $other) { $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name; $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32/conhost.exe') -Argument ${text('--headless ' + args.map((part) => `"${part}"`).join(' '))}; `
       + '$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5); '
-      + `$null = Register-ScheduledTask -TaskName ${text(TASK)} -Description ${text(EFFECT.on)} -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force -ErrorAction Stop }; `;
+      + `$null = Register-ScheduledTask -TaskName ${text(TASK)} -Description ${text(EFFECT.on)} -Action $a -Settings $s -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force:([bool]$t) -ErrorAction Stop }; `;
   }
-  const { code, output = '' } = await shell('powershell', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; ${look}${change}${change && look}${tell}`], undefined, 30_000);
+  const { code, output = '' } = await shell('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; ${change && LOCK}${look}${change}${change && look}${tell}`], undefined, 30_000);
   const [, now, whose] = /is (on|off|other)(?: (.+))?$/.exec(output) ?? [];
   const wanted = { on: ['on', 'other'], off: ['off', 'other'], forget: ['off', 'other'] }[what];
   if (code || !now || (wanted && !wanted.includes(now))) return say(1, `Windows did not confirm it. Please check "${TASK}" in the Windows Task Scheduler.`);
-  if (now === 'other') return { ...say(what === 'on' ? 1 : 0, `${what === 'on' ? 'Not changed' : 'Off for this project'}: on this PC, the microphone helper already starts with Windows for another project, ${path.dirname(path.dirname(whose))}. There is only one helper, so turn it off there first if you want it here.`), other: true };
+  if (now === 'other') return { ...say(what === 'on' ? 1 : 0, `${what === 'on' ? 'Not changed' : 'Off for this project'}: on this PC, the microphone helper already starts with Windows for another project, ${whose}. There is only one helper, so turn it off there first if you want it here. If the bus is no longer there, delete "${TASK}" in the Windows Task Scheduler.`), other: true };
   if (what === 'on') { try { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(path.join(state, 'microphone-stays'), ''); } catch { /* the entry does it at the next sign-in */ } }
   if (what === 'off' || what === 'forget') letGo(state);
   return say(0, EFFECT[now]);
