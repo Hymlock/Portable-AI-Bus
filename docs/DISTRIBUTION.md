@@ -55,6 +55,12 @@ In PowerShell: `Copy-Item .ai-bus ..\ai-bus-backup-1 -Recurse`.
 
 The copy holds private messages, so don't publish it. A development kit in `.ai-bus/toolchains` can be several gigabytes. You may leave it out.
 
+## Update
+
+> **Tell your assistant:** "Is there a newer version of the Portable AI Bus? If so, end the bus when nobody is working, make a backup, and update it as .ai-bus/docs/DISTRIBUTION.md says."
+
+If you installed it with the setup program, do it there instead: Start menu, Portable AI Bus, "Your projects", "Check for updates". With VS Code, your part is to reload the window and run **Portable AI Bus: Initialize Workspace** again. It worked when the bus runs the new version, the assistants can read their mail, and the old messages are still there.
+
 ## Update with the setup program
 
 1. Open Portable AI Bus in the Start menu, choose "Your projects" and press "Check for updates".
@@ -118,6 +124,10 @@ The safe way is to put back the older version together with the backup that you 
 **To get everything back as it was,** messages too, rename `.ai-bus` and put the backup in its place under that name. All messages since the backup are then missing. What was done in the meantime, such as changed files or comments on GitHub, stays done, although the older messages don't know about it. Compare the two before you connect a remote helper again, so that nothing is done twice. Delete the renamed folder only when you are sure.
 
 ## Remove
+
+> **Tell your assistant:** "I want to take the bus out of this project. First show me what would be deleted, and make a backup."
+
+*For the assistant:* this can't be undone. Show the list below, end the bus, and wait for a clear yes. Only the setup program and VS Code have a command for it, and the owner presses that button.
 
 This deletes saved work and can't be undone. If you may need the messages or the proof of what was done, make the backup first.
 

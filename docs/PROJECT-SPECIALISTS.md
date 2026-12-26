@@ -1,5 +1,10 @@
 # Project-local named specialists
 
+> **Tell your assistant:** "I need a specialist who checks the sounds in my game."\
+> **Next time:** "Hire Echo for the sounds in level two."
+
+It asks you a few questions and shows you one proposal. Your one yes creates the specialist and gives it the job. The job needs a second assistant on the bus, and the result is checked by somebody who didn't make it. If nobody is free for that, it waits.
+
 A named specialist is a project-scoped virtual reviewer identity, not a bus seat, human, remote account, tool grant, or release approval. Its role and memory can be rehydrated by an authorized local host or operator without mixing the owner's global/private context into the project.
 
 ## Enroll once, update deliberately

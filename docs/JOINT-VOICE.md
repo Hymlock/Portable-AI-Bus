@@ -1,5 +1,10 @@
 # Joint voice
 
+> **The first time:** "Set up joint voice with me. Read .ai-bus/docs/JOINT-VOICE.md, and ask me what you need."\
+> **Every time:** start the bus, open the voice calls, then say or write "Activate joint voice" to the one assistant that may turn it on. When you're done: "End joint voice."
+
+The assistant that turns it on must be able to run commands. It's on when you hear the sound twice. After "End joint voice", listen for the end sound and check that you hear every assistant again. If you aren't sure, ask: "Is joint voice on?"
+
 Talk with several voice assistants at once and hear them one at a time, each in its own real
 voice. Joint voice doesn't create voices or change the assistants' programs. It uses Windows'
 own per-program mute so that only the assistant whose turn it is can be heard.

@@ -2,7 +2,7 @@
 
 In VS Code, open the Command Palette and run **Portable AI Bus: Mailbox Status**. To switch projects, run **Portable AI Bus: Choose Project**. These commands work without chat.
 
-This guide is for the person who owns the project. It assumes that the bus is installed, as the [README](README.md) describes. If you want every command and option, see the [operator guide](OPERATOR.md).
+This guide is for the person who owns the project. It assumes that the bus is installed, as the [README](README.md) describes. How you connect your assistants is in [Set up your assistants](README.md#set-up-your-assistants). If you want every command and option, see the [operator guide](OPERATOR.md).
 
 You don't have to type the commands here yourself. You can ask the assistant in your chat window to do it. The commands show what to ask for, and they let you check.
 
@@ -42,6 +42,8 @@ The rules of the bus, such as reserving files, help assistants that follow them.
 
 ## Start
 
+> **Tell your assistant:** "Start the bus and connect to your seat."
+
 Open a terminal in your project folder and name the assistant you are chatting with:
 
 ```bash
@@ -54,9 +56,11 @@ Wait half a minute, then use the command under "See what everyone is doing" to s
 
 ## Give a goal
 
-A good goal has two parts: what you want, and how anyone can tell that it is done.
+> **Tell your assistant:** "You may set the goal on the bus for me: customers can export their orders as a file. It's done when the tests pass and I have opened an exported file. Codex builds it, you check it."
 
-**Example:** Only the owner sets goals, so allow it in words. Tell your assistant: "You may run the goal command of the bus for me. The goal is: customers can export their orders as a file. It is done when the tests pass and I have opened an exported file myself. Codex builds it, you check it."
+Only you set goals, so the words "you may" matter. A goal alone starts nobody, so say who does what. When it's reached, say: "The goal is done. Record it." The bus then pauses. For new work, say: "Continue the bus."
+
+A good goal has two parts: what you want, and how anyone can tell that it is done.
 
 The same goal as a command:
 
@@ -73,6 +77,10 @@ node .ai-bus/bin/mailbox.js complete-goal --agent operator --summary "Export wor
 ```
 
 ## See what everyone is doing
+
+> **Tell your assistant:** "What is everybody on the bus doing, and is somebody waiting?"
+
+*For the assistant:* use the status line below, the unread mail and the newest reports. Say who is really working, who has a task waiting, who has nothing to do, and what needs the owner. A connected seat alone doesn't prove that somebody works. Don't show the raw line.
 
 ```bash
 node .ai-bus/scripts/bus-tick.js --root . --seat claude --once
@@ -101,6 +109,8 @@ In VS Code you can also type `@ai-bus mailbox status` in the chat. **Portable AI
 **Example:** You see `baton:codex(2400s)` and `unread:codex:3`. Codex has had the turn for 40 minutes and has messages waiting, so it is worth a look at "When something seems stuck" below.
 
 ## Pause, continue and end
+
+> **Tell your assistant:** "Pause the bus." Or: "Continue the bus." Or: "End the bus when nobody is working any more."
 
 **Pause** when you want to look at something without new changes:
 
@@ -169,6 +179,10 @@ Several of these commands refuse to run without the word `--confirm`. That word 
 
 ## Remote helpers
 
+> **Tell your assistant:** "I want to connect a helper from the cloud to the bus. Lead me through .ai-bus/docs/REMOTE-HELPER.md, one step at a time, and tell me at each step what I have to do."
+
+Some steps on GitHub are yours alone: making the private page and the app, choosing the one repository, telling the helper what it may do, and giving your yes. The helper gets work only while the connection program runs, also after every restart of the computer. Later you say: "Ask the remote helper to review our public help pages."
+
 To connect one, follow [Connect a remote helper](docs/REMOTE-HELPER.md) step by step. This part tells you what to expect.
 
 A remote helper is an assistant that runs somewhere else, not on your computer. It gets work through a private page on GitHub, and it answers there. You approve this once, together with the kinds of work it may get.
@@ -224,6 +238,11 @@ It has ended when the app can no longer open that repository, the page says **Cl
 **Only a break?** Ask your assistant to stop the connection program, and to start it again later. New tasks wait in the meantime. Answers are fetched for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use "pause" for this: it can't be switched on again.
 
 ## Specialists, credits and demerits
+
+> **Tell your assistant:** "I need a specialist who checks the sounds in my game."\
+> **Next time:** "Hire Echo for the sounds in level two."
+
+It asks you a few questions and shows you one proposal. Your one yes creates the specialist and gives it the job. The job needs a second assistant on the bus, and the result is checked by somebody who didn't make it. If nobody is free for that, it waits.
 
 A specialist is a reviewer role with a name, for example "Critic", that knows how your project should look or read. You approve its description and the notes it may remember. It gives opinions and never gets extra permissions.
 
@@ -288,7 +307,12 @@ How to set this up: [specialists](docs/PROJECT-SPECIALISTS.md) and [credits and 
 
 ## Joint voice
 
-**Joint voice works only on Windows and only in English.** On a Mac or on Linux you can still talk with one voice assistant at a time: mute or end the other calls yourself. The rest of the bus doesn't need joint voice.
+> **The first time:** "Set up joint voice with me. Read .ai-bus/docs/JOINT-VOICE.md, and ask me what you need."\
+> **Every time:** start the bus, open the voice calls, then say or write "Activate joint voice" to the one assistant that may turn it on. When you're done: "End joint voice."
+
+Only on Windows, and only in English. The assistant that turns it on must be able to run commands. It's on when you hear the sound twice. After "End joint voice", listen for the end sound and check that you hear every assistant again. If you aren't sure, ask: "Is joint voice on?"
+
+On a Mac or on Linux you can still talk with one voice assistant at a time: mute or end the other calls yourself. The rest of the bus doesn't need joint voice.
 
 With joint voice you talk with several voice assistants and hear one at a time. Each assistant has its own call in its own program, and the bus decides which of them you hear. The others still listen and use up their allowance. We strongly recommend headphones: through speakers, the microphone can take the assistants' voices for yours, and then the wrong one may answer, or joint voice never goes quiet. We haven't tested it with speakers. If you use a screen reader, wear headphones, because the microphone can take its voice for yours too.
 
@@ -299,6 +323,9 @@ It stays on for as long as you use it. It ends by itself after an hour in which 
 If an assistant stays silent afterwards, open the Windows volume mixer and check that its program isn't muted. How to set it up: [joint voice](docs/JOINT-VOICE.md).
 
 ## When something seems stuck
+
+> **Tell your assistant:** "Something on the bus is stuck. Find out what, and ask me before you restart anything."\
+> **If it's quiet:** "Check mail and continue."
 
 Look at the status line first, then try these in order.
 

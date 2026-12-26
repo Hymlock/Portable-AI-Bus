@@ -1,5 +1,9 @@
 # Connect a remote helper
 
+> **Tell your assistant:** "I want to connect a helper from the cloud to the bus. Lead me through .ai-bus/docs/REMOTE-HELPER.md, one step at a time, and tell me at each step what I have to do."
+
+Some steps on GitHub are yours alone: making the private page and the app, choosing the one repository, telling the helper what it may do, and giving your yes. The helper gets work only while the connection program runs, also after every restart of the computer. Later you say: "Ask the remote helper to review our public help pages."
+
 This page is for you as the owner of the project. A remote helper is an assistant that runs in the cloud, for example Claude Duet. Your bus writes it tasks on a private page on GitHub, and the helper answers there. Your computer fetches the answers.
 
 You do steps 1 to 5 on GitHub and in the helper's chat. Your assistant does most of steps 6 and 7. You need a GitHub account and a running bus.

@@ -1,5 +1,9 @@
 # Signing in to Claude, Codex and Grok
 
+> **Tell your assistant:** "Install Codex for me and tell me how to sign in."
+
+You sign in yourself, in your browser. Never type a password into a chat. How an assistant then gets onto the bus is in [Set up your assistants](../README.md#set-up-your-assistants).
+
 The bus has no account of its own. Each background worker starts its company's own program on your computer, and that program uses the sign-in you made there. You sign in once for each assistant, in a normal terminal.
 
 You don't need an API key. If you do have one set, read [API keys can cost extra](#api-keys-can-cost-extra) first.
