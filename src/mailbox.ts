@@ -666,6 +666,29 @@ export class MailboxStore {
     try { return (await this.readJson<MailboxState>(this.paths.statePath)).halted === true; } catch { return false; }
   }
 
+  /**
+   * Takes named seats out of the roster while the bus runs. Everybody else stays, also somebody who joined a moment ago.
+   * Unlike `init --agents`, this is a decision about these very seats, so their claims and the baton become free. Their
+   * mail and the history stay, and the same name can be added again. The server ends their keys at its next sweep.
+   */
+  async removeAgents(agents: string[]): Promise<{ removed: string[]; agents: string[]; claims: string[]; batonFreed: boolean }> {
+    return this.withLock(async () => {
+      const state = await this.loadStateUnsafe();
+      const removed = this.uniqueAgents(agents);
+      if (!removed.length) throw new Error('Name the seat to remove.');
+      for (const agent of removed) this.assertSeated(state, agent, 'seat to remove');
+      const left = state.agents.filter((agent) => !removed.includes(agent));
+      if (!left.length) throw new Error('At least one seat has to stay.');
+      const claims = removed.flatMap((agent) => (state.claims[agent] ?? []).map((claim) => claim.path));
+      for (const agent of removed) delete state.claims[agent];
+      const batonFreed = removed.includes(state.baton?.holder ?? '');
+      if (batonFreed) state.baton = null;
+      state.agents = left;
+      await this.writeStateUnsafe(state);
+      return { removed, agents: left, claims, batonFreed };
+    });
+  }
+
   async registerAgents(agents: string[], requireRunning = false): Promise<MailboxState> {
     return this.withLock(async () => {
       const state = await this.loadStateUnsafe();
@@ -4252,6 +4275,25 @@ function printMessages(messages: BusMessage[], json: boolean) {
   }
 }
 
+/** Some seats have a program that has to end first, or it goes on without a seat. */
+async function refuseBusySeats(root: string, leaving: string[]) {
+  const runtime = path.join(root, '.ai-bus', 'runtime');
+  const read = async (...parts: string[]) => {
+    try { return JSON.parse(await fs.readFile(path.join(runtime, ...parts), 'utf8')) as Record<string, unknown>; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      throw error;
+    }
+  };
+  const { seats, console: driver } = await read('managed-workers.json');
+  if (Array.isArray(seats) && seats.some((seat) => leaving.includes(String(seat)))) {
+    const stay = seats.filter((seat) => !leaving.includes(String(seat)));
+    throw new Error(`${seats.filter((seat) => leaving.includes(String(seat))).join(', ')} still works in the background. End that first, then repeat this:\n`
+      + `node .ai-bus/scripts/bus-up.js --root . --console ${String(driver)} --brains ${stay.join(',') || 'none'}`);
+  }
+  const { remoteSeat } = await read('shared-relay-results', 'policy.json');
+  if (leaving.includes(String(remoteSeat))) throw new Error(`${String(remoteSeat)} is connected through GitHub. End that connection first, then repeat this.`);
+}
+
 async function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const command = args._[0];
@@ -4262,6 +4304,19 @@ async function runCli(argv = process.argv.slice(2)) {
   switch (command) {
     case 'init': {
       if (args['add-agents'] !== undefined && args['add-agents'] !== true) throw new Error('--add-agents is a standalone flag.');
+      if (args['remove-agents'] !== undefined) {
+        if (args['add-agents'] !== undefined || args.agents !== undefined) throw new Error('--remove-agents goes alone: add or list seats in a command of their own.');
+        const leaving = listArg(args, 'remove-agents');
+        await refuseBusySeats(root, leaving);
+        const result = await store.removeAgents(leaving);
+        console.log(json ? JSON.stringify(result, null, 2) : [
+          `removed ${result.removed.join(', ')}; still here: ${result.agents.join(', ')}`,
+          ...(result.claims.length ? [`released: ${result.claims.join(', ')}`] : []),
+          ...(result.batonFreed ? ['the baton is free'] : []),
+          'Mail and history are kept. Adding the same name again brings the seat back.'
+        ].join('\n'));
+        return 0;
+      }
       const state = await store.ensureInitialized(
         listArg(args, 'agents'),
         intArg(args, 'max-rounds', DEFAULT_MAX_ROUNDS),

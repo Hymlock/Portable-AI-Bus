@@ -6,14 +6,15 @@
  *   node scripts/bus-invite.js --root "<project>" --from claude --to codex --check    did the right answer come back?
  *   ... --again    go on although this seat was invited or used a short while ago
  *
- * It starts no assistant and restarts nothing. The invitation is kept in .ai-bus/runtime/invites/<seat>.json, so two
- * invitations at once can't both go out, and --check knows the number and the word.
+ * It starts no assistant and restarts nothing. The invitation is kept in .ai-bus/runtime/invites/<seat>.json, so that
+ * --check knows the number and the word. <seat>.lock beside it is held from the first look to the prompt: of two
+ * invitations at once, one goes out. Nobody deletes a lock that somebody else made.
  *
  * What it can't see: a chat window that is open but has been silent for a while. Only the owner knows about those.
  */
 
 const { spawnSync } = require('node:child_process');
-const { randomInt } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -72,14 +73,22 @@ function written(sender, receiver = '') {
 const minutes = (at) => Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
 const invites = path.join(root, '.ai-bus', 'runtime', 'invites');
 const invitation = path.join(invites, `${to}.json`);
+function keep(value) {
+  const next = `${invitation}.${randomUUID()}`;
+  fs.writeFileSync(next, JSON.stringify(value), { flag: 'wx' });
+  fs.renameSync(next, invitation);
+}
 const readInvitation = () => { try { return JSON.parse(fs.readFileSync(invitation, 'utf8')); } catch { return null; } };
 
 // --- Later: did the new assistant answer the test? ------------------------------------------------------------
 
 if (given['--check']) {
   const asked = readInvitation();
-  if (!asked?.seq) stop(`Nobody has invited ${to} with this command yet.`);
+  if (!asked) stop(`Nobody has invited ${to} with this command yet.`);
   if (asked.from !== from) stop(`${asked.from} invited ${to}, so ${asked.from} gets the answer.`);
+  // Cut off between sending and noting the number: the message itself has it.
+  asked.seq ??= written(from, to).findLast((m) => m.kind === 'task' && m.body.includes(asked.word))?.seq;
+  if (!asked.seq) stop(`The last invitation of ${to} broke off before its test was sent. Repeat it with --again.`);
   const answers = written(to, from).filter((m) => m.seq > asked.seq);
   const right = answers.find((m) => m.body.toLowerCase().includes(asked.word));
   if (right) { console.log(`${to} is connected. It answered with the right word in message ${right.seq}.`); process.exit(0); }
@@ -97,6 +106,23 @@ if (twin && twin !== to) stop(`This seat is called "${twin}" here. Use --to ${tw
 
 if (!twin && !/^[a-z][a-z0-9-]{0,31}$/.test(to)) stop(`Use a short name in small letters for a new seat, not "${to}".`);
 
+// A seat that belongs to an assistant on another computer, connected through GitHub, also while that one is off.
+try {
+  const relay = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', 'shared-relay-results', 'policy.json'), 'utf8'));
+  if (relay.remoteSeat === to) stop(`${to} belongs to the assistant that is connected through GitHub. Choose another name for this one.`);
+} catch (error) { if (error.code !== 'ENOENT') stop(`I can't tell whether ${to} belongs to an assistant on another computer: ${error.message}`); }
+
+// From here to the prompt only one invitation of this seat.
+fs.mkdirSync(invites, { recursive: true });
+const lock = path.join(invites, `${to}.lock`);
+try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); } catch (error) {
+  if (!['EEXIST', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
+  stop(`Somebody else is inviting ${to} at this moment. Try --check in a minute.\n`
+    + `If nobody is, an invitation was cut off. Then delete this file and repeat the command: ${lock}`);
+}
+process.on('exit', () => { try { fs.unlinkSync(lock); } catch { /* gone */ } });   // rmSync leaves files whose path has an umlaut (Node 24, Windows)
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
 // Traces of somebody on this seat: it is listening, it wrote in the last half hour, or it has just been invited.
 const { leases = [], staleAfterMs = 60_000 } = readJson('leases.json');
 const last = written(to).at(-1);
@@ -108,19 +134,6 @@ if (trace && !given['--again']) {
   stop(`${to} ${trace}. One seat is for one assistant. If its window is open, let the owner say "Check mail" there.\n`
     + 'If it is closed, or the owner wants to start over, repeat this command with --again.');
 }
-fs.mkdirSync(invites, { recursive: true });
-const at = new Date().toISOString();
-try {
-  // Moving the old one away and creating the new one each work for one caller only.
-  if (earlier) { const old = `${invitation}.${process.pid}`; fs.renameSync(invitation, old); fs.rmSync(old, { force: true }); }
-  fs.writeFileSync(invitation, JSON.stringify({ from, at }), { flag: 'wx' });
-} catch (error) {
-  if (!['EEXIST', 'ENOENT'].includes(error.code)) throw error;
-  stop(`Somebody else is inviting ${to} at this moment. Try --check in a minute.`);
-}
-let sent = false;
-process.on('exit', () => { if (!sent) fs.rmSync(invitation, { force: true }); });
-
 const waiting = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 if (!twin) {
   const added = run(path.join(bin, 'mailbox.js'), ['init', '--root', root, '--add-agents', '--agents', to]);
@@ -136,10 +149,12 @@ while (!(readJson('endpoint.json').seats ?? []).includes(to)) {
 }
 
 const word = `${WORDS[randomInt(WORDS.length)]} ${randomInt(10, 100)}`;
+// Noted before it is sent: if this breaks off in between, the next invitation sees that a test may be on its way.
+const at = new Date().toISOString();
+keep({ from, at, word });
 const { seq } = ask('send', '--to', to, '--kind', 'task', '--preserve-baton', '--subject', 'Connection test',
   '--body', `Reply with the words: ready, ${word}. Change nothing.`);
-fs.writeFileSync(invitation, JSON.stringify({ from, at, seq, word }));
-sent = true;
+keep({ from, at, seq, word });
 const guide = GUIDE[to.toLowerCase()] ?? 'AGENTS.md';
 const rules = fs.existsSync(path.join(root, guide)) ? ` Before you change files, read ${guide} in this folder.${/^(claude|codex|grok)$/i.test(to) ? '' : ` It may name only claude, codex and grok. Your seat is still ${to}.`}` : '';
 const call = 'node .ai-bus/bin/worker-client.js';

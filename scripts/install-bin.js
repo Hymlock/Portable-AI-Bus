@@ -180,7 +180,7 @@ function main() {
       throw new Error(done === 0 ? `nothing was changed: ${error.message}`
         : `stopped half way: ${done} of ${ready.length} files are new. Don't start the bus. Run the same command again. (${error.message})`);
     } finally {
-      for (const { tmp } of ready) try { fs.rmSync(tmp, { force: true }); } catch { /* still held; it does no harm */ }
+      for (const { tmp } of ready) try { fs.unlinkSync(tmp); } catch { /* still held; it does no harm */ }
     }
   }
   console.log(JSON.stringify({ dryRun: args.dryRun, binDir, commit: manifest.commit, files: Object.keys(manifest.files).length, scripts: Object.keys(manifest.scripts).length, conflictScripts: conflictScripts.map(entry=>entry.rel), scriptBackup: manifest.scriptBackup, changedBins: changedBins.map(entry=>entry.rel), binBackup: manifest.binBackup, notUpdated }, null, 2));

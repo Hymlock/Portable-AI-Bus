@@ -267,7 +267,8 @@ export class HarnessServer {
 
   /** The existing roster is the source of authority. Add credentials only for seats
    * actually registered through the owner-controlled mailbox, and publish endpoints
-   * only after the new key exists. No rotation, worker launch or roster mutation. */
+   * only after the new key exists. The key of a seat that was taken out ends here; if the
+   * seat comes back, it gets a new one. No rotation, worker launch or roster mutation. */
   private refreshSeatCredentials() {
     if (this.seatSync || this.stopping || !this.server || !this.ownsLock) return;
     this.seatSync = (async () => {
@@ -282,6 +283,11 @@ export class HarnessServer {
         await this.provisionSeat(agent);
       }
       if (this.stopping) return;
+      for (const [agent, file] of this.seatTokenPaths) if (!agents.includes(agent)) {
+        for (const [token, principal] of this.principals) if (principal.kind === 'seat' && principal.id === agent) this.principals.delete(token);
+        await fs.rm(file, { force: true });
+        this.seatTokenPaths.delete(agent);
+      }
       const seats = agents.filter(agent => this.seatTokenPaths.has(agent));
       if (JSON.stringify(endpoint.seats) !== JSON.stringify(seats))
         await this.atomicJson(this.endpointPath, { ...endpoint, seats });

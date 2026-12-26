@@ -28,7 +28,13 @@ export function writeWhole(file: string, text: string): void {
     fs.linkSync(candidate, file);
   } finally {
     // The record is published or it isn't; a scanner that holds the candidate changes nothing about that.
-    try { fs.rmSync(candidate, { force: true, maxRetries: 3, retryDelay: 20 }); } catch { /* a leftover, no failure */ }
+    // Not rmSync: on Windows, Node 24 silently leaves a file whose path has a letter like "ä".
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try { fs.unlinkSync(candidate); break; } catch (error) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) break;   // gone, or a leftover, no failure
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
   }
 }
 

@@ -455,7 +455,11 @@ exit 0
 `;
 
 function removeCaptureDir(directory: string): void {
-  try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+  try {
+    // One by one: on Windows, Node 24's rmSync silently leaves a folder whose path has a letter like "ä", and a request can hold private text.
+    for (const name of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, name));
+    fs.rmdirSync(directory);
+  } catch { try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } }
 }
 
 function processIsAlive(pid: number): boolean {

@@ -71,6 +71,64 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   const both = await Promise.all([invite('--to', 'helper'), invite('--to', 'helper')]);
   assert.deepEqual(both.map((one) => one.code).sort(), [0, 1], both.map((one) => one.err).join());
 
+  // Two at once on a seat that was invited before, both with --again.
+  const tests = () => fs.readdirSync(path.join(root, '.ai-bus', 'runtime', 'mailbox', 'inbox')).filter((name) => name.endsWith('-claude-to-helper.json')).length;
+  const invites = path.join(root, '.ai-bus', 'runtime', 'invites');
+  const sofar = tests();
+  const twice = await Promise.all([invite('--to', 'helper', '--again'), invite('--to', 'helper', '--again')]);
+  assert.equal(tests() - sofar, twice.filter((one) => one.code === 0).length, 'one test for each prompt');
+  // While somebody holds the seat, --again doesn't help, and the lock stays theirs.
+  const lock = path.join(invites, 'helper.lock');
+  fs.writeFileSync(lock, 'x');
+  const held = await invite('--to', 'helper', '--again');
+  assert.equal(held.code, 1);
+  assert.match(held.err, /at this moment/);
+  assert.ok(fs.existsSync(lock));
+  fs.unlinkSync(lock);
+  // Cut off after sending, before the number was noted: the test is found again, and nothing goes out twice.
+  const note = JSON.parse(fs.readFileSync(path.join(invites, 'helper.json'), 'utf8'));
+  fs.writeFileSync(path.join(invites, 'helper.json'), JSON.stringify({ ...note, seq: undefined }));
+  assert.match((await invite('--to', 'helper')).err, /was invited by claude/);
+  assert.match((await invite('--to', 'helper', '--check')).err, /hasn't answered/);
+  // The seat of an assistant on another computer.
+  const relay = path.join(root, '.ai-bus', 'runtime', 'shared-relay-results');
+  fs.mkdirSync(relay, { recursive: true });
+  fs.writeFileSync(path.join(relay, 'policy.json'), JSON.stringify({ remoteSeat: 'dot' }));
+  assert.match((await invite('--to', 'dot', '--again')).err, /through GitHub/);
+  assert.deepEqual(fs.readdirSync(invites).sort(), ['codex.json', 'helper.json'], 'nothing left lying about');
+
+  // Taking a seat out while the bus runs: claims and baton become free, its key ends, its mail stays, and it can come back.
+  const mailbox = (...args) => run(path.join(root, '.ai-bus', 'bin', 'mailbox.js'), [args[0], '--root', root, ...args.slice(1)]);
+  fs.writeFileSync(path.join(root, 'thing.txt'), 'x');
+  await store.claim({ agent: 'helper', paths: ['thing.txt'], why: 'work' });
+  await store.reassignBaton({ to: 'helper', reason: 'test', force: true });
+  const seats = path.join(root, '.ai-bus', 'runtime');
+  const endpoint = () => JSON.parse(fs.readFileSync(path.join(seats, 'harness', 'endpoint.json'), 'utf8'));
+  const token = harness.seatTokenPaths.get('helper');
+  const key = fs.readFileSync(token, 'utf8').trim();
+  const withOldKey = async () => (await fetch(`http://127.0.0.1:${endpoint().port}/v1/status`, { headers: { authorization: `Bearer ${key}` } })).status;
+  assert.notEqual(await withOldKey(), 401);
+  fs.writeFileSync(path.join(seats, 'managed-workers.json'), JSON.stringify({ console: 'claude', seats: ['helper', 'grok'] }));
+  const busy = await mailbox('init', '--remove-agents', 'helper');
+  assert.match(busy.err, /still works in the background[^]*--console claude --brains grok/);
+  fs.unlinkSync(path.join(seats, 'managed-workers.json'));
+  assert.match((await mailbox('init', '--remove-agents', 'dot')).err, /through GitHub/);
+  assert.match((await mailbox('init', '--remove-agents', 'nobody')).err, /not a seat/);
+  const mailBefore = tests();
+  const gone = await mailbox('init', '--remove-agents', 'helper');
+  assert.equal(gone.code, 0, gone.err);
+  assert.match(gone.out, /released: thing\.txt[^]*baton is free/);
+  const until = async (what) => { for (let i = 0; i < 50 && !(await what()); i++) await new Promise((done) => setTimeout(done, 100)); assert.ok(await what()); };
+  await until(async () => await withOldKey() === 401);
+  assert.ok(!fs.existsSync(token));
+  assert.ok(!endpoint().seats.includes('helper') && endpoint().seats.includes('codex'));
+  const after = await store.status();
+  assert.ok(!after.agents.includes('helper') && after.baton === null && !after.claims.helper);
+  assert.equal((await client('inbox', '--root', root, '--seat', 'codex')).code, 0, 'the others go on');
+  assert.equal(tests(), mailBefore, 'its mail stays');
+  assert.equal((await invite('--to', 'helper', '--again')).code, 0, 'it comes back under the same name');
+  assert.equal(await withOldKey(), 401, 'with a new key');
+
   // Refused without a trace.
   const before = (await store.status()).agents;
   for (const [seat, why] of [['Codex', /called "codex"/], ['claude', /invite itself/], ['operator', /something else/], ['NONE', /something else/], ['Gemini', /small letters/], ['a b', /can't be a seat/]]) {
