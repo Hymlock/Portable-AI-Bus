@@ -97,7 +97,7 @@ If the bus is suspended, resume it before you begin. Otherwise step 3 stops part
 
 3. Start the bus again as usual.
 
-The second step ends the bus, copies `.ai-bus` to the backup folder and brings everything up to date. Messages, goals and settings stay. Files that you changed are kept in `.ai-bus/upgrade-backups`.
+The second step ends the bus, backs up `.ai-bus` and the bus prompts (without the large `.ai-bus/toolchains` folder), and brings everything up to date. Messages, goals and settings stay. Files that you changed are kept in `.ai-bus/upgrade-backups`.
 
 ### For developers: only the programs
 
