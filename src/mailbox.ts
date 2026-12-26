@@ -1288,6 +1288,8 @@ export class MailboxStore {
       const at = nowIso();
       for (const message of messages) {
         if (message.seq === workId) continue;
+        // A separate task must not discard an acknowledged unfinished assignment.
+        if (source.kind === 'task' && message.read && !message.parkedAt) continue;
         if (this.closeCheckpoints(message, agent, `superseded by work #${workId}`, at)) {
           const file = await this.findMessagePathUnsafe(message.seq);
           if (file) await this.atomicJson(file, message);
@@ -1578,6 +1580,7 @@ export class MailboxStore {
     const at = nowIso();
     for (const message of messages) {
       if (message.seq === source.seq) continue;
+      if (message.read && !message.parkedAt) continue;
       if (this.closeCheckpoints(message, to, `superseded by inherited work #${source.seq}`, at)) {
         const file = await this.findMessagePathUnsafe(message.seq);
         if (file) await this.atomicJson(file, message);

@@ -256,3 +256,21 @@ test('hostile checkpoint text cannot bypass the parsed action boundary', async (
   assert.deepEqual(effects, { send: 0, claim: 0, release: 0, capability: 0 },
     'checkpoint bytes are prompt data and never enter action dispatch without a parsed provider action');
 });
+
+test('a new task does not make an unfinished one disappear', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pab-interrupted-'));
+  t.after(async () => { const resolved=await fs.realpath(root), temp=await fs.realpath(os.tmpdir()); if(path.dirname(resolved)===temp&&path.basename(resolved).startsWith('pab-interrupted-')) await fs.rm(resolved,{recursive:true,force:true}); });
+  const store = new MailboxStore(root);
+  await store.ensureInitialized(['claude', 'codex']);
+  await store.send({ from: 'claude', to: 'codex', kind: 'task', subject: 'first', body: 'one' });
+  const seen = [];
+  await runBrain({ providerRetryMs: [0], seat: 'codex', bus: recoveryClient(store),
+    brain: scriptedBrain(async (context) => {
+      seen.push(context.messages[0]?.subject ?? context.openWork);
+      if(seen.length>1) return {done:true};
+      await store.send({from:'claude',to:'codex',kind:'task',subject:'second',body:'two'});
+      return {done:false,note:'first is half done'};
+    }), maxWakes:3 });
+  assert.deepEqual(seen,['first','second','first is half done']);
+  assert.equal(await store.openRecoveryFor('codex'),undefined);
+});

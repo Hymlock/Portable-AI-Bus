@@ -571,6 +571,10 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // was how a successor lost the previous holder's open checkpoint (workId, note,
       // receipts) the moment credit-loss moved the baton.
       const incoming = messages[0];
+      if (incoming?.kind === 'handoff' && !recovery) {
+        recovery = await bus.loadRecovery?.(seat);
+        openWork ??= recovery?.note;
+      }
       const handoffLeavesInheritedWork = Boolean(
         recovery &&
         incoming &&
@@ -949,6 +953,16 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         }
       }
 
+      // Resume an independently retained assignment after completing this one.
+      if (!recovery && !hasOpenWork && !providerDown && workId) {
+        const left = await bus.loadRecovery?.(seat);
+        if (left && left.workId !== workId && !toldWaiting.has(left.workId)) {
+          recovery = left; openWork = left.note; hasOpenWork = true;
+          work = undefined; quietTurns = 0; quietFailures = 0;
+          try { assignmentRecall = await bus.recallAssignment?.(seat, left.workId); } catch { assignmentRecall = undefined; }
+          log('unfinished-work-resumed', { seat, workId: left.workId });
+        }
+      }
       progress({
         phase: result.broken ? 'broken' : result.exhausted ? 'spent' : result.blocked ? 'blocked'
           : (result.retainMessages || hasOpenWork || keepUnfinished) ? 'retained' : 'settled',
