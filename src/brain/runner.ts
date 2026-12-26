@@ -714,7 +714,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         if (error instanceof BudgetExceededError) {
           summary.cappedWakes += 1;
           // A task without a report isn't finished because the limit of one turn is reached; the limit on turns without mail still holds.
-          const task = String(work?.kind ?? '').toLowerCase() === 'task' && workId !== undefined && work?.seq === workId;
+          const task = transactional && Boolean(bus.openRecovery) && String(work?.kind ?? '').toLowerCase() === 'task' && workId !== undefined && work?.seq === workId;
           result = { done: !task || sentCompleting || reportedWork.has(workId!), capped: true, note: error.message };
           log('wake-capped', { seat, budget: budgetPerWake });
         } else {

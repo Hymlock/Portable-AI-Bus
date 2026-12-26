@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const Module = require('node:module');
+require('./helpers/require-fresh-dist')();
 
 // The records that the bus keeps in the user's own folder go to a folder of this test.
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'pab-home-'));
