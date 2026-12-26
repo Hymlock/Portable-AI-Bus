@@ -16,6 +16,7 @@
     "scripts/bus-processes.js",
     "scripts/bus-console.js",
     "scripts/bus-tick.js",
+    "scripts/bus-invite.js",
     "scripts/operator-heartbeat.js",
     "scripts/install-bin.js",
     "scripts/overlay-verify.js",

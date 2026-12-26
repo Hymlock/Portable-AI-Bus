@@ -742,6 +742,7 @@ export class WorkspaceBus {
       { from: 'scripts/bus-processes.js', to: path.join(paths.busDir, 'scripts', 'bus-processes.js') },
       { from: 'scripts/bus-console.js', to: path.join(paths.busDir, 'scripts', 'bus-console.js') },
       { from: 'scripts/bus-tick.js', to: path.join(paths.busDir, 'scripts', 'bus-tick.js') },
+      { from: 'scripts/bus-invite.js', to: path.join(paths.busDir, 'scripts', 'bus-invite.js') },
       { from: 'scripts/operator-heartbeat.js', to: path.join(paths.busDir, 'scripts', 'operator-heartbeat.js') },
       { from: 'node_modules/node-pty', to: path.join(paths.busDir, 'node_modules', 'node-pty') },
       { from: 'node_modules/@anthropic-ai/sdk', to: path.join(paths.busDir, 'node_modules', '@anthropic-ai', 'sdk') },
