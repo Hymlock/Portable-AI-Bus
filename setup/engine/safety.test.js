@@ -5,7 +5,7 @@ const api=require('./index'),{locked}=require('./receipts'),dl=require('./downlo
 function fixture(t){
   const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),'bus Käse & 茶-'));
   t.after(()=>fs.promises.rm(stateDir,{recursive:true,force:true}));
-  return {stateDir,modelDir:path.join(stateDir,'models'),env:{USERPROFILE:stateDir,APPDATA:stateDir,Path:'old'},
+  return {stateDir,accepted:[...new Set(api.catalog().flatMap(i=>i.acceptance.map(x=>x.id)))],modelDir:path.join(stateDir,'models'),env:{USERPROFILE:stateDir,APPDATA:stateDir,Path:'old'},
     inventory:{paths:{'winget.exe':{path:'winget.exe'}}},run:async()=>({code:0}),pause:0,tries:2};
 }
 function file(p,text='fixture'){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);return p}
@@ -91,7 +91,7 @@ test('short, broken, wrong, cancelled and oversized transfers leave no partial f
 test('a shared file survives until both selections are removed',async t=>{
   const o=fixture(t);o.fetch=async()=>new Response('abc');
   assert.equal((await api.models({fetch:async()=>Response.json(list)})).from,'online');
-  const ids=['foo','bar'];
+  const ids=['foo','bar'];o.accepted.push(...ids);
   assert.deepEqual((await api.install(ids,o)).map(x=>x.status),['installed','installed']);
   assert.equal((await api.uninstall(['foo'],o))[0].status,'removed');
   assert.equal((await api.verify(['bar'],o))[0].status,'already');
@@ -385,4 +385,23 @@ test('programs are found under the names that Windows really lists',async()=>{
     assert.equal(have.jdk.path,path.join(dir,'jdk/bin/javac.exe'));
     assert.equal((await look([{DisplayName:'Eclipse Temurin JDK with Hotspot 11.0.2+1 (x64)',InstallLocation:dir}])).have.jdk,undefined);
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('install consent preflight rejects unknown, missing and incomplete dependency acceptance before any work',async t=>{
+  const o=fixture(t);let invoked=0;o.run=async()=>{invoked++;return {code:0}};o.fetch=async()=>{invoked++;throw Error('unexpected network')};
+  delete o.accepted;
+  assert.match((await api.install(['git'],o))[0].reason,/Accept the licenses/);
+  o.accepted=['git'];
+  for(const ids of [['git','not-listed'],['git','python']]){
+    const rows=await api.install(ids,o);assert.equal(rows.length,2);assert.ok(rows.every(r=>r.status==='failed'&&/Unknown install choice/.test(r.reason)));
+  }
+  for(const [ids,accepted,missing] of [[['git','comfy'],['git','comfy'],'vc-runtime'],[['voice'],['voice','vc-runtime'],'python'],[['sky'],['sky','cpp','msvc','cmake','ninja'],'vcpkg'],[['ext'],[],'ext']]){
+    o.accepted=accepted;const rows=await api.install(ids,o);assert.ok(rows.every(r=>r.status==='failed'&&r.reason.includes(missing)));
+  }
+  assert.equal(invoked,0);assert.deepEqual(api.ours(o),[]);
+  for(const id of ['voice','sky','comfy','ext']){
+    const accepted=api.catalog().find(x=>x.id===id).acceptance.map(x=>x.id);
+    assert.equal(api.installConsent([id],accepted),'');
+  }
+  assert.equal(api.installConsent(['bus','node'],['node']),'');
 });

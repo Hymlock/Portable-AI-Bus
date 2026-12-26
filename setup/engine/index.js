@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {items,catalog,kits}=require('./catalog');
+const {items,catalog,kits,acceptance}=require('./catalog');
 const {detect,run}=require('./detect');
 const result=(id,status,reason)=>({id,status,reason});
 function readReport(text){
@@ -91,7 +91,17 @@ async function installModel(id,model,tx,o,progress){
   }
   return added;
 }
+// This is the authoritative preflight, before any receipt lock, detection, download or program invocation.
+function installConsent(ids,accepted){
+  const listed=new Set(catalog().map(x=>x.id));
+  if(!Array.isArray(ids)||!ids.every(id=>typeof id==='string'&&(listed.has(id)||lookup(id))))return 'Unknown install choice.';
+  const yes=new Set(Array.isArray(accepted)?accepted.filter(id=>typeof id==='string'):[]);
+  const missing=[...new Set(ids.flatMap(id=>lookup(id)?[id]:acceptance(id).map(x=>x.id)))].filter(id=>!yes.has(id));
+  return missing.length?'Accept the licenses on the Review page first: '+missing.join(', ')+'.':'';
+}
 async function install(ids,o={}){
+  const refusal=installConsent(ids,o.accepted);
+  if(refusal)return (Array.isArray(ids)?ids:[]).map(id=>result(id,'failed',refusal));
   return batch(ids,o,async(id,tx,progress)=>{
     const model=lookup(id),item=items.get(id);
     let pc=await detect(o),added=false,restart=false;
@@ -197,4 +207,4 @@ async function uninstall(ids,o={}){
   ordered.forEach(({i},n)=>{results[i]=rows[n]});
   return results;
 }
-module.exports={detect,catalog,models,install,readReport,verify,ours,uninstall,run};
+module.exports={detect,catalog,models,install,installConsent,readReport,verify,ours,uninstall,run};

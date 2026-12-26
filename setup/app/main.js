@@ -159,11 +159,13 @@ const ACTIONS = {
   close: () => win.close(),
 
   /** Installs what was ticked. The bus comes last, so that a stopped install may leave tools behind, but no half bus. */
-  install: ({ ids, bus: typed, icon, modelDir, other }) => alone(async (signal) => {
+  install: ({ ids, bus: typed, icon, modelDir, other, accepted }) => alone(async (signal) => {
+    const refusal = engine.installConsent(ids, accepted);
+    if (refusal) throw new Error(refusal);
     const bus = chosen(typed);
     if (other) save({ other: true });
     const results = [], tools = ids.filter((id) => id !== 'bus');
-    if (tools.length) results.push(...await engine.install(tools, { assets: { vsix: packed('portable-ai-bus.vsix') }, busDir: bus, modelDir, signal, on: tell }));
+    if (tools.length) results.push(...await engine.install(tools, { assets: { vsix: packed('portable-ai-bus.vsix') }, busDir: bus, modelDir, accepted, signal, on: tell }));
     if (ids.includes('bus')) {
       found = await engine.detect();
       if (signal.aborted) results.push({ id: 'bus', status: 'skipped', reason: 'You stopped the install.' });
