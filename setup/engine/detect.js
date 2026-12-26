@@ -130,7 +130,8 @@ async function detect(o={}) {
     const f=path.join(env.LOCALAPPDATA||home,'Programs',file);
     if(isFile(f))put(id,'',f,'desktop');
   }
-  for(const [id,dir] of [['vcpkg',env.VCPKG_ROOT],['sdk',env.ANDROID_HOME||env.ANDROID_SDK_ROOT],['sky',env.CommonLibSSEPath]]){
+  const androidSdk=env.ANDROID_HOME||env.ANDROID_SDK_ROOT||path.join(env.LOCALAPPDATA||path.join(home,'AppData/Local'),'Android/Sdk');
+  for(const [id,dir] of [['vcpkg',env.VCPKG_ROOT],['sdk',androidSdk],['sky',env.CommonLibSSEPath]]){
     if(!dir)continue;
     const f=path.join(dir,({vcpkg:'vcpkg.exe',sdk:'cmdline-tools/latest/bin/sdkmanager.bat',sky:'include/RE/Skyrim.h'})[id]);
     if(isFile(f))put(id,'',f,'folder');
@@ -160,7 +161,7 @@ async function detect(o={}) {
   if(have.comfy)for(const id of ['pic','vid','snd'])put(id,have.comfy.version,have.comfy.path,'workflow');
   for(const [id,parts] of Object.entries(kits))if(parts.every(k=>have[k]))put(id,'',have[parts[0]].path,'kit');
   const gpu=(facts.cards||[]).sort((a,b)=>b.gb-a.gb)[0]||null;
-  const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have};
+  const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have,androidSdk};
   const fresh={...env};for(const k in fresh)if(k.toUpperCase()==='PATH')delete fresh[k];
   fresh.PATH=facts.path||env.PATH||env.Path||'';
   Object.defineProperty(result,'runtime',{value:{env:fresh,existingNode:!!facts.paths?.['node.exe']||(facts.installed||[]).some(a=>display.node.test(a.DisplayName)),paths:facts.paths||{}}});

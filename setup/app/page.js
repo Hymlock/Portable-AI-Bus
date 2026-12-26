@@ -309,7 +309,7 @@ const A = {
   next() { S.step++; draw(1); if (S.step === 1 && !S.pc) detect(); }, back() { S.step--; draw(1); }, recheck: detect,
   install: () => { if (licensed().length && !S.licence) return; const notes = S.retryNotes; S.retryNotes = null; return install(false, notes); }, skip() { ask('Install only the bus?', 'Setup installs the bus in the folder you chose, and Node.js (free, MIT license) if it is missing. You can add everything else later.', 'Install only the bus', () => install(true)); },
   retry() { S.retryNotes = S.notes; S.on = S.results.filter((r) => S.state[r.id] === 'failed').map((r) => r.id); S.licence = false; if (S.on.includes('sky') && !has('cpp') && !on('cpp')) S.on.push('cpp'); needs(); S.step = 3; draw(1); }, goon: end,
-  all() { S.licence = false; for (const i of ALL) if (!i.m && !i.own && !i.req && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.licence = false; S.on = []; draw(); },
+  all() { S.licence = false; for (const i of ALL) if (!i.m && !i.own && !i.req && i.id !== 'apk' && !has(i.id) && !why(i) && !on(i.id)) S.on.push(i.id); draw(); }, none() { S.licence = false; S.on = []; draw(); },
   text: textDialog, check() { ask('Has your assistant finished?', 'Setup now looks for each tool. Anything that is missing is listed, and you can let setup install it.', 'Check now', check, 'Not yet'); },
   async back2() { clearInterval(timer); S.asst = false; await call('handBack'); S.step = 2; S.licence = false; draw(1); },
   async voicecopy() { await call('copy', $('#sayvoice').textContent); $('#saidvoice').textContent = 'Copied'; },

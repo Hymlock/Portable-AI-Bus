@@ -116,7 +116,7 @@ async function install(ids,o={}){
         if(pc.have[key])return;
         const tool=items.get(key);
         if(key==='node'&&pc.runtime.existingNode)fail('This computer has an older Node.js. Update it to version 22 or newer from its official page, then try again.');
-        if(tool.how==='manual')throw Object.assign(Error((added?'Java is ready. ':'')+'Google asks you to accept its license yourself. Open the official page and get the command line tools there.'),{skip:true});
+        if(tool.how==='manual')throw Object.assign(Error((added?'Java is ready. ':'')+'Google asks you to accept its license yourself. Open the official page and download the command line tools only for Windows. Unpack the contents of cmdline-tools into '+path.join(pc.androidSdk,'cmdline-tools/latest')+' (so bin/sdkmanager.bat is in that folder). Then press Try again.'),{skip:true});
         if(key==='voice')await part('python');
         o.signal?.throwIfAborted();
         if(['voice','hear','vcpkg','sky','comfy'].includes(key)){

@@ -413,3 +413,13 @@ test('receipt places show only absolute recorded paths, unowned tool removal run
  const before=invoked;assert.equal((await api.uninstall(['gh'],o))[0].status,'skipped');assert.equal(invoked,before);
  assert.equal((await api.uninstall(['git'],o))[0].status,'removed');assert.deepEqual(api.places(o),{});
 });
+test('Android kit names manual SDK folder and detects default, configured or PATH tools',async t=>{
+ const o=fixture(t);o.env.LOCALAPPDATA=path.join(o.stateDir,'Local');o.inventory.paths['javac.exe']={path:file(path.join(o.stateDir,'java/bin/javac.exe')),version:'17.0.12'};
+ const def=path.join(o.env.LOCALAPPDATA,'Android/Sdk'),expected=path.join(def,'cmdline-tools/latest');
+ assert.equal((await api.detect(o)).androidSdk,def);
+ const missing=(await api.install(['apk'],o))[0];assert.equal(missing.status,'skipped');assert.ok(missing.reason.includes(expected));
+ file(path.join(expected,'bin/sdkmanager.bat'));assert.equal((await api.detect(o)).have.apk.how,'kit');
+ o.env.ANDROID_SDK_ROOT=path.join(o.stateDir,'custom-sdk');assert.equal((await api.detect(o)).have.apk,undefined);
+ file(path.join(o.env.ANDROID_SDK_ROOT,'cmdline-tools/latest/bin/sdkmanager.bat'));assert.equal((await api.detect(o)).have.apk.how,'kit');
+ o.env.ANDROID_HOME=path.join(o.stateDir,'other-sdk');o.inventory.paths['sdkmanager.bat']={path:file(path.join(o.stateDir,'on-path/sdkmanager.bat'))};assert.equal((await api.detect(o)).have.apk.how,'kit');
+});

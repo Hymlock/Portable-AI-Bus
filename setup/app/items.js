@@ -20,7 +20,7 @@ const GROUPS = [
   { t: 'Building kits', d: 'Each kit is separate. Take only the ones for things you want to build.', i: [
     { id: 'cpp', n: 'C++ development kit', d: 'For building programs, libraries and game plugins in C++. Microsoft\'s C++ Build Tools, CMake, Ninja and vcpkg. This one can take an hour or more, so let it finish.' },
     { id: 'sky', n: 'Skyrim plugin add-on', d: 'CommonLibSSE-NG, the library for making Skyrim plugins. Uses the C++ development kit.', p: 'cpp' },
-    { id: 'apk', n: 'Android app kit', d: 'Android command-line tools and Java, for making APK files.' },
+    { id: 'apk', n: 'Android app kit', d: 'For making APK files. Setup installs Java. Download Google’s command-line tools yourself and accept the license on Google’s page. Tick this kit separately; it is not chosen by Tick all tools.' },
     { id: 'exe', n: 'Windows program kit', d: 'NSIS and Electron, for making setup files and EXE programs.' }] },
   { t: 'Create with AI on this computer', d: 'Models are optional and never ticked for you. You can add them later.', list: 1, i: [
     { id: 'comfy', n: 'ComfyUI', d: 'The workshop that runs picture, video and sound models. Comes with its Manager and add-ons, and Microsoft\'s Visual C++ runtime if it is missing.' },
