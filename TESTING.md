@@ -87,7 +87,7 @@ The test summary counts skipped tests, and each one gives its reason.
 
 So a good result on Linux says little about background workers on Windows. Run the check on Windows too before you hand out a build.
 
-On GitHub, `npm run check` and the `.vsix` check are set up for Windows and Ubuntu, for each pull request to `main`, each push to `main` or to a branch of an assistant (`codex/`, `claude/`, `grok/`), once a week and on demand. The VS Code tests are set up for Ubuntu only, once a week, on demand, or for a pull request with the label `vscode-tier`. Nothing is tested on macOS.
+On GitHub, `npm run check` and the `.vsix` check are set up for Windows, Ubuntu and macOS, for each pull request to `main`, each push to `main` or to a branch of an assistant (`codex/`, `claude/`, `grok/`), once a week and on demand. The VS Code tests are set up for Ubuntu only, once a week, on demand, or for a pull request with the label `vscode-tier`. macOS runs the automatic checks, not the VS Code integration tier; that is not proof of real use on a Mac.
 
 ## Check an installation
 

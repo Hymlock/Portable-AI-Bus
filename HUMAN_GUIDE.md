@@ -1,10 +1,10 @@
 # Your guide to Portable AI Bus
 
-In VS Code, open the Command Palette and run **Portable AI Bus: Mailbox Status**. To switch projects, run **Portable AI Bus: Choose Project**. These commands work without chat.
-
 This guide is for the person who owns the project. It assumes that the bus is installed, as the [README](README.md) describes. If you want every command and option, see the [operator guide](OPERATOR.md).
 
 You don't have to type the commands here yourself. You can ask the assistant in your chat window to do it. The commands show what to ask for, and they let you check.
+
+If you installed with Windows setup, open Portable AI Bus from Start or its desktop icon to start, pause or continue a project, check for updates under Your projects, add tools or uninstall. In VS Code, the Command Palette's **Portable AI Bus: Mailbox Status** shows the bus state and **Portable AI Bus: Choose Project** switches projects.
 
 You can write to your assistants in your own language, if they understand it. The commands, the file names and joint voice are in English.
 
@@ -136,7 +136,7 @@ A remote helper works on another computer, so neither of these stops it. Its con
 
 **Remove the bus from a project:** this deletes things for good, so check that you are in the right project folder and do it in this order.
 
-1. End joint voice if it is on. End the supervisor first, then the workers, the connection to a remote helper and the server, all for this project only. If you are removing the bus for good, also revoke the remote helper's activation.
+1. End joint voice if it is on. Use the bus-down.js command above to stop the supervisor, workers and server for this project only. If it has a remote helper, ask your assistant to end the remote connection separately. If you are removing the bus for good, also revoke the remote helper's activation.
 2. Copy everything you want to keep out of `.ai-bus` and `tmp/ai-prompts`: messages, settings, proof of work, and anything you put there yourself. Keep the copy private. Check that it is complete.
 3. In VS Code, run **Portable AI Bus: Remove Workspace Bus**. It keeps instruction files that you changed, and `.ai-bus/toolchains`. It deletes everything else in `.ai-bus`, and `tmp/ai-prompts`, even files that you changed there.
 
