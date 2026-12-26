@@ -120,7 +120,7 @@ node setup/app/bus-tool.js start --root "path/to/your/project" --console claude 
 
 `--console` is the assistant that you chat with. The last line puts everything into the project, with the instruction files for your assistants, hides `.ai-bus` from Git and starts the bus. We have used it on Windows. Nobody has told us yet whether it works on a Mac or on Linux.
 
-**If your project has no `.ai-bus/scripts`,** because you started the bus there with `bus-up.js` from the copy, run `node setup/app/bus-tool.js add --root "path/to/your/project"` in the copy once. It adds what is missing and keeps your messages. Or type the later commands in the folder where you unpacked the bus, and change two things: leave out `.ai-bus/` in front of `scripts`, and write your project's folder instead of the dot after `--root`. For example, `node .ai-bus/scripts/bus-restart.js --root . --console claude` becomes `node scripts/bus-restart.js --root "path/to/your/project" --console claude`. Commands that contain `.ai-bus/bin` stay as they are, and you type those in your project's folder.
+**If your project has no `.ai-bus/scripts`,** because you started the bus there with `bus-up.js` from the copy, run `node setup/app/bus-tool.js add --root "path/to/your/project"` in the copy once. It adds what is missing and keeps your messages. Or type the later commands in the folder where you unpacked the bus, and change two things: leave out `.ai-bus/` in front of `scripts`, and write your project's folder instead of the dot after `--root`. For example, `node .ai-bus/scripts/bus-restart.js --root . --console claude --brains none` becomes `node scripts/bus-restart.js --root "path/to/your/project" --console claude --brains none`. Commands that contain `.ai-bus/bin` stay as they are, and you type those in your project's folder.
 
 ## Set up your assistants
 
@@ -204,7 +204,7 @@ Open Codex in the same project folder, paste the prompt, and send it. If it asks
    Then mark it as read:
    node .ai-bus/bin/worker-client.js read --root . --seat codex --seqs NUMBER
 
-   After that, tell me that you are connected. When I say "check mail", run inbox with --all in place of --after-seq BEFORE. Follow the newest instructions that apply, answer on the bus, and mark what you have dealt with as read. If it said "hasMore":true, look again. Before you change files, read AGENTS.md in this folder, if there is one. If a command fails, show me the message and change nothing.
+   After that, tell me that you are connected. When I say "check mail", run inbox with --all in place of --after-seq BEFORE. If it says "hasMore":true, run it again with --after-seq and the last number you saw, until you have read everything. Then follow the newest instructions that apply, answer on the bus, and mark what you have dealt with as read. Before you change files, read AGENTS.md in this folder, if there is one. If a command fails, show me the message and change nothing.
    ```
 
    For Claude, write `CLAUDE.md` instead of `AGENTS.md`.
