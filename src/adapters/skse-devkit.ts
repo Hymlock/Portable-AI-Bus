@@ -140,6 +140,7 @@ const SCRUB_ALLOW = new Set([
   'SKSE_DEVKIT_ROOT',
   'AI_BUS_VCVARS64',
   'VCPKG_ROOT',
+  'CommonLibSSEPath',
   'VCPKG_VISUAL_STUDIO_PATH',
   'VCPKG_DEFAULT_TRIPLET'
 ]);
@@ -148,6 +149,7 @@ export class SkseDevkitAdapter {
   readonly workspaceRoot: string;
   readonly root: string;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly namedKit: boolean;
   private readonly toolchainBootstrap?: (env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>;
   private preparedEnv?: Promise<{ env: NodeJS.ProcessEnv; notes: string[]; sdk: WindowsSdkSelection | null }>;
 
@@ -156,6 +158,7 @@ export class SkseDevkitAdapter {
     this.env = options.env ?? process.env;
     this.toolchainBootstrap = options.toolchainBootstrap;
     this.root = resolveDevkitRoot(options);
+    this.namedKit = Boolean(options.explicitRoot?.trim() || this.env.SKSE_DEVKIT_ROOT?.trim());
   }
 
   static resolveRoot(options: SkseDevkitResolveOptions): string {
@@ -195,10 +198,10 @@ export class SkseDevkitAdapter {
     const effectiveEnv = prepared.env;
     const rootExists = await exists(this.root);
     const notes: string[] = [...prepared.notes];
-    if (!rootExists) {
+    if (!rootExists && this.namedKit) {
       notes.push(`Devkit root does not exist: ${this.root}`);
     }
-    if (!(await exists(path.join(this.root, 'CMakeLists.txt')))) {
+    if (rootExists && !(await exists(path.join(this.root, 'CMakeLists.txt')))) {
       notes.push('Devkit root has no CMakeLists.txt (expected). Use a project sourceDir for configure/build.');
     }
 
@@ -229,28 +232,41 @@ export class SkseDevkitAdapter {
       { name: 'mt', relatives: ['tools/windows-sdk/bin/mt.exe'], bare: process.platform === 'win32' ? 'mt.exe' : 'mt' }
     ];
 
-    const tools: ToolPresence[] = [];
-    for (const spec of toolSpecs) {
-      const found = await findTool(this.root, spec.relatives, spec.bare, effectiveEnv);
-      tools.push({ name: spec.name, path: found, present: Boolean(found) });
-    }
-
-    const commonLibRoot = await firstExisting([
+    // An explicitly named kit never silently picks up setup's private libraries.
+    const localCommonLib = await firstExisting([
       path.join(this.root, 'libraries', 'CommonLibSSE-NG'),
       path.join(this.root, 'libraries', 'commonlibsse-ng'),
       path.join(this.root, 'CommonLibSSE-NG'),
       path.join(this.root, 'external', 'CommonLibSSE-NG'),
       path.join(this.root, 'lib', 'CommonLibSSE-NG'),
-      path.join(this.root, 'deps', 'CommonLibSSE-NG')
+      path.join(this.root, 'deps', 'CommonLibSSE-NG'),
+      this.namedKit ? '' : (this.env.CommonLibSSEPath ?? '')
     ]);
+    const setupLibrary: SetupTree = this.namedKit || localCommonLib ? { root: null } : await findSetupTree(this.env, 'sky');
+    const commonLibRoot = localCommonLib ?? setupLibrary.root;
     const commonLibCmake = commonLibRoot ? await firstExisting([path.join(commonLibRoot, 'CMakeLists.txt')]) : null;
     const headersSample = commonLibRoot ? await sampleHeaders(commonLibRoot, 8) : [];
 
-    const vcpkgRoot = await firstExisting([
+    const localVcpkg = await firstExisting([
       path.join(this.root, 'tools', 'vcpkg'),
       path.join(this.root, 'vcpkg'),
-      effectiveEnv.VCPKG_ROOT ?? ''
+      this.env.VCPKG_ROOT ?? ''
     ]);
+    const setupVcpkg: SetupTree = this.namedKit || localVcpkg ? { root: null } : await findSetupTree(this.env, 'vcpkg');
+    const vcpkgRoot = localVcpkg ?? setupVcpkg.root ?? (this.namedKit ? null : await firstExisting([effectiveEnv.VCPKG_ROOT ?? '']));
+    const tools: ToolPresence[] = [];
+    for (const spec of toolSpecs) {
+      const found = spec.name === 'vcpkg' && vcpkgRoot
+        ? await findTool(vcpkgRoot, ['vcpkg.exe', 'vcpkg'], '', {}) ?? await findTool(this.root, spec.relatives, spec.bare, effectiveEnv)
+        : await findTool(this.root, spec.relatives, spec.bare, effectiveEnv);
+      tools.push({ name: spec.name, path: found, present: Boolean(found) });
+    }
+    if (this.namedKit) notes.push('An explicitly named devkit is used without setup-owned library fallback.');
+    if (setupLibrary.root && setupLibrary.root === commonLibRoot) notes.push('CommonLibSSE-NG: using the setup-owned installation at ' + setupLibrary.root);
+    else if (!commonLibRoot && setupLibrary.problem) notes.push(setupLibrary.problem);
+    if (setupVcpkg.root && setupVcpkg.root === vcpkgRoot) notes.push('vcpkg: using the setup-owned installation at ' + setupVcpkg.root);
+    else if (!vcpkgRoot && setupVcpkg.problem) notes.push(setupVcpkg.problem);
+    if (!rootExists && !this.namedKit && !commonLibRoot) notes.push('No project devkit or usable setup-owned CommonLibSSE-NG: ' + this.root);
     const toolchainFile = vcpkgRoot
       ? await firstExisting([path.join(vcpkgRoot, 'scripts', 'buildsystems', 'vcpkg.cmake')])
       : null;
@@ -276,7 +292,7 @@ export class SkseDevkitAdapter {
     if (!commonLibRoot || !commonLibCmake) notes.push('CommonLibSSE-NG with CMakeLists.txt was not found.');
     if (!toolchainFile) notes.push('The vcpkg CMake toolchain file was not found.');
     if (process.platform === 'win32' && !prepared.sdk) notes.push('No complete Windows SDK has rc.exe, mt.exe, um/windows.h, and um/x64/kernel32.lib.');
-    const ready = rootExists && missingTools.length === 0 && Boolean(commonLibRoot && commonLibCmake && toolchainFile) &&
+    const ready = (rootExists || (!this.namedKit && Boolean(commonLibRoot))) && missingTools.length === 0 && Boolean(commonLibRoot && commonLibCmake && toolchainFile) &&
       (process.platform !== 'win32' || Boolean(prepared.sdk));
 
     return {
@@ -327,6 +343,7 @@ export class SkseDevkitAdapter {
       assertSafeToken(options.preset, 'preset');
       return this.runFixed({
         action: 'configure',
+        toolEnv: toolEnv(inv),
         executable: cmake,
         // Preset binaryDir must not bypass the jail or silently ignore --build-dir.
         // Configure, build, test and the receipt must name the same directory.
@@ -355,6 +372,7 @@ export class SkseDevkitAdapter {
     }
     return this.runFixed({
       action: 'configure',
+      toolEnv: toolEnv(inv),
       executable: cmake,
       args,
       cwd: sourceDir,
@@ -376,6 +394,7 @@ export class SkseDevkitAdapter {
     }
     return this.runFixed({
       action: 'build',
+      toolEnv: toolEnv(inv),
       executable: cmake,
       args,
       cwd: sourceDir,
@@ -392,6 +411,7 @@ export class SkseDevkitAdapter {
     const ctest = inv.tools.find((tool) => tool.name === 'ctest' && tool.present)?.path ?? 'ctest';
     return this.runFixed({
       action: 'test',
+      toolEnv: toolEnv(inv),
       executable: ctest,
       args: ['--test-dir', buildDir, '--output-on-failure', '--no-tests=error'],
       cwd: sourceDir,
@@ -434,7 +454,7 @@ export class SkseDevkitAdapter {
         const line = lines[index];
         if (line.toLowerCase().includes(query.toLowerCase())) {
           hits.push({
-            path: path.relative(this.root, filePath).replace(/\\/g, '/'),
+            path: path.relative(isInside(inv.commonLib.root!, this.root) ? this.root : inv.commonLib.root!, filePath).replace(/\\/g, '/'),
             line: index + 1,
             preview: line.trim().slice(0, 240)
           });
@@ -526,6 +546,7 @@ export class SkseDevkitAdapter {
     sourceDir: string | null;
     buildDir: string | null;
     timeoutMs?: number;
+    toolEnv?: NodeJS.ProcessEnv;
   }): Promise<SkseCommandReceipt> {
     const started = Date.now();
     const startedAt = new Date(started).toISOString();
@@ -562,7 +583,7 @@ export class SkseDevkitAdapter {
       try {
         child = spawn(input.executable, input.args, {
           cwd: input.cwd,
-          env: scrubEnv(prepared.env),
+          env: scrubEnv({ ...prepared.env, ...input.toolEnv }),
           shell: false,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -636,6 +657,72 @@ export class SkseDevkitAdapter {
     }
     return this.preparedEnv;
   }
+}
+
+function toolEnv(inv: SkseDevkitInventory): NodeJS.ProcessEnv {
+  return { CommonLibSSEPath: inv.commonLib.root ?? undefined, VCPKG_ROOT: inv.vcpkg.root ?? undefined };
+}
+type SetupTree = { root: string | null; problem?: string };
+const SETUP_SIGNALS = {
+  sky: { name: 'CommonLibSSE-NG', signs: ['CMakeLists.txt', 'include/RE/Skyrim.h'] },
+  vcpkg: { name: 'vcpkg', signs: ['vcpkg.exe', '.vcpkg-root', 'scripts/buildsystems/vcpkg.cmake'] }
+};
+const sameLocalPath = (a: string, b: string) => path.relative(a, b) === '';
+/** Only finished setup-owned receipts, at the exact installer-owned location. No execution or copies. */
+async function findSetupTree(env: NodeJS.ProcessEnv, key: keyof typeof SETUP_SIGNALS): Promise<SetupTree> {
+  const { name, signs } = SETUP_SIGNALS[key];
+  const bad = (why: string): SetupTree => ({ root: null, problem: name + ': ' + why + '. Open Portable AI Bus setup, Add tools, and reinstall the missing tool.' });
+  if (!env.LOCALAPPDATA || !path.isAbsolute(env.LOCALAPPDATA)) return { root: null };
+  let local: string;
+  try { local = await fs.realpath(env.LOCALAPPDATA); } catch { return { root: null }; }
+  const folder = path.join(local, 'Portable AI Bus'), root = path.join(folder, key), file = path.join(folder, 'installed.json');
+  const folderStat = await fs.lstat(folder).catch(() => null);
+  if (!folderStat) return { root: null };
+  if (!folderStat.isDirectory() || folderStat.isSymbolicLink() || !sameLocalPath(folder, await fs.realpath(folder).catch(() => ''))) return bad('setup folder is not a normal local directory');
+  const rootStat = await fs.lstat(root).catch(() => null);
+  const receipt = await fs.lstat(file).catch(() => null);
+  if (!receipt) return rootStat ? bad('folder exists but no installer receipt was found') : { root: null };
+  if (!receipt.isFile() || receipt.isSymbolicLink() || receipt.size > 64 * 1024 * 1024) return bad('installer receipt is unsafe or unreadable');
+  let list: any;
+  try { list = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return bad('installer receipt is unreadable'); }
+  if (list?.format !== 1 || !list.tools || typeof list.tools !== 'object' || Array.isArray(list.tools)) return bad('installer receipt format is invalid');
+  const eligible = key === 'sky' ? ['sky'] : ['cpp', 'vcpkg'];
+  const collections = eligible.filter(id => Object.hasOwn(list.tools, id)).map(id => list.tools[id]);
+  if (collections.some(x => !Array.isArray(x))) return bad('installer receipt contains an invalid tool list');
+  const rows = collections.flat().filter((r: any) => r && r.key === key);
+  if (!rows.length) return rootStat ? bad('folder exists but setup has no completed receipt for it') : { root: null };
+  if (rows.length !== 1 || rows[0].kind !== 'tree' || rows[0].from) return bad('setup installation is incomplete or ambiguous');
+  const row = rows[0];
+  if (typeof row.root !== 'string' || !path.isAbsolute(row.root) || !sameLocalPath(path.resolve(row.root), root)) return bad('receipt points to a different or moved installation');
+  if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink() || !sameLocalPath(root, await fs.realpath(root).catch(() => ''))) return bad('recorded setup folder is missing or redirected');
+  if (!Array.isArray(row.files) || !row.files.length || row.files.length > 500_000) return bad('receipt has no valid file inventory');
+  const names = new Map<string, string>();
+  for (const entry of row.files) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name || /[:\0]/.test(entry.name) || path.isAbsolute(entry.name) ||
+        !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256))
+      return bad('receipt has an invalid file record');
+    const normalized = entry.name.replace(/\\/g, '/');
+    if (normalized.split('/').some((part: string) => !part || part === '.' || part === '..') || normalized.startsWith('/')) return bad('receipt contains an unsafe file path');
+    const canonical = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    if (names.has(canonical)) return bad('receipt contains duplicate file paths');
+    names.set(canonical, normalized);
+  }
+  // vcpkg may have been updated legitimately; check its pinned location and required markers.
+  // CommonLib is a fixed setup checkout: every non-Git receipt file must still exist.
+  const required = signs.map(n => process.platform === 'win32' ? n.toLowerCase() : n);
+  if (required.some(n => !names.has(n))) return bad('receipt does not contain the required tool files');
+  const inspect = (key === 'sky' ? [...names.keys()].filter(n => !n.startsWith('.git/')) : required).map(n => names.get(n)!);
+  const check = async (n: string) => {
+    const target = path.join(root, ...n.split('/'));
+    const st = await fs.lstat(target).catch(() => null);
+    return Boolean(st?.isFile() && !st.isSymbolicLink() && sameLocalPath(target, await fs.realpath(target).catch(() => '')));
+  };
+  for (let i = 0; i < inspect.length; i += 100) {
+    const batch = inspect.slice(i, i + 100), ok = await Promise.all(batch.map(check));
+    const missing = ok.indexOf(false);
+    if (missing !== -1) return bad('recorded file is missing or redirected: ' + batch[missing]);
+  }
+  return { root };
 }
 
 function resolveDevkitRoot(options: SkseDevkitResolveOptions): string {
