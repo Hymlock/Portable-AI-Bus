@@ -8,6 +8,7 @@
  */
 
 import { takeLongLock } from '../lock-owner';
+import { isSeatName } from '../seat-name';
 import * as fs from 'node:fs/promises';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
@@ -257,7 +258,7 @@ export async function loadBrain(
 export async function main(argv: string[]): Promise<number> {
   const root = option(argv, '--root');
   const seat = option(argv, '--seat');
-  if (!root || !seat) {
+  if (!root || !seat || !isSeatName(seat)) {
     console.error('usage: brain --root PATH --seat AGENT [--workdir REPO] [--brain MODULE] [--budget N] [--listen-s N]');
     return 2;
   }
@@ -281,6 +282,20 @@ export async function main(argv: string[]): Promise<number> {
     return 3;
   }
   process.once('exit', lock);
+  const owner = JSON.parse(fsSync.readFileSync(path.join(runtime, `brain-${seat}.lock`), 'utf8'));
+  const drainFile = path.join(runtime, `brain-${seat}.drain.json`);
+  let acceptedDrain: {pid:number; mark:string; requestId:string; expiresAt:number} | undefined;
+  const drainRequested = () => {
+    try {
+      const stat = fsSync.lstatSync(drainFile);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) return false;
+      const job = JSON.parse(fsSync.readFileSync(drainFile, 'utf8'));
+      if (job.pid !== process.pid || typeof owner.mark !== 'string' || job.mark !== owner.mark ||
+          typeof job.requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(job.requestId) ||
+          !Number.isSafeInteger(job.expiresAt) || job.expiresAt <= Date.now()) return false;
+      acceptedDrain = job; return true;
+    } catch { return false; }
+  };
 
   const brain = await loadBrain(option(argv, '--brain'), seat, resolvedRoot, workdir);
   log('brain-loaded', { brain: brain.name, workdir });
@@ -334,8 +349,14 @@ export async function main(argv: string[]): Promise<number> {
     listenSeconds: integerOption(argv, '--listen-s', 300),
     retryBackoffMs: 60_000,
     log,
-    stopSignal
+    stopSignal, drainRequested
   });
+  if (summary.stoppedBy === 'drain' && acceptedDrain) {
+    const receipt = path.join(runtime, `brain-${seat}.drained.json`);
+    const temp = receipt + `.${process.pid}.tmp`;
+    fsSync.writeFileSync(temp, JSON.stringify({ ...acceptedDrain, drainedAt: Date.now() }), { flag: 'wx', mode: 0o600 });
+    fsSync.renameSync(temp, receipt);
+  }
 
   log('exit', summary);
   return 0;

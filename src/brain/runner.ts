@@ -112,6 +112,8 @@ export type RunnerOptions = {
   log?: (event: string, data?: unknown) => void;
   /** Resolves when the caller wants a graceful stop. */
   stopSignal?: Promise<void>;
+  /** Cooperative operator drain; only at a settled boundary, never abort an active turn. */
+  drainRequested?: () => boolean;
   /** The pause before a failed message is tried again. After a computer slept, its network needs a moment. */
   retryBackoffMs?: number;
   /**
@@ -126,7 +128,7 @@ export type RunnerSummary = {
   cappedWakes: number;
   errors: number;
   parkedMessages: number;
-  stoppedBy: 'signal' | 'maxWakes';
+  stoppedBy: 'signal' | 'maxWakes' | 'drain';
 };
 
 const DEFAULT_BUDGET = 30;
@@ -240,7 +242,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     ackKinds = DEFAULT_ACK_KINDS,
     thinkWhenIdle = false,
     log = () => {},
-    stopSignal
+    stopSignal, drainRequested
   } = options;
   if (!Number.isSafeInteger(maxQuietTurns) || maxQuietTurns < 1) {
     throw new Error('maxQuietTurns must be a positive integer');
@@ -442,8 +444,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
     }
   }
 
+  const drain = () => !hasOpenWork && !recovery && Boolean(drainRequested?.());
+  const drained = () => { summary.stoppedBy = 'drain'; log('drain-reached', { seat }); };
   try {
     while (!stopped) {
+      if (drain()) { drained(); break; }
       if (maxWakes !== undefined && summary.wakes >= maxWakes) {
         summary.stoppedBy = 'maxWakes';
         break;
@@ -452,7 +457,8 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
       // A turn during a pause costs credit, and the bus refuses everything that comes out of it.
       if (await bus.paused?.()) {
         log('bus-paused-waiting', { seat });
-        while (!stopped && await bus.paused!()) await sleep(2_000);
+        while (!stopped && !drain() && await bus.paused!()) await sleep(2_000);
+        if (drain()) { drained(); break; }
         if (stopped) break;
         log('bus-running-again', { seat });
       }
@@ -469,12 +475,16 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
 
       if (messages.length === 0 && reason !== 'startup' && !hasOpenWork) {
         let outcome: 'mail' | 'timeout';
+        const idleDrain = new AbortController();
+        const timer = drainRequested ? setInterval(() => { if (drain()) idleDrain.abort(); }, 250) : undefined;
         try {
-          outcome = await bus.listen(seat, listenSeconds, 0, stopping.signal);
+          outcome = await bus.listen(seat, listenSeconds, 0, AbortSignal.any([stopping.signal, idleDrain.signal]));
         } catch (error) {
+          if (idleDrain.signal.aborted || drain()) { drained(); break; }
           if (stopped || !await bus.paused?.()) throw error;
           continue;   // The pause ended the waiting, not a fault.
-        }
+        } finally { if (timer) clearInterval(timer); }
+        if (idleDrain.signal.aborted || drain()) { drained(); break; }
         if (stopped) break;
         reason = outcome === 'mail' ? 'mail' : 'timeout';
         if (outcome === 'mail') {
@@ -492,6 +502,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
 
       // Asked to stop while the mail was looked at: begin no new work. It stays unread. A client
       // that reads and marks in one step has already taken the mail, so that one is still handled.
+      if (transactional && drain()) { drained(); break; }
       if (stopped && transactional) break;
 
       summary.wakes += 1;
