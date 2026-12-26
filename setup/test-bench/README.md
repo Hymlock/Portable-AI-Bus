@@ -7,7 +7,7 @@ This is an **actual packaged-executable** acceptance check; it does not call ins
 From this directory, after an exact **release-candidate setup.exe** and its SHA-256 are available:
 
 ```powershell
-.\stage-sandbox.ps1 -SetupExe 'C:\path\Portable-AI-Bus-Setup-0.12.0.exe' `
+.\stage-sandbox.ps1 -SetupExe 'C:\path\Portable-AI-Bus-Setup-0.12.1.exe' `
   -ExpectedSha256 '<64 hexadecimal characters from the build receipt>' `
   -NodeExe 'C:\Program Files\nodejs\node.exe' `
   -OutputParent 'D:\existing\private\evidence' -Launch
