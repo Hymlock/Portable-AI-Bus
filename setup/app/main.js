@@ -224,6 +224,7 @@ const ACTIONS = {
     return { list: out, problem };
   },
   start: (root, seat, brains) => alone(async () => {
+    if (!['claude','codex','grok','helper'].includes(seat) || !Array.isArray(brains) || brains.length > 2 || new Set(brains).size !== brains.length || brains.some(id => id === seat || !['claude','codex','grok'].includes(id))) throw new Error('Choose at most two different signed-in background assistants, not the assistant you chat with.');
     const answer = await busTool('start', root, '--console', seat, '--brains', brains.join(',') || 'none');
     remember(root); save({ me: seat });
     return answer;

@@ -7,7 +7,7 @@ const ICON = '<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="7" widt
 const HOMEPAGE = 'https://github.com/Hymlock/Portable-AI-Bus';
 const STEPS = ['Welcome', 'Computer check', 'Choose', 'Review', 'Install', 'Start the bus'];
 const S = { view: 'wizard', page: 'home', step: 0, on: [], pc: null, bus: '', icon: true, installed: false, busMsg: '', dirMsg: '', drive: '', own: false, dir: '', licence: false,
-  jobs: [], state: {}, results: null, progress: null, asst: false, by: false, look: false, basic: false, stopping: false, proj: '', me: '', run: 'off', projects: null, offer: null, gone: null, ours: [], rm: { data: false, shared: false, tools: [] }, text: '', note: '' };
+  jobs: [], state: {}, results: null, progress: null, asst: false, by: false, look: false, basic: false, stopping: false, proj: '', me: '', run: 'off', projects: null, offer: null, gone: null, ours: [], bg: [], rm: { data: false, shared: false, tools: [] }, text: '', note: '' };
 let ALL = [], BY = {}, models = { items: [] };
 
 // ---------- what there is, what fits, how much room it needs ----------
@@ -127,6 +127,14 @@ function space() {
 }
 const team = () => ALL.filter((i) => i.ai && (has(i.id) || i.own && S.state.other));
 const seatOf = (i) => (i.own ? 'helper' : i.id);
+// A checked box is the owner's explicit confirmation that this assistant is signed in and may run unattended.
+const spare = (me) => team().filter((i) => i !== me && !i.own);
+const ticked = (me) => spare(me).filter((i) => S.bg.includes(i.id)).slice(0, 2);
+const helpers = (me) => {
+  const all = spare(me), now = ticked(me);
+  return all.length ? `<div class="field" role="group" aria-label="Background assistants"><b>Who may also work in the background?</b><p class="warn">They change files and run programs without asking you. Save your project in Git first.</p><p class="dim">Tick up to two only if you have already signed in to them and want them to work without asking. They use your own plan or credit. Leave them unticked if you are not sure.</p>${all.map((i) => `<label class="tick" for="b-${i.id}"><input type="checkbox" id="b-${i.id}" data-b="${i.id}" ${now.includes(i) ? 'checked' : ''} ${now.length >= 2 && !now.includes(i) ? 'disabled' : ''}> I have signed in to ${esc(i.n)} and allow it to work in the background.</label>`).join('')}</div>` : '';
+};
+
 // Which assistants take part in a call is the user's own choice, so their assistant asks and fills in the settings.
 const voiceText = () => { const v = S.pc.have.voice; return `Prepare joint voice for this project. The guide is ${S.bus}\\docs\\JOINT-VOICE.md. The setting "python" is ${v.python}, and "models" is ${v.models}. Ask me which voice assistants take part, show me the settings before you save them, and don't turn joint voice on until I say so.`; };
 /** What the user still has to know about a tool: where it is, how to open it, or that Windows wants a restart. */
@@ -137,13 +145,13 @@ const hints = () => { const all = S.notes ?? [], models = all.find((n) => n.kind
 const voice = () => (S.pc?.have?.voice?.python ? `<h2 style="margin:26px 0 0">Joint voice</h2>
 <div class="way"><p>Joint voice needs a few settings once in each project. When the bus runs there, paste this to your assistant:</p><blockquote id="sayvoice">${esc(voiceText())}</blockquote><p>${btn('voicecopy', 'Copy')} <span id="saidvoice" role="status" class="ok"></span></p></div>` : '');
 function ways() {
-  const t = team(), me = t[0] ?? BY.claude, bg = t.filter((i) => i !== me && !i.own), names = both(bg.map((i) => i.n)), own = me.own;
+  const t = team(), me = t.find((i) => i.id === S.me) ?? t[0] ?? BY.claude, bg = ticked(me), names = both(bg.map((i) => i.n)), own = me.own;
   const say = `Start the Portable AI Bus in this project and connect to ${own ? 'a seat of your own' : `the seat "${me.id}"`}.${bg.length ? ` Start ${names} in the background.` : ''} In the project's folder, run: node "${S.bus}\\setup\\app\\bus-tool.js" start --root . --console ${seatOf(me)} --brains ${bg.map((i) => i.id).join(',') || 'none'}. Its answer says what comes next.`;
   const cmd = `node "${S.bus}\\scripts\\bus-up.js" --root "C:\\Projects\\My project" --console ${me.id} --brains ${bg.map((i) => i.id).join(',') || 'none'}`;
   const news = S.jobs.filter((x) => S.state[x] === 'done').map(nameOf), sign = t.filter((i) => !i.own && news.includes(i.n));
   const intro = S.look ? '<h1>How to start the bus</h1>' : `<h1>${S.basic ? 'The bus is installed' : 'Everything is installed'}</h1><p>${S.by ? 'Your assistant is finished. ' : ''}${news.length ? 'Added: ' + esc(news.join(', ')) + '.' : 'Everything you chose was already on this computer.'}</p>${sign.length ? `<h2 style="margin-top:20px">First, sign in once</h2><p style="margin-top:4px">Open a terminal and type ${sign.map((i) => `<code>${i.ai}</code>`).join(' and ')}. A page opens where you sign in with your own account.</p>` : ''}${hints() ? `<h2 style="margin:26px 0 0">Good to know</h2>${hints()}` : ''}${S.state.other ? '<h2 style="margin-top:20px">First, get your other assistant ready</h2><p style="margin-top:4px">Install it and sign in, if you haven\'t yet. It has to be able to run commands on your computer.</p>' : ''}<h2 style="margin-top:20px">How to start the bus</h2>`;
   return `${intro}<p style="margin-top:4px">You only need one of these ways. After you restart your computer, start the bus again.</p>${t.length ? '' : '<p class="warn">Add an assistant first: open this setup again and choose one. The text below uses Claude Code as an example.</p>'}
-<div class="way first"><h2>Tell your assistant <span class="tag">Easiest</span></h2><p>Open your project in ${own ? 'your assistant' : me.n} and paste this:</p><blockquote id="say">${esc(say)}</blockquote><p>${btn('saycopy', 'Copy', 'go')} <span id="said" role="status" class="ok"></span></p><p class="dim">A seat is an assistant's own place on the bus, where it gets its messages. Next time, "Start the bus and connect to your seat" is enough.</p></div>
+${t.length ? `<label for="me">The assistant you chat with</label><select id="me">${t.map((i) => `<option value="${i.id}" ${i === me ? 'selected' : ''}>${esc(i.n)}</option>`).join('')}</select>` : ''}${helpers(me)}<div class="way first"><h2>Tell your assistant <span class="tag">Easiest</span></h2><p>Open your project in ${own ? 'your assistant' : me.n} and paste this:</p><blockquote id="say">${esc(say)}</blockquote><p>${btn('saycopy', 'Copy', 'go')} <span id="said" role="status" class="ok"></span></p><p class="dim">A seat is an assistant's own place on the bus, where it gets its messages. Next time, "Start the bus and connect to your seat" is enough.</p></div>
 <div class="way"><h2>Use the small window</h2><p>${S.icon ? 'Double-click the Portable AI Bus icon on your desktop' : 'Open Portable AI Bus in the Start menu'}, choose your project and press "Start the bus". This is optional. You never need this window if you use another way.</p></div>
 ${voice()}
 <h2 style="margin:26px 0 0">For power users</h2>
@@ -151,8 +159,8 @@ ${voice()}
 <div class="way"><h3>Type a command</h3>${own ? '<p>Your assistant can give you the right command for its seat.</p>' : `<p>Open a terminal and type this, with your own project's folder:</p><p><code>${esc(cmd).replace(/--\w+/g, '<span style="white-space:nowrap">$&</span>')}</code></p><p class="dim">"console" is the assistant you chat with. "brains" are the ones that work in the background.</p>`}</div>${S.look ? '' : `<div class="way"><h3>Add more later</h3><p>Open Portable AI Bus in the Start menu${S.icon ? ' or use the desktop icon' : ''}.${has('comfy') && !ALL.some((i) => i.fromList && has(i.id)) ? ' ComfyUI needs at least one model before it can make anything.' : ''}</p></div>`}`;
 }
 function panel() {
-  const t = team(), me = t.find((i) => i.id === S.me) ?? t[0], bg = t.filter((i) => i !== me && !i.own), st = S.run;
-  return `<p class="state ${st}" role="status"><b>${{ off: 'The bus is not running', on: 'The bus is running', pause: 'The bus is paused' }[st]}</b>${st === 'off' ? '' : ` in ${esc(S.proj)}`}</p>${S.note ? `<p class="warn" role="alert">${esc(S.note)}</p>` : ''}${st === 'off' ? (t.length ? `<div class="field"><label for="proj"><b>Your project's folder</b></label><div class="pick"><input id="proj" autocomplete="off" spellcheck="false" value="${esc(S.proj)}">${btn('browse', 'Browse…')}</div><label for="me" style="margin-top:8px"><b>The assistant you chat with</b></label><select id="me">${t.map((i) => `<option value="${i.id}" ${i === me ? 'selected' : ''}>${i.own ? 'My other assistant' : i.n}</option>`).join('')}</select><span class="dim">${bg.length ? `Working in the background: ${both(bg.map((i) => i.n))}.` : 'No other assistant will work in the background.'}</span></div>` : '<p>Add an assistant first. The bus needs at least one.</p>') : `<p>${st === 'on' ? `Go to ${!me || me.own ? 'your assistant' : me.n} and say what you want done. You can close this window, and the bus keeps running.` : 'Your assistants start nothing new. A task that is already running finishes its current step first.'}</p>`}<div class="acts" style="justify-content:flex-start">${st === 'off' ? (t.length ? btn('start', S.working || 'Start the bus', 'go', S.working) : '') : st === 'on' ? btn('pause', S.working || 'Pause the bus', '', S.working) : btn('resume', S.working || 'Continue', 'go', S.working)}${btn('more', 'Add more tools')}${btn('projects', 'Your projects')}${btn('uninst', 'Uninstall')}</div><p class="dim tip">You don't need this window. The easiest way is to tell your assistant to start the bus.</p><p>${btn('ways', 'Show all ways to start')}</p>`;
+  const t = team(), me = t.find((i) => i.id === S.me) ?? t[0], st = S.run;
+  return `<p class="state ${st}" role="status"><b>${{ off: 'The bus is not running', on: 'The bus is running', pause: 'The bus is paused' }[st]}</b>${st === 'off' ? '' : ` in ${esc(S.proj)}`}</p>${S.note ? `<p class="warn" role="alert">${esc(S.note)}</p>` : ''}${st === 'off' ? (t.length ? `<div class="field"><label for="proj"><b>Your project's folder</b></label><div class="pick"><input id="proj" autocomplete="off" spellcheck="false" value="${esc(S.proj)}">${btn('browse', 'Browse…')}</div><label for="me" style="margin-top:8px"><b>The assistant you chat with</b></label><select id="me">${t.map((i) => `<option value="${i.id}" ${i === me ? 'selected' : ''}>${i.own ? 'My other assistant' : i.n}</option>`).join('')}</select></div>${helpers(me)}` : '<p>Add an assistant first. The bus needs at least one.</p>') : `<p>${st === 'on' ? `Go to ${!me || me.own ? 'your assistant' : me.n} and say what you want done. You can close this window, and the bus keeps running.` : 'Your assistants start nothing new. A task that is already running finishes its current step first.'}</p>`}<div class="acts" style="justify-content:flex-start">${st === 'off' ? (t.length ? btn('start', S.working || 'Start the bus', 'go', S.working) : '') : st === 'on' ? btn('pause', S.working || 'Pause the bus', '', S.working) : btn('resume', S.working || 'Continue', 'go', S.working)}${btn('more', 'Add more tools')}${btn('projects', 'Your projects')}${btn('uninst', 'Uninstall')}</div><p class="dim tip">You don't need this window. The easiest way is to tell your assistant to start the bus.</p><p>${btn('ways', 'Show all ways to start')}</p>`;
 }
 const last = (p) => p.split('\\').filter(Boolean).at(-1);
 /** What this setup file can do for the bus that is installed: finish it, bring it to this version, or put its files in place again. */
@@ -231,7 +239,7 @@ async function finish(results) {
   if (results.some((r) => S.state[r.id] === 'failed')) { S.results = results; draw(1); return; }
   end();
 }
-function end() { S.results = null; S.asst = false; S.on = []; S.step = 5; draw(1); }
+function end() { S.bg = []; S.results = null; S.asst = false; S.on = []; S.step = 5; draw(1); }
 let timer = 0;
 function follow() {
   clearInterval(timer);
@@ -288,7 +296,7 @@ function textDialog() {
 }
 async function busFolder(value) { const mine = S.bus = value.trim(), m = await call('folder', mine); if (S.bus !== mine) return; S.busMsg = m; if (S.view === 'wizard' && S.step === 0) { $('#busmsg').textContent = m; $('#foot [data-a=next]').disabled = $('#page [data-a=skip]').disabled = Boolean(m); } }
 async function openPanel() {
-  go('panel'); if (!S.pc) await detect();
+  S.bg = []; go('panel'); if (!S.pc) await detect();
   const { list } = await call('projects').catch(() => ({ list: [] })), live = list.find((p) => p.state === 'on') ?? list.find((p) => p.state === 'pause');
   if (live) { S.proj = live.root; S.run = live.state; } else { S.run = 'off'; S.proj ||= list.find((p) => p.state === 'off')?.root ?? ''; }
   draw();
@@ -314,8 +322,8 @@ const A = {
     if (at === 'dir') S.dirMsg = dirProblem(); draw();
   },
   // the small window
-  panel: openPanel, ways() { S.view = 'wizard'; S.step = 5; S.look = true; draw(1); },
-  start() { if (!S.proj.trim()) { $('#proj').focus(); return; } const t = team(), me = t.find((i) => i.id === S.me) ?? t[0]; return work('Starting…', async () => { const r = await call('start', S.proj.trim(), seatOf(me), t.filter((i) => i !== me && !i.own).map((i) => i.id)); S.run = r.state; if (r.state === 'off') throw new Error('The bus didn\'t start.'); }); },
+  panel: openPanel, ways() { S.bg = []; S.view = 'wizard'; S.step = 5; S.look = true; draw(1); },
+  start() { if (!S.proj.trim()) { $('#proj').focus(); return; } const t = team(), me = t.find((i) => i.id === S.me) ?? t[0]; return work('Starting…', async () => { const r = await call('start', S.proj.trim(), seatOf(me), ticked(me).map((i) => i.id)); S.run = r.state; if (r.state === 'off') throw new Error('The bus didn\'t start.'); }); },
   pause: () => work('Pausing…', async () => { S.run = (await call('pause', S.proj)).state; }), resume: () => work('Continuing…', async () => { S.run = (await call('resume', S.proj)).state; }),
   async more() { S.view = 'wizard'; S.step = S.pc ? 2 : 1; S.on = []; S.jobs = []; S.look = false; S.note = ''; S.licence = false; draw(1); if (!S.pc) { await detect(); if (S.pc) { S.step = 2; draw(1); } } },
   // projects
@@ -339,7 +347,7 @@ async function update() { S.updated = null; S.note = ''; draw(1); try { S.update
 document.addEventListener('click', (e) => { const b = e.target.closest('#app [data-a]'); if (b && !b.disabled) Promise.resolve(A[b.dataset.a](b)).catch((error) => ask('That didn\'t work', esc(error.message), 'OK', () => {}, 'Close')); });
 document.addEventListener('change', (e) => {
   const { id, checked, value, dataset } = e.target;
-  if (dataset.t) { toggle(dataset.t); draw(); } else if (id === 'icon') S.icon = checked; else if (id === 'lic') { S.licence = checked; draw(); } else if (id === 'me') { S.me = value; draw(); }
+  if (dataset.t) { toggle(dataset.t); draw(); } else if (dataset.b) { const t = team(), me = t.find((i) => i.id === S.me) ?? t[0] ?? BY.claude; S.bg = ticked(me).map((i) => i.id).filter((x) => x !== dataset.b); if (checked && S.bg.length < 2 && spare(me).some((i) => i.id === dataset.b)) S.bg.push(dataset.b); draw(); } else if (id === 'icon') S.icon = checked; else if (id === 'lic') { S.licence = checked; draw(); } else if (id === 'me') { S.me = value; S.bg = []; draw(); }
   else if (id === 'drv') { S.own = value === 'own'; if (!S.own) S.drive = value; S.dirMsg = ''; draw(); if (S.own) $('#dir').focus(); }
   else if (id === 'u-data' || id === 'u-shared') S.rm[id.slice(2)] = checked; else if (id.startsWith('u-t-')) { const x = id.slice(4); S.rm.tools = S.rm.tools.filter((y) => y !== x); if (checked) S.rm.tools.push(x); }
 });
