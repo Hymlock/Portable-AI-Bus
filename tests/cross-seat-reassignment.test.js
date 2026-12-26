@@ -166,3 +166,19 @@ test('inherited receipts still suppress replay on the successor seat', async (t)
   });
   assert.equal(effects, 0, 'the successor must not replay an action the previous holder already committed');
 });
+
+test('an already-running successor loads an inherited assignment on handoff', async (t) => {
+  const { root, store, assigned } = await mailboxWithOpenWork();
+  t.after(async () => { const r=await fs.realpath(root), tmp=await fs.realpath(os.tmpdir()); if(path.dirname(r)===tmp&&path.basename(r).startsWith('pab-reassign-')) await fs.rm(r,{recursive:true,force:true}); });
+  await store.read('codex', false, assigned.seq);
+  let handed=false, context;
+  const bus={...recoveryClient(store),async listen(){
+    if(handed)return 'timeout'; handed=true;
+    await store.reassignBaton({to:'grok',reason:'codex spent',force:true});
+    await store.send({from:'codex',to:'grok',kind:'handoff',subject:'the baton is yours',body:'spent'});
+    return 'mail';
+  }};
+  await runBrain({seat:'grok',bus,maxWakes:2,brain:{name:'successor',async takeTurn(given){context=given;return {done:false,note:given.openWork};}}});
+  assert.equal(context.openWork,'paused at the verifier boundary');
+  assert.equal((await store.openRecoveryFor('grok')).workId,assigned.seq);
+});

@@ -626,8 +626,9 @@ export class MailboxStore {
       const normalizedAgents = addAgents
         ? this.uniqueAgents([...existing.agents, ...agents])
         : agents.length === 0 ? this.uniqueAgents(existing.agents) : this.uniqueAgents(agents);
-      if (!addAgents && agents.length > 0) {
-        const retiring = existing.agents.filter((agent) => !normalizedAgents.includes(agent));
+      const retiring = !addAgents && agents.length > 0 ? existing.agents.filter((agent) => !normalizedAgents.includes(agent)) : [];
+      return withSeatsAtRest(this.paths.root, retiring, async () => {
+      if (retiring.length > 0) {
         // Retiring a seat mid-flight would orphan its claims and let another seat edit the same
         // file. Refuse and make the operator resolve it deliberately.
         const encumbered = retiring.filter((agent) => (existing.claims[agent] ?? []).length > 0);
@@ -646,8 +647,10 @@ export class MailboxStore {
             + 'Reassign the baton first, then re-run init.'
           );
         }
+        existing.removals = { ...existing.removals };
         for (const agent of retiring) {
           delete existing.claims[agent];
+          existing.removals[agent] = (existing.removals[agent] ?? 0) + 1;
         }
       }
       const next = {
@@ -660,6 +663,7 @@ export class MailboxStore {
         await this.atomicWrite(this.paths.transcriptPath, '# Portable AI Bus transcript\n');
       }
       return next;
+      });
     });
   }
 
@@ -681,6 +685,7 @@ export class MailboxStore {
       for (const agent of removed) this.assertSeated(state, agent, 'seat to remove');
       const left = state.agents.filter((agent) => !removed.includes(agent));
       if (!left.length) throw new Error('At least one seat has to stay.');
+      return withSeatsAtRest(this.paths.root, removed, async () => {
       const claims = removed.flatMap((agent) => (state.claims[agent] ?? []).map((claim) => claim.path));
       for (const agent of removed) delete state.claims[agent];
       const batonFreed = removed.includes(state.baton?.holder ?? '');
@@ -692,6 +697,7 @@ export class MailboxStore {
       await this.writeStateUnsafe(state);
       const unread = (await this.allMessages()).filter((message) => removed.includes(message.to) && !message.read && message.supersededBy === undefined).length;
       return { removed, agents: left, claims, batonFreed, unread };
+      });
     });
   }
 
@@ -4001,13 +4007,30 @@ export class MailboxStore {
       await this.recoverArchiveUnsafe();
       return await action();
     } finally {
-      try {
-        const lock = JSON.parse(await fs.readFile(this.paths.lockPath, 'utf8')) as { id?: string };
-        if (lock.id === lockId) {
-          await fs.rm(this.paths.lockPath, { force: true });
+      // Releasing a lock cannot revoke a completed operation. Retry only our own lock.
+      const release = async (): Promise<boolean> => {
+        try {
+          const lock = JSON.parse(await fs.readFile(this.paths.lockPath, 'utf8')) as { id?: string };
+          if (lock.id === lockId) await fs.rm(this.paths.lockPath, { force: true });
+          return true;
+        } catch (error) {
+          if (errorCode(error) === 'ENOENT') return true;
+          if (!TRANSIENT_FS_CODES.has(errorCode(error) ?? '')) {
+            console.error('Mailbox lock release needs attention:', errorCode(error) ?? 'invalid lock');
+            return true; // Never remove an unverified lock.
+          }
+          return false;
         }
-      } catch (error) {
-        if (errorCode(error) !== 'ENOENT') throw error;
+      };
+      const deadline = Date.now() + 2000;
+      while (!(await release())) {
+        if (Date.now() >= deadline) {
+          // The successful action still returns. A live server retries; a dead owner is recoverable.
+          const retry = async () => { if (!(await release())) setTimeout(() => void retry(), 250).unref(); };
+          setTimeout(() => void retry(), 250).unref();
+          break;
+        }
+        await delay(50);
       }
     }
   }
@@ -4293,24 +4316,26 @@ async function withSeatsAtRest<T>(root: string, leaving: string[], remove: () =>
       throw error;
     }
   };
-  const { seats, console: driver } = await read('managed-workers.json');
-  if (Array.isArray(seats) && seats.some((seat) => leaving.includes(String(seat)))) {
-    const stay = seats.filter((seat) => !leaving.includes(String(seat)));
-    throw new Error(`${seats.filter((seat) => leaving.includes(String(seat))).join(', ')} still works in the background. End that first, then repeat this:\n`
-      + `node .ai-bus/scripts/bus-up.js --root . --console ${String(driver)} --brains ${stay.join(',') || 'none'}`);
-  }
-  const { remoteSeat } = await read('shared-relay-results', 'policy.json');
-  if (leaving.includes(String(remoteSeat))) throw new Error(`${String(remoteSeat)} is connected through GitHub. End that connection first, then repeat this.`);
+  if (!leaving.length) return remove();
   const held: Array<() => void> = [];
   try {
-    for (const name of ['worker-settings.lock', ...leaving.map((seat) => `brain-${seat}.lock`)]) {
+    for (const name of ['worker-settings.lock', ...leaving.flatMap((seat) => [`brain-${seat}.lock`, `capability-${seat}.lock`])]) {
       const lock = takeLongLock(path.join(runtime, name));
       if (typeof lock !== 'function') {
         throw new Error(name === 'worker-settings.lock' ? 'The workers in the background are being changed at this moment. Try again in a minute.'
+          : name.startsWith('capability-') ? `${name.slice(11,-5)} is still running a capability. Try again after it completes.`
           : `${name.slice(6, -5)} is still finishing its task in the background. Try again when it has stopped.`);
       }
       held.push(lock);
     }
+    const { seats, console: driver } = await read('managed-workers.json');
+    if (Array.isArray(seats) && seats.some((seat) => leaving.includes(String(seat)))) {
+      const stay = seats.filter((seat) => !leaving.includes(String(seat)));
+      throw new Error(`${seats.filter((seat) => leaving.includes(String(seat))).join(', ')} still works in the background. End that first, then repeat this:\n`
+        + `node .ai-bus/scripts/bus-up.js --root . --console ${String(driver)} --brains ${stay.join(',') || 'none'}`);
+    }
+    const { remoteSeat } = await read('shared-relay-results', 'policy.json');
+    if (leaving.includes(String(remoteSeat))) throw new Error(`${String(remoteSeat)} is connected through GitHub. End that connection first, then repeat this.`);
     return await remove();
   } finally { for (const release of held) release(); }
 }
@@ -4328,7 +4353,7 @@ async function runCli(argv = process.argv.slice(2)) {
       if (args['remove-agents'] !== undefined) {
         if (args['add-agents'] !== undefined || args.agents !== undefined) throw new Error('--remove-agents goes alone: add or list seats in a command of their own.');
         const leaving = listArg(args, 'remove-agents');
-        const result = await withSeatsAtRest(root, leaving, () => store.removeAgents(leaving));
+        const result = await store.removeAgents(leaving);
         console.log(json ? JSON.stringify(result, null, 2) : [
           `removed ${result.removed.join(', ')}; still here: ${result.agents.join(', ')}`,
           ...(result.claims.length ? [`released: ${result.claims.join(', ')}`] : []),
@@ -4396,9 +4421,13 @@ async function runCli(argv = process.argv.slice(2)) {
       return messages.length > 0 ? 0 : 3;
     }
     case 'read': {
-      const messages = await store.read(stringArg(args, 'for', true), Boolean(args.all));
+      const agent = stringArg(args, 'for', true);
+      const unread = await store.inbox(agent);
+      const messages = args.all ? unread : unread.slice(0,1);
       printMessages(messages, json);
-      return messages.length > 0 ? 0 : 3;
+      if (!messages.length) return 3;
+      await store.acknowledge(agent, messages.map(message => message.seq));
+      return 0;
     }
     case 'parked': {
       const messages = await store.parked(stringArg(args, 'for', true));

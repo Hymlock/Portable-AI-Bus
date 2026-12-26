@@ -138,7 +138,7 @@ An answer is a report, not a fact. Let someone in your project check it.
 ## Every day
 
 - **After a restart of the computer,** start the bus as usual. The helper keeps its seat. The connection program doesn't start by itself. Ask: "Start the bus again, and check that the remote helper's seat is still listed. Then give me the line for the connection program, as .ai-bus/OPERATOR.md describes under The connection to a remote helper."
-- **For a break**, ask “Which window should I close and how do I start it again?” Press Ctrl+C in the connection program's window, and start it again later. New tasks wait. The bus fetches answers for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use the command `pause`: it can't be undone.
+- **For a break**, ask "Which window should I close and how do I start it again?" Press Ctrl+C in the connection program's window, and start it again later. New tasks wait. The bus fetches answers for at most 24 hours after the connection program has taken on a task, and this time also runs during a break. Don't use the command `pause`: it can't be undone.
 
 ## Is it on?
 

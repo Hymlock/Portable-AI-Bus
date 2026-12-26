@@ -98,7 +98,7 @@ The bus's own tokens are something else. They are made new at every start, are v
 
 ## When a sign-in stops working
 
-> **Tell your assistant:** "Codex isn’t signed in. Check it and tell me what to do."
+> **Tell your assistant:** "Codex isn't signed in. Check it and tell me what to do."
 
 The status line shows `NOT-SIGNED-IN` with the assistant's name, or `SPENT-SEAT` if it is out of credit. If the reason isn't clear, the log says more, for example `.ai-bus/runtime/brain-codex.log`.
 

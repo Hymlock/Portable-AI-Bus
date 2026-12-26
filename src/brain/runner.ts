@@ -363,6 +363,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
   let quietFailures = 0;
   /** The task that the open work belongs to, and whether its sender knows that this worker waits. */
   let work: BrainMessage | undefined;
+  const knownWork = new Map<number, BrainMessage>();
   const toldWaiting = new Set<number>();
   /** Turns in a row in which the assistant couldn't answer at all. */
   let providerDownTurns = 0;
@@ -587,7 +588,11 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         incoming.seq !== recovery.workId
       );
       const workId = handoffLeavesInheritedWork ? recovery!.workId : (incoming?.seq ?? recovery?.workId);
-      if (incoming && !handoffLeavesInheritedWork) work = incoming;
+      if (incoming && !handoffLeavesInheritedWork) {
+        if (incoming.kind === 'task' && recovery && incoming.seq !== recovery.workId) { openWork = undefined; recoveryData = undefined; }
+        work = incoming;
+        if (incoming.kind === 'task') knownWork.set(incoming.seq, incoming);
+      }
       if (incoming && bus.openRecovery && !handoffLeavesInheritedWork) {
         recovery = await openRecoverySurvivably(bus, seat, incoming.seq, openWork ?? incoming.subject, recovery, log);
       }
@@ -970,6 +975,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         ) {
           await bus.closeRecovery?.(seat, workId, result.done ? 'done' : 'settled');
           recovery = undefined;
+          knownWork.delete(workId);
         }
       }
 
@@ -978,7 +984,7 @@ export async function runBrain(options: RunnerOptions): Promise<RunnerSummary> {
         const left = await bus.loadRecovery?.(seat);
         if (left && left.workId !== workId && !toldWaiting.has(left.workId)) {
           recovery = left; openWork = left.note; hasOpenWork = true;
-          work = undefined; quietTurns = 0; quietFailures = 0;
+          work = knownWork.get(left.workId); quietTurns = 0; quietFailures = 0;
           try { assignmentRecall = await bus.recallAssignment?.(seat, left.workId); } catch { assignmentRecall = undefined; }
           log('unfinished-work-resumed', { seat, workId: left.workId });
         }

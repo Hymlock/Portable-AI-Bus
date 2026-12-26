@@ -29,7 +29,7 @@ The assistants don't chat with each other. They send messages, like colleagues w
 
 ## Before you start: what the workers may do
 
-> **Tell your assistant:** "Save my project in Git before anyone works in the background. Tell me what Git won’t save."
+> **Tell your assistant:** "Save my project in Git before anyone works in the background. Tell me what Git won't save."
 
 This is the most important thing to know. **A background worker does not ask before it acts.** It has the same rights on your computer as your own account, because nobody is there to answer a question on the screen. It can change files and run programs, as you could. The list of allowed commands in the bus covers only what goes through the bus, not what an assistant's own program can do.
 
@@ -79,7 +79,7 @@ Then your assistant tells you whether Codex answers. Nobody else has to stop wor
 
 > **Tell your assistant:** "Take Codex out of the bus."
 
-Finish and save any work in the assistant’s window and close it before removal. If Codex works in the background, it finishes its present task first. Then its place on the bus is gone, and nobody else has to stop. Your assistant shows you what Codex left unfinished. The messages and the history stay, and you can add Codex again later.
+Finish and save any work in the assistant's window and close it before removal. If Codex works in the background, it finishes its present task first. Then its place on the bus is gone, and nobody else has to stop. Your assistant shows you what Codex left unfinished. The messages and the history stay, and you can add Codex again later.
 
 Should it only stop working in the background? Then say: "Codex should stop working in the background, but keep its place."
 
@@ -161,9 +161,9 @@ node .ai-bus/bin/mailbox.js resume
 
 In VS Code, run **Portable AI Bus: Continue the Bus** instead.
 
-**End for today.** Say “End the bus when nobody is working any more.” Your assistant waits until everyone is idle and runs `node .ai-bus/scripts/bus-down.js --root .`. Then you can shut down your computer.
+**End for today.** Say "End the bus when nobody is working any more." Your assistant waits until everyone is idle and runs `node .ai-bus/scripts/bus-down.js --root .`. Then you can shut down your computer.
 
-**Stop at once.** Say “Stop everything on this project’s bus now, even if someone is in the middle of a task.” Unsaved work may be lost. Stop joint voice and any remote connection separately.
+**Stop at once.** Say "Stop everything on this project's bus now, even if someone is in the middle of a task." Unsaved work may be lost. Stop joint voice and any remote connection separately.
 
 To stop the local bus yourself, run this in the project folder.
 
@@ -274,7 +274,7 @@ It has ended when the app can no longer open that repository, the page says **Cl
 
 ## Specialists, credits and demerits
 
-> **Tell your assistant:** "Show me Critic’s credits and demerits and explain why."
+> **Tell your assistant:** "Show me Critic's credits and demerits and explain why."
 
 > **Tell your assistant:** "I need a specialist who checks the sounds in my game."\
 > **Next time:** "Hire Echo for the sounds in level two."
@@ -366,7 +366,7 @@ If an assistant stays silent afterwards, open the Windows volume mixer and check
 
 Look at the status line first, then try these in order.
 
-1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above. Say “Continue the bus.”
+1. **It says `HALTED`.** The bus is paused, perhaps because a goal was completed. Run `mailbox.js resume` as shown above. Say "Continue the bus."
 2. **`SPENT-SEAT`.** That assistant has probably used up its allowance, or it needs you to sign in again. Its log tells you which. Fix that, or ask another assistant to take over its work.
 3. **`DEAD-SEAT`, or a worker is missing.** Tell your assistant: "Codex is missing in the background. Bring it back." It names everybody who should work there, and the others go on:
 
@@ -374,27 +374,27 @@ Look at the status line first, then try these in order.
    node .ai-bus/scripts/bus-up.js --root . --console claude --brains codex
    ```
 
-   If that fails, say “Restart the bus when everyone is idle, with the same background workers.” For Claude with only Codex in the background, use `node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex`.
+   If that fails, say "Restart the bus when everyone is idle, with the same background workers." For Claude with only Codex in the background, use `node .ai-bus/scripts/bus-restart.js --root . --console claude --brains codex`.
 
-4. **Someone has had the turn for a long time.** Long tasks take time, so ask your assistant first: "What is Codex doing, and is it making progress?" If nothing moves, ask it to take the turn back. If needed, say “Take the turn back from Codex.”
+4. **Someone has had the turn for a long time.** Long tasks take time, so ask your assistant first: "What is Codex doing, and is it making progress?" If nothing moves, ask it to take the turn back. If needed, say "Take the turn back from Codex."
 5. **Your own chat window is silent.** It can't wake up by itself. Write to it: "Check mail."
-6. **A message comes back again and again, or disappears.** After three failed tries, unless you changed that number, the bus sets a message aside. Say “Show me any messages set aside. Ask before sending one again.”
+6. **A message comes back again and again, or disappears.** After three failed tries, unless you changed that number, the bus sets a message aside. Say "Show me any messages set aside. Ask before sending one again."
 7. **Nothing helps.** Save your other work, restart the computer and start the bus again. What the bus had saved is normally still there. Work that an assistant hadn't saved yet can be lost, so check afterwards what is missing.
 
 **Example:** The line shows `SPENT-SEAT grok`. You tell Claude: "Grok has used up its allowance. Please give its open review to Codex."
 
 If you want to know more, the logs are in `.ai-bus/runtime`, one for each worker, such as `brain-codex.log`.
 
-## If something doesn’t work
+## If something doesn't work
 
 | What you see | What to ask |
 | --- | --- |
-| `fetch failed` or missing `endpoint.json` | Check the project folder and server. Start it with the previous settings only if it’s down. |
+| `fetch failed` or missing `endpoint.json` | Check the project folder and server. Start it with the previous settings only if it's down. |
 | Node.js 22 or newer required | Help me update Node.js. |
 | `Not signed in` | Show me how to sign in again. |
 | `codex can't work yet` | Check whether Codex is installed and explain the error. |
 | Invalid endpoint or unregistered seat | Check the folder and my seat name. Leave the running bus alone. |
-| `already holds` a file | Who reserved the file? Ask them when they’ll finish. |
+| `already holds` a file | Who reserved the file? Ask them when they'll finish. |
 | `NOT DONE` | Show me the parked task and ask before retrying. |
 | `WAITING` | What is the assistant waiting for? |
 | Already running with other settings | Compare the settings before changing anything. |

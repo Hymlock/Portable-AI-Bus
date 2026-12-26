@@ -4,18 +4,18 @@ Portable AI Bus lets different AI assistants work together on one project on you
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.12.1.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.13.0.
 
 **Ready to install?** On Windows, download the setup program from [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and see [how it works](#with-the-setup-program-windows). On a Mac or Linux, or to do it yourself, install it [with VS Code](#with-vs-code) or [without](#without-vs-code).
 
 ## Try it in a few minutes, without an assistant
 
-If you don’t use a terminal, skip to [Install](#install).
+If you don't use a terminal, skip to [Install](#install).
 
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
 ```bash
-git clone --branch v0.12.1 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
+git clone --branch v0.13.0 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
 npm ci
 npm run compile
@@ -67,7 +67,7 @@ On Windows, the setup program is the easiest way. On a Mac or Linux, or if you l
 
 ### With the setup program (Windows)
 
-These instructions require an assistant that can work on your computer. If your chat can’t open local files, download setup yourself below.
+These instructions require an assistant that can work on your computer. If your chat can't open local files, download setup yourself below.
 
 > **Tell your assistant:** "Go to github.com/Hymlock/Portable-AI-Bus, download the newest setup program, check that the file is complete, and open it for me."
 
@@ -77,7 +77,7 @@ Setup then leads you through it, and you make the choices and accept the license
 
 **To do it yourself:**
 
-1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.12.1.exe`. Ask your assistant to compare the file’s SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.12.1.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
+1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.13.0.exe`. Ask your assistant to compare the file's SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.13.0.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
 2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install. If unsure, choose just one assistant. You can add more later.
 3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
 
@@ -136,7 +136,7 @@ One assistant is enough to begin. With a second one, one can do the work and the
 
 ### 1. Install and sign in
 
-If setup installed the assistant or you already use it, skip installation and make sure you’re signed in.
+If setup installed the assistant or you already use it, skip installation and make sure you're signed in.
 
 > **Tell your assistant:** "Install Codex for me and tell me how to sign in."
 
@@ -162,7 +162,7 @@ You don't need an API key. Claude can also use one from Anthropic. Codex and Gro
 >
 > **If you want a background worker:** "Start the bus with Codex in the background, and connect to your seat."
 
-If asked to run a command, check that it uses your bus folder. Ask what it does if unsure. You’re connected when your assistant confirms the bus is running and has checked its mail.
+If asked to run a command, check that it uses your bus folder. Ask what it does if unsure. You're connected when your assistant confirms the bus is running and has checked its mail.
 
 *For the assistant:* use the seat that is already registered for you in this project, and never another assistant's. In a new project it is your own name in small letters: `claude`, `codex` or `grok`. The examples on this page use `claude` for the first assistant and `codex` for the second. Put the real names in their place.
 
@@ -206,7 +206,7 @@ The bus must be running and not paused, as in step 2.
 node .ai-bus/scripts/bus-invite.js --root . --from claude --to codex
 ```
 
-Show the owner the prompt, word for word. They open Codex in the same project folder, paste it and send it. If Codex asks whether it may run the lines from it, they say yes. When they return, ask them to say "Check mail." Type the same line with `--check` at the end. It says whether Codex is connected. If the prompt is lost, or the old window is closed, use `--again`. A chat window can't wake up by itself, so the owner says "Check mail." when something is waiting.
+Show the owner the prompt, word for word. They open Codex in the same project folder, paste it and send it. If Codex asks whether it may run the lines from it, they say yes. When they return, ask them to say "Check mail." Type the same line with `--check` at the end. It says whether Codex is connected. If the prompt is lost, or the old window is closed, use `--again`. This may repeat a harmless connection-test message. A chat window can't wake up by itself, so the owner says "Check mail." when something is waiting.
 
 **In the background,** Codex must be installed and signed in, and its window must be closed. After `--brains`, name everybody who works there now, and the new one, two at most. Whoever you leave out stops after the present task:
 

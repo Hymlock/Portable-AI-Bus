@@ -1,6 +1,6 @@
 /** Shared exact-case identity for registered seats; specialist IDs are separate. */
 export function isSeatName(value:unknown): value is string {
-  return typeof value==='string' && /^[A-Za-z0-9_.-]{1,64}$/.test(value);
+  return typeof value==='string' && /^[A-Za-z0-9_.-]{1,64}$/.test(value) && !Object.hasOwn(Object.prototype, value);
 }
 /** Filesystem credentials can alias on case-insensitive hosts. Never guess a rename. */
 export function uniqueSeatNames(values:unknown):string[] {

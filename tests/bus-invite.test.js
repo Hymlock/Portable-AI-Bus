@@ -51,6 +51,9 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   assert.ok(inbox.out.includes(word));
 
   const check = () => invite('--to', 'codex', '--check');
+  const guard = takeLongLock(path.join(root,'.ai-bus','runtime','invites','codex.lock'));
+  assert.equal(typeof guard,'function');
+  try { const busy=await check();assert.equal(busy.code,1);assert.match(busy.err,/inviting codex at this moment/); } finally { guard(); }
   assert.equal((await check()).code, 1, 'no answer yet');
   const reply = (body) => client('send', '--root', root, '--seat', 'codex', '--to', 'claude', '--kind', 'report', '--preserve-baton', '--subject', 'Connected', '--body', body);
   assert.equal((await reply('ready')).code, 0);

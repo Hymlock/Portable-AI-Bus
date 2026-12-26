@@ -83,6 +83,10 @@ const readInvitation = () => { try { return JSON.parse(fs.readFileSync(invitatio
 // --- Later: did the new assistant answer the test? ------------------------------------------------------------
 
 if (given['--check']) {
+  if (!fs.existsSync(invites)) stop(`Nobody has invited ${to} with this command yet.`);
+  const checkLock = require(path.join(bin, 'lock-owner.js')).takeLongLock(path.join(invites, `${to}.lock`));
+  if (typeof checkLock !== 'function') stop(`Somebody else is inviting ${to} at this moment. Try --check in a minute.`);
+  process.once('exit', checkLock);
   const asked = readInvitation();
   if (!asked) stop(`Nobody has invited ${to} with this command yet.`);
   if (asked.from !== from) stop(`${asked.from} invited ${to}, so ${asked.from} gets the answer.`);

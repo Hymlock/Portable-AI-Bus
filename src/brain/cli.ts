@@ -154,6 +154,7 @@ export function createExhaustionHandler(options: ExhaustionHandlerOptions) {
       kind: 'handoff',
       subject: `${seat} is out of providers - baton is yours`,
       body: `Every provider in my chain is spent: ${detail}\n\n` +
+            (result.inheritedWorkId ? `The open task is #${result.inheritedWorkId}.\n\n` : '') +
             'I am still listening and will pick work back up when credit returns. ' +
             'Taking the baton because a holder that cannot act is a stall.',
       keepBaton: false
@@ -263,6 +264,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  process.env.PORTABLE_AI_BUS_WORKER = seat;
   const resolvedRoot = path.resolve(root);
   const workdir = path.resolve(option(argv, '--workdir') ?? resolvedRoot);
   const workdirStat = await fs.stat(workdir).catch(() => undefined);

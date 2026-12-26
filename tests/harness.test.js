@@ -818,3 +818,30 @@ test('credential provisioning failure is audited once until recovery or a differ
   await pause(250);
   assert.equal(await count(),2);
 });
+
+test('accepted mail is not reported failed when its completed receipt cannot be written',async t=>{
+  const {root,server,request}=await setup(['codex','claude']);
+  t.after(async()=>{await server.stop();const r=await fs.realpath(root),tmp=await fs.realpath(os.tmpdir());if(path.dirname(r)===tmp&&path.basename(r).startsWith('portable-ai-bus-harness-'))await fs.rm(r,{recursive:true,force:true});});
+  const original=server.storeRequest.bind(server);
+  server.storeRequest=async record=>{if(record.state==='completed')throw Object.assign(new Error('fixture receipt not writable'),{code:'ENOSPC'});return original(record);};
+  const body=JSON.stringify({requestId:randomUUID(),name:'mailbox_send',input:{from:'codex',to:'claude',subject:'fixture',body:'only once',preserveBaton:true}});
+  const opts={method:'POST',headers:{authorization:'Bearer test-codex-token'},body};
+  const one=await request('/v1/tool',opts),two=await request('/v1/tool',opts);
+  assert.equal(one.status,200);assert.equal(two.status,200);
+  assert.equal((await server.mailbox.inbox('claude')).length,1);
+});
+test('seat removal waits for a seat capability to finish through both roster paths',async t=>{
+  const {root,server,request}=await setup(['codex','claude']);
+  t.after(async()=>{await server.stop();const r=await fs.realpath(root),tmp=await fs.realpath(os.tmpdir());if(path.dirname(r)===tmp&&path.basename(r).startsWith('portable-ai-bus-harness-'))await fs.rm(r,{recursive:true,force:true});});
+  let enter,finish; const entered=new Promise(resolve=>enter=resolve),hold=new Promise(resolve=>finish=resolve);
+  server.capabilities.get=async()=>({allowedSeats:['codex']});
+  server.capabilities.run=async()=>{enter();await hold;return {status:'passed'};};
+  const pending=request('/v1/tool',{method:'POST',headers:{authorization:'Bearer test-codex-token'},body:JSON.stringify({requestId:randomUUID(),name:'capability_run',input:{id:'fixture'}})});
+  await entered;
+  try {
+    await assert.rejects(server.mailbox.removeAgents(['codex']),/running a capability/);
+    await assert.rejects(server.mailbox.ensureInitialized(['claude']),/running a capability/);
+  }finally{finish();}
+  assert.equal((await pending).status,200);
+  assert.deepEqual((await server.mailbox.removeAgents(['codex'])).agents,['claude']);
+});

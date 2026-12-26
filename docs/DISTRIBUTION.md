@@ -5,7 +5,7 @@ How to make the extension file, put the bus into a project, bring it up to date,
 There are two ways to use the bus, and they are updated differently:
 
 - **With VS Code:** the extension copies the whole bus into `.ai-bus` in your project. It runs from there.
-- **Without VS Code**, setup copies the bus into your project’s `.ai-bus` folder. It also holds private settings and messages.
+- **Without VS Code**, setup copies the bus into your project's `.ai-bus` folder. It also holds private settings and messages.
 
 **Before an update, going back or removing, end the bus.** A pause isn't enough, because the server and other programs keep running and Windows may not let their files be replaced. The [operator guide](../OPERATOR.md#start-restart-end) shows how. Restarting the computer also ends it.
 
@@ -19,15 +19,15 @@ npm run check:release
 npm run package
 ```
 
-This makes `portable-ai-bus-0.12.1.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
+This makes `portable-ai-bus-0.13.0.vsix` in the same folder. The second line is the full test, see [testing](../TESTING.md). The last one also checks the file: it must have everything it needs to run, and nothing that isn't in Git. If it names a file, that file may be private. Move it out of the folder. If the file is in `dist`, delete `dist` first. Then run the command again.
 
 If you hand the file to someone, give them its SHA-256 as well, so that they can check that it arrived unchanged:
 
 ```bash
-sha256sum portable-ai-bus-0.12.1.vsix
+sha256sum portable-ai-bus-0.13.0.vsix
 ```
 
-In PowerShell: `Get-FileHash portable-ai-bus-0.12.1.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.12.1.vsix`.
+In PowerShell: `Get-FileHash portable-ai-bus-0.13.0.vsix`. On a Mac: `shasum -a 256 portable-ai-bus-0.13.0.vsix`.
 
 ## Install
 
@@ -36,7 +36,7 @@ In PowerShell: `Get-FileHash portable-ai-bus-0.12.1.vsix`. On a Mac: `shasum -a 
 **With VS Code:** in VS Code, run **Extensions: Install from VSIX...**, or use the command below. Then open your project, trust it, and run **Portable AI Bus: Initialize Workspace**.
 
 ```bash
-code --install-extension portable-ai-bus-0.12.1.vsix
+code --install-extension portable-ai-bus-0.13.0.vsix
 ```
 
 If a Mac doesn't know `code`, first run **Shell Command: Install 'code' command in PATH** in VS Code.
@@ -78,7 +78,7 @@ Files in the bus's folder that you changed are moved to "Kept files" in that fol
 ## Update with VS Code
 
 1. End the bus and make the backup.
-2. Install the new file: `code --install-extension portable-ai-bus-0.12.1.vsix --force`
+2. Install the new file: `code --install-extension portable-ai-bus-0.13.0.vsix --force`
 3. Reload VS Code and run **Portable AI Bus: Initialize Workspace** again.
 4. Start the bus as usual.
 
@@ -186,7 +186,7 @@ You need Windows, an unpacked copy of [Electron](https://github.com/electron/ele
 node setup/build.cjs --electron path/to/electron --makensis path/to/makensis.exe --out path/to/an/empty/folder
 ```
 
-It makes `Portable-AI-Bus-Setup-0.12.1.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
+It makes `Portable-AI-Bus-Setup-0.13.0.exe` and `receipt.json` with its size, its SHA-256 and the commit it was made from. [The test bench](../setup/test-bench/README.md) tries that file in Windows Sandbox.
 
 ## Release folder with the Skyrim kit
 

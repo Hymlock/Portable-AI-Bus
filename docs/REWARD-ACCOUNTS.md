@@ -1,6 +1,6 @@
 # Virtual production reward accounts
 
-> **Tell your assistant:** "Show me Echo’s credits and demerits and explain why."
+> **Tell your assistant:** "Show me Echo's credits and demerits and explain why."
 >
 > **To switch them off:** "Turn off credits and demerits in this project."
 

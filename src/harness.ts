@@ -1,4 +1,4 @@
-import { lockOwner, lockOwnerAlive, type LockOwner } from './lock-owner';
+import { lockOwner, lockOwnerAlive, takeLongLock, type LockOwner } from './lock-owner';
 import { isSeatName } from './seat-name';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -113,6 +113,7 @@ export class HarnessServer {
   private readonly completed = new Map<string, { fingerprint: string; result: unknown }>();
   private readonly inFlight = new Map<string, { fingerprint: string; promise: Promise<unknown> }>();
   private activeCapabilityRuns = 0;
+  private readonly seatCapabilities = new Map<string, { count: number; release: () => void }>();
   private activeWakeRequests = 0;
   private activeHttpRequests = 0;
   private server?: http.Server;
@@ -615,6 +616,7 @@ export class HarnessServer {
         throw new HarnessHttpError(403, 'seat_required', 'Only a seat credential may acquire or renew a worker lease.');
       }
       const body = await this.readBody(request);
+      if (!(await this.stillSeated(principal))) throw new HarnessHttpError(401, 'unauthorized', 'Unauthorized');
       const agent = this.authorizedAgent(principal, body.agent);
       const clientId = requiredClientId(body.clientId);
       const identity = optionalLeaseIdentity(body);
@@ -638,6 +640,7 @@ export class HarnessServer {
         throw new HarnessHttpError(403, 'seat_required', 'Only a seat credential may release a worker lease.');
       }
       const body = await this.readBody(request);
+      if (!(await this.stillSeated(principal))) throw new HarnessHttpError(401, 'unauthorized', 'Unauthorized');
       const agent = this.authorizedAgent(principal, body.agent);
       const clientId = requiredClientId(body.clientId);
       const released = await this.releaseLease(agent, clientId, {
@@ -655,6 +658,7 @@ export class HarnessServer {
         if (error instanceof HarnessHttpError) throw error;
         throw new HarnessHttpError(400, 'invalid_request', asMessage(error));
       }
+      if (!(await this.stillSeated(principal))) throw new HarnessHttpError(401, 'unauthorized', 'Unauthorized');
       const result = await this.executeIdempotent(principal, body);
       this.respond(response, 200, { ok: true, instanceId: this.instanceId, requestId: body.requestId, result });
       return;
@@ -736,7 +740,8 @@ export class HarnessServer {
       try {
         const result = await this.executeTool(principal, request);
         const finishedAt = new Date().toISOString();
-        await this.storeRequest({ schemaVersion: 1, requestId: request.requestId, fingerprint, tool: request.name, state: 'completed', startedAt, finishedAt, result, principal: principalKey });
+        await this.storeRequest({ schemaVersion: 1, requestId: request.requestId, fingerprint, tool: request.name, state: 'completed', startedAt, finishedAt, result, principal: principalKey }).catch(() => undefined);
+        // The accepted operation must not be reported failed merely because its receipt cannot be written.
         this.rememberCompleted(cacheKey, fingerprint, result);
         await this.audit({ event: 'tool_complete', principal: principalKey, requestId: request.requestId, tool: request.name, result: summarize(result) }).catch(() => undefined);
         return result;
@@ -1071,8 +1076,19 @@ export class HarnessServer {
         if (this.activeCapabilityRuns >= this.maxConcurrentRuns && !alwaysAllowed) {
           throw new HarnessHttpError(429, 'concurrency_limit', `Capability concurrency limit reached (${this.maxConcurrentRuns}).`, true);
         }
+        const seat = principal.kind === 'seat' ? principal.id : undefined;
+        let held = seat ? this.seatCapabilities.get(seat) : undefined;
+        if (seat) {
+          if (!held) {
+            const release = takeLongLock(path.join(this.workspaceRoot, '.ai-bus', 'runtime', `capability-${seat}.lock`));
+            if (typeof release !== 'function') throw new HarnessHttpError(409, 'seat_busy', 'This seat is being removed; try again if it is still registered.');
+            held = { count: 0, release }; this.seatCapabilities.set(seat, held);
+          }
+          held.count++;
+        }
         this.activeCapabilityRuns += 1;
         try {
+          if (!(await this.stillSeated(principal))) throw new HarnessHttpError(401, 'unauthorized', 'Unauthorized');
           const id = requireString(input.id, 'id', 100);
           const definition = await this.capabilities.get(id);
           if (principal.kind === 'seat' && !(definition.allowedSeats ?? []).some((seat) => seat === '*' || seat === principal.id)) {
@@ -1085,6 +1101,7 @@ export class HarnessServer {
           });
         } finally {
           this.activeCapabilityRuns -= 1;
+          if (seat && held && --held.count === 0) { this.seatCapabilities.delete(seat); held.release(); }
         }
       }
       default:

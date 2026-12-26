@@ -1184,3 +1184,15 @@ test('a state that vanishes while the program runs is a loss, never a new empty 
   await assert.rejects(store.send({ from: 'claude', to: 'codex', kind: 'note', subject: 's', body: 'b' }), /were deleted while it was running/);
   await new MailboxStore(root).ensureInitialized(['claude']);   // a program that starts now may set the bus up again
 });
+
+test('mailbox returns accepted result and releases its own lock after transient filesystem errors',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'pab-lock-release-'));
+  const store=new MailboxStore(root);
+  t.after(async()=>{const r=await fs.realpath(root),tmp=await fs.realpath(os.tmpdir());if(path.dirname(r)===tmp&&path.basename(r).startsWith('pab-lock-release-'))await fs.rm(r,{recursive:true,force:true});});
+  await store.ensureInitialized(['claude','codex']);
+  const original=fs.rm;let rejected=0;
+  fs.rm=async function(file,...args){if(String(file)===store.paths.lockPath&&rejected<2){rejected++;throw Object.assign(new Error('fixture lock temporarily busy'),{code:'EBUSY'});}return original.call(fs,file,...args);};
+  try{await store.send({from:'claude',to:'codex',subject:'one',body:'fixture'});}finally{fs.rm=original;}
+  assert.equal(rejected,2);assert.equal((await store.inbox('codex')).length,1);
+  await assert.rejects(fs.stat(store.paths.lockPath),e=>e.code==='ENOENT');
+});

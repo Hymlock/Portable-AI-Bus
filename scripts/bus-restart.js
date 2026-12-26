@@ -55,6 +55,7 @@ function unreadyBrainCodeMarkers({ root, brains, processes, distRoot = DIST }) {
 }
 
 async function main(stopOnly = false) {
+  if (process.env.PORTABLE_AI_BUS_WORKER) throw new Error("A background worker cannot end or restart its own bus. Ask the assistant in the owner's chat window.");
   checkOptionSyntax();
   const repo = REPO;
   const root = path.resolve(option('--root', process.cwd()));
