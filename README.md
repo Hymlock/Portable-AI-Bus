@@ -4,7 +4,7 @@ Portable AI Bus lets different AI assistants work together on one project on you
 They leave each other saved messages, reserve the files they are editing and keep proof of what was really done.
 You talk to one of them in its own chat window. The bus can also run Claude, Codex and Grok in the background, where they wake up when a message arrives. You can also use the bus with only one assistant. Then it keeps the goals, the notes and the proof between your chats, but nobody else shares or checks the work.
 You set the goal, you can pause the work at any time, and each assistant uses only its own company's account.
-It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.13.0.
+It is open source (MIT) and runs on Node.js. VS Code is optional. This page describes version 0.13.1.
 
 **Ready to install?** On Windows, download the setup program from [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and see [how it works](#with-the-setup-program-windows). On a Mac or Linux, or to do it yourself, install it [with VS Code](#with-vs-code) or [without](#without-vs-code).
 
@@ -15,7 +15,7 @@ If you don't use a terminal, skip to [Install](#install).
 You need only Git and Node.js 22 or newer. You play both assistants yourself, in a new folder, `bus-demo`, beside the bus. If you already have a folder with that name there, use another name in every line. Nothing is sent to an AI company.
 
 ```bash
-git clone --branch v0.13.0 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
+git clone --branch v0.13.1 --depth 1 https://github.com/Hymlock/Portable-AI-Bus.git
 cd Portable-AI-Bus
 npm ci
 npm run compile
@@ -77,7 +77,7 @@ Setup then leads you through it, and you make the choices and accept the license
 
 **To do it yourself:**
 
-1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.13.0.exe`. Ask your assistant to compare the file's SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.13.0.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
+1. On this project's GitHub page, open [Releases](https://github.com/Hymlock/Portable-AI-Bus/releases/latest) and download `Portable-AI-Bus-Setup-0.13.1.exe`. Ask your assistant to compare the file's SHA-256 with the release page. Or open PowerShell in your download folder, type `Get-FileHash -Algorithm SHA256 .\Portable-AI-Bus-Setup-0.13.1.exe`, and compare the result with the one on the release page. Go on only if the two are the same. Windows may say that it doesn't know this program: choose "More info", then "Run anyway". If Smart App Control is on in Windows 11, it can block the file without that choice. Then use one of the other ways below.
 2. Open the file. It checks your computer, then shows one list of everything you can add: the assistants, Git, VS Code, joint voice, kits for building your own programs, ComfyUI with example models for pictures, video and sound, and more. What you already have is marked. Nothing is installed until you press Install. If unsure, choose just one assistant. You can add more later.
 3. The last page shows how to start the bus. The easiest way is to copy the short text there and paste it to your assistant.
 
