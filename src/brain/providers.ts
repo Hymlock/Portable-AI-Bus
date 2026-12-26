@@ -24,6 +24,8 @@ import type { StallLedger } from './stall-ledger';
  */
 export function providerFailureText(result: ProcessResult, fallback: string): string {
   const detail = (result.stderr || result.stdout || fallback).replace(/\s+/g, ' ').trim();
+  // What a program printed before its time was up may say anything, so the reason stands first.
+  if (result.code === 124 && !/^process timed out/i.test(detail)) return `Process timed out. ${detail}`;
   if (result.failureKind === 'broken' && detail && !/^broken\b/i.test(detail)) {
     return `BROKEN ${detail}`;
   }

@@ -371,7 +371,8 @@ function undoTerminalStringWraps(input: string): string {
   return output;
 }
 
-export function parsePlan(text: string): { plan: AgentPlan; malformed: boolean } {
+/** `refused` tells the model which step was not valid, and that no report went out after it. */
+export function parsePlan(text: string): { plan: AgentPlan; malformed: boolean; refused?: string } {
   const trimmed = text.trim();
   if (!trimmed) {
     return { plan: { actions: [], done: true, note: 'empty-model-output' }, malformed: true };
@@ -393,11 +394,14 @@ export function parsePlan(text: string): { plan: AgentPlan; malformed: boolean }
     // so filtering alone would return the originals - validation would accept `reason` and
     // execution would then read `why` as undefined. That is a worse failure than the one being
     // fixed: an action that passes every check and silently does nothing.
-    const actions = rawActions
+    const steps = rawActions
       .map((action) => (action && typeof action === 'object'
         ? normalizeAction(action as Record<string, unknown>)
-        : action))
-      .filter(isAction);
+        : action));
+    // A report that stands after a refused step would tell of something that never happened, so it waits
+    // until the model has heard about the step. An acknowledgement promises nothing and still goes out.
+    const firstRefused = steps.findIndex((step) => !isAction(step));
+    const actions = steps.filter(isAction).filter((action) => firstRefused < 0 || steps.indexOf(action) < firstRefused || !isReport(action));
     // Reject unsafe/meaningless actions individually without throwing away valid siblings.
     // Live Grok output paired a valid acknowledgement with a conceptual task `claim` carrying
     // an id and timeout instead of filesystem paths. The invalid claim was correctly filtered,
@@ -406,13 +410,18 @@ export function parsePlan(text: string): { plan: AgentPlan; malformed: boolean }
     // actions and NONE are safe to execute. The done-without-report guard still prevents a valid
     // courtesy action from concealing an invalid/missing substantive report.
     const hasOnlyRejectedActions = rawActions.length > 0 && actions.length === 0;
+    const refusedType = (steps[firstRefused] as { type?: unknown } | undefined)?.type;
     return {
       plan: {
         actions,
         done: raw.done !== false,
         note: typeof raw.note === 'string' ? raw.note : undefined
       },
-      malformed: !Array.isArray(raw.actions) || hasOnlyRejectedActions
+      malformed: !Array.isArray(raw.actions) || hasOnlyRejectedActions,
+      ...(firstRefused >= 0 && !hasOnlyRejectedActions ? {
+        refused: `Step ${firstRefused + 1} of your plan (${typeof refusedType === 'string' ? refusedType.slice(0, 40) : 'no type'}) was NOT carried out: a field is missing or has the wrong form.`
+          + ' No report that stood after it was sent. Correct the step, and send your report when you know its result.'
+      } : {})
     };
   } catch {
     return { plan: { actions: [], done: true, note: 'json-parse-failed' }, malformed: true };
@@ -505,6 +514,9 @@ function isAction(value: unknown): value is BrainAction {
  * as one.
  */
 const RECEIPT_KINDS = new Set(['ack', 'receipt', 'ping']);
+/** The answer to a task. A note ("I'll look at it") isn't one: the runner doesn't close the work for it either. */
+const isReport = (action: BrainAction): boolean =>
+  action.type === 'send' && !RECEIPT_KINDS.has(String(action.kind ?? 'report').toLowerCase()) && String(action.kind ?? 'report').toLowerCase() !== 'note';
 
 /** What went wrong while carrying out a plan, in the model's own terms. */
 export type PlanFailure = {
@@ -840,7 +852,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
         recoveryActionIds?: readonly string[];
         recordRecoveryAction?: (actionId: string) => Promise<void>;
       };
-      const { messages, openWork, recoveryData, tools, evidence, assignmentRecall, standingAssignment } = durable;
+      const { messages, openWork, recoveryData, tools, evidence, assignmentRecall, standingAssignment, answerOwed } = durable;
       const messageSeqs = messages.map((message) => message.seq);
       const completedActionIds = new Set<string>();
       for (const id of durable.recoveryActionIds ?? []) completedActionIds.add(id);
@@ -950,17 +962,21 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
 
       /** Set when a round ended in `done` with nothing sent; carried into the next prompt. */
       let unreportedTask = false;
+      /** A step of the last plan that wasn't valid; carried into the next prompt. */
+      let refusedStep = '';
       let receiptSent = false;
       /** What the checks of the last round said; carried into the next prompt. */
       let checkResults: string[] = [];
       const failedChecks = new Map<string, string>();
       /** A model that has seen a result may ask for the same check again, so only a replay skips it. */
       let replay = true;
-      const wasAsked = messages.some((m) => String(m.kind ?? '').toLowerCase() === 'task');
-      const reportsTask = (plan: AgentPlan) => plan.actions.some(
-        (action) => action.type === 'send' && !RECEIPT_KINDS.has(String(action.kind ?? 'note').toLowerCase())
-      );
-      const executeTrackedPlan = async (plan: AgentPlan) => {
+      const wasAsked = answerOwed === true || messages.some((m) => String(m.kind ?? '').toLowerCase() === 'task');
+      const reportsTask = (plan: AgentPlan) => plan.actions.some(isReport);
+      const executeTrackedPlan = async (given: AgentPlan) => {
+        // Who was given a task and says it is done, has written the report, also when the kind is left out.
+        const plan = wasAsked && given.done !== false
+          ? { ...given, actions: given.actions.map((action) => action.type === 'send' && action.kind === undefined ? { ...action, kind: 'report' } : action) }
+          : given;
         const actions = receiptSent
           ? plan.actions.filter((action) => !(
               action.type === 'send' && RECEIPT_KINDS.has(String(action.kind ?? 'note').toLowerCase())
@@ -992,6 +1008,13 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
           receiptSent = true;
         }
         return failures;
+      };
+      // The program worked until its time was up. That is a failed try, not a provider that is down: otherwise the
+      // whole task would start again after every pause, at full cost, and all later mail would wait behind it.
+      const ranOutOfTime = (chain: ChainReply) => (chain.attempts ?? []).some((attempt) => attempt.reason === 'timeout');
+      const outOfTime = (chain: ChainReply): WakeResult => {
+        log('chain-timeout', { seat, attempts: chain.attempts });
+        return { done: false, retainMessages: true, note: durableNote('not finished within the time limit') };
       };
       const checkStopped = (failures: PlanFailure[]) => failures.length > 0 &&
         failures.every((failure) => failure.code === CAPABILITY_NOT_PASSED);
@@ -1027,9 +1050,8 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
       for (let round = 0; round < maxRounds; round += 1) {
         const base = buildWakePrompt(seat, messages, openWork, recoveryData, evidence, assignmentRecall, standingAssignment);
         const correction = unreportedTask
-          ? 'You marked the work done without answering the task. An acknowledgement is NOT an ' +
-            'answer - it says you heard the request, not what you found. An acknowledgement ' +
-            'already landed; DO NOT send another one. Perform the requested work and send your actual ' +
+          ? 'You marked the work done without answering the task. An acknowledgement or a note is NOT an ' +
+            'answer - it says you heard the request, not what you found. DO NOT send another one. Perform the requested work and send your actual ' +
             'findings to the seat that asked, using a kind such as "report" or "finding" ' +
             '(never "ack"), or set "done":false and keep working.\n\n'
           : '';
@@ -1040,7 +1062,9 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
             checkResults.join('\n\n')
           : '';
         checkResults = [];
-        const prompt = [correction, results, rosterLine, capabilityLine, base]
+        const refusal = refusedStep ? refusedStep + '\n\n' : '';
+        refusedStep = '';
+        const prompt = [correction, refusal, results, rosterLine, capabilityLine, base]
           .filter((part) => typeof part === 'string' && part.length > 0)
           .join('\n\n');
         let reply: ModelReply | ChainReply;
@@ -1061,6 +1085,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
           const giveUp = giveUpFrom(chain);
           const plan = receiptPlan(seat, messages);
           await executeTrackedPlan(plan);
+          if (ranOutOfTime(chain)) return outOfTime(chain);
           if (giveUp === 'broken') {
             log('chain-broken', { seat, error: visibleGiveUpError(chain.attempts ?? []), attempts: chain.attempts });
             return {
@@ -1103,7 +1128,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
         }
 
         if (reply.sessionId) sessionId = reply.sessionId;
-        const { plan, malformed } = parsePlan(reply.text);
+        const { plan, malformed, refused } = parsePlan(reply.text);
         if (malformed) {
           log('malformed-plan', {
             seat,
@@ -1132,6 +1157,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
               const giveUp = giveUpFrom(repairChain);
               const fallback = receiptPlan(seat, messages);
               await executeTrackedPlan(fallback);
+              if (ranOutOfTime(repairChain)) return outOfTime(repairChain);
               if (giveUp === 'broken') {
                 log('chain-broken', { seat, phase: 'repair', error: visibleGiveUpError(repairChain.attempts ?? []), attempts: repairChain.attempts });
                 return {
@@ -1166,6 +1192,7 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
                 const repairFailures = await executeTrackedPlan(second.plan);
                 if (checkStopped(repairFailures)) { lastNote = durableNote(repairFailures[0].detail); continue; }
                 if (repairFailures.length > 0) return actionFailureResult(repairFailures);
+                if (second.refused) { refusedStep = second.refused; lastNote = durableNote(second.refused); continue; }
                 if (second.plan.done !== false && wasAsked && !reportsTask(second.plan)) {
                   log('done-without-report', { seat, round, phase: 'malformed-repair' });
                   unreportedTask = true;
@@ -1200,6 +1227,13 @@ export function createAgentBrain(options: AgentBrainOptions): Brain {
           // action-completion boundary and fail fast so successful actions are never replayed
           // inside this wake and dependent actions never run after a refusal.
           return actionFailureResult(failures);
+        }
+
+        if (refused) {
+          log('plan-step-refused', { seat, round, detail: refused });
+          refusedStep = refused;
+          lastNote = durableNote(refused);
+          continue;
         }
 
         // DONE REQUIRES EVIDENCE. A seat handed a task may not declare itself finished without
