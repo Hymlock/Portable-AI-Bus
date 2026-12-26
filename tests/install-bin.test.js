@@ -60,7 +60,7 @@ function fixture(t) {
     ['dist/workspace-key.js', 'workspace-key.js'],
     ['dist/adapters/skse-devkit.js', 'skse-devkit.js']
   ];
-  for(const name of ['bus-up.js','bus-down.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','operator-heartbeat.js','bus-supervise.js']) files.push(['scripts/'+name,name]);
+  for(const name of ['bus-up.js','bus-down.js','bus-restart.js','bus-processes.js','bus-console.js','bus-tick.js','bus-invite.js','operator-heartbeat.js','bus-supervise.js']) files.push(['scripts/'+name,name]);
   for (const [from] of files) {
     const target = path.join(root, from);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -153,7 +153,7 @@ test('S4 clean install manifest records base and current commit', (t) => {
   assert.equal(Object.keys(manifest.files).length, 41);
   assert.ok(manifest.files['relay-dispatch.js']);
   assert.ok(manifest.files['foreign-text.js']);
-  assert.equal(Object.keys(manifest.scripts).length, 8);
+  assert.equal(Object.keys(manifest.scripts).length, 9);
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-down.js')));
   assert.ok(fs.existsSync(path.join(f.target,'scripts','bus-supervise.js')));
 });

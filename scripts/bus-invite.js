@@ -8,7 +8,7 @@
  * It gives the new assistant a seat if it has none, sends a connection test with a word of its own, and prints the
  * prompt with every name and number filled in. The owner pastes it. It starts no assistant and restarts nothing.
  *
- * What it can't see: a chat window that isn't listening at this moment. Only the owner knows about those.
+ * What it can't see: a chat window that is open but has been silent for half an hour. Only the owner knows about those.
  */
 
 const { spawnSync } = require('node:child_process');
@@ -86,10 +86,16 @@ if (status.halted) stop('The bus is paused. Ask the owner whether to go on. Afte
 const twin = status.agents.find((seat) => seat.toLowerCase() === to.toLowerCase());
 if (twin && twin !== to) stop(`This seat is called "${twin}" here. Use --to ${twin}.`);
 
+// Two traces of somebody on this seat: it listens now, or it wrote a message in the last half hour.
 const { leases = [], staleAfterMs = 60_000 } = readJson('leases.json');
-const active = leases.some((lease) => lease.seat === to && Date.now() - Date.parse(lease.lastHeartbeatAt) < staleAfterMs);
-if (active && !given['--again']) stop(`${to} is active on the bus right now. One seat is for one assistant, so send it a message instead.\n`
-  + 'If the owner has closed that one and wants a new window, repeat this command with --again.');
+const listening = leases.some((lease) => lease.seat === to && Date.now() - Date.parse(lease.lastHeartbeatAt) < staleAfterMs);
+const letters = path.join(root, '.ai-bus', 'runtime', 'mailbox', 'inbox');
+const newest = fs.readdirSync(letters).filter((name) => name.replace(/^\d+-/, '').startsWith(`${to}-to-`)).sort().at(-1);
+const wrote = newest ? Math.round((Date.now() - Date.parse(JSON.parse(fs.readFileSync(path.join(letters, newest), 'utf8')).createdAt)) / 60_000) : Infinity;
+if ((listening || wrote < 30) && !given['--again']) {
+  stop(`${to} is on the bus already: ${listening ? 'it is listening right now' : `it wrote a message ${wrote} min ago`}. One seat is for one assistant, so send it a message instead.\n`
+    + 'If the owner has closed that one and wants a new window, repeat this command with --again.');
+}
 
 const waiting = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 if (!twin) {

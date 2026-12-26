@@ -62,7 +62,7 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   // Somebody is on the seat now.
   const again = await invite('--to', 'codex');
   assert.equal(again.code, 1);
-  assert.match(again.err, /active on the bus/);
+  assert.match(again.err, /on the bus already: it wrote a message 0 min ago/);
   assert.equal((await invite('--to', 'codex', '--again')).code, 0);
 
   // Refused without a trace.
