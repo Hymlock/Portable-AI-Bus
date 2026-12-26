@@ -58,7 +58,7 @@ The bus refuses the second request with an error, because "codex already holds l
 
 The bus finds Codex in both places, if npm uses its normal folder. After installing only the extension, sign in inside the extension, because `codex login` works only with the npm version. If a program is somewhere else, set the environment variable `CODEX_CLI_PATH` or `GROK_CLI_PATH` to its full path.
 
-If Windows PowerShell says that running scripts is disabled on this system, use the Command Prompt for the `npm` commands.
+On Windows, type these commands in Command Prompt: press the Windows key, type `cmd` and press Enter. PowerShell may refuse the npm command shims when script execution is disabled.
 
 If you use npm 12 or newer (`npm -v` shows it), install Claude with `npm install -g @anthropic-ai/claude-code --allow-scripts=@anthropic-ai/claude-code`. Otherwise its program isn't complete, and it says "claude native binary not installed".
 
