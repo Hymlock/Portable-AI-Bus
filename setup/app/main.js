@@ -60,7 +60,8 @@ const known = (root) => read().projects.some((p) => sameFolder(p, root));
 const remember = (root) => { if (!known(root)) save({ projects: [...read().projects, path.resolve(root)] }); };
 const forget = (root) => save({ projects: read().projects.filter((p) => !sameFolder(p, root)) });
 const mustKnow = (root) => { if (!known(root)) throw new Error('This project is not on the list.'); };
-const hasBus = (root) => fs.existsSync(path.join(root, '.ai-bus', 'bin', 'mailbox.js'));
+/** An update or a removal that was cut off can leave the messages without the programs. That is still a bus. */
+const hasBus = (root) => ['bin/mailbox.js', 'install-state.json', 'runtime/mailbox'].some((name) => fs.existsSync(path.join(root, '.ai-bus', name)));
 const backups = () => path.join(app.getPath('documents'), 'Portable AI Bus backups');
 
 // ---------- the bus itself: its files, the Start menu, the desktop icon and Windows' list of installed apps ----------
