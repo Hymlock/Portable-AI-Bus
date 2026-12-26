@@ -423,3 +423,9 @@ test('Android kit names manual SDK folder and detects default, configured or PAT
  file(path.join(o.env.ANDROID_SDK_ROOT,'cmdline-tools/latest/bin/sdkmanager.bat'));assert.equal((await api.detect(o)).have.apk.how,'kit');
  o.env.ANDROID_HOME=path.join(o.stateDir,'other-sdk');o.inventory.paths['sdkmanager.bat']={path:file(path.join(o.stateDir,'on-path/sdkmanager.bat'))};assert.equal((await api.detect(o)).have.apk.how,'kit');
 });
+test('computer check exposes unsupported existing Node, not a genuinely fresh machine',async t=>{
+ const o=fixture(t);assert.equal((await api.detect(o)).oldNode,false);
+ o.inventory.paths['node.exe']={path:file(path.join(o.stateDir,'node.exe')),version:'20.0.0'};
+ const old=await api.detect(o);assert.equal(old.oldNode,true);assert.equal(old.have.node,undefined);assert.equal(JSON.parse(JSON.stringify(old)).oldNode,true);
+ o.inventory.paths['node.exe'].version='22.0.0';const fresh=await api.detect(o);assert.equal(fresh.oldNode,false);assert.equal(fresh.have.node.version,'22.0.0');
+});

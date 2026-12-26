@@ -161,10 +161,11 @@ async function detect(o={}) {
   if(have.comfy)for(const id of ['pic','vid','snd'])put(id,have.comfy.version,have.comfy.path,'workflow');
   for(const [id,parts] of Object.entries(kits))if(parts.every(k=>have[k]))put(id,'',have[parts[0]].path,'kit');
   const gpu=(facts.cards||[]).sort((a,b)=>b.gb-a.gb)[0]||null;
-  const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have,androidSdk};
+  const existingNode=!!facts.paths?.['node.exe']||(facts.installed||[]).some(a=>display.node.test(a.DisplayName));
+  const result={windows:facts.windows||false,cpu,ramGb,gpu,drives:facts.drives||{},have,androidSdk,oldNode:!have.node&&existingNode};
   const fresh={...env};for(const k in fresh)if(k.toUpperCase()==='PATH')delete fresh[k];
   fresh.PATH=facts.path||env.PATH||env.Path||'';
-  Object.defineProperty(result,'runtime',{value:{env:fresh,existingNode:!!facts.paths?.['node.exe']||(facts.installed||[]).some(a=>display.node.test(a.DisplayName)),paths:facts.paths||{}}});
+  Object.defineProperty(result,'runtime',{value:{env:fresh,existingNode,paths:facts.paths||{}}});
   return result;
 }
 module.exports={detect,run,isFile,isExe,json};
