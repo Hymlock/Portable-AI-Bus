@@ -31,12 +31,16 @@ async function tryOut(pc,o,python,args){
   await invoke(pc,o,winget,['install','--id','Microsoft.VCRedist.2015+.x64','-e','--source','winget','--silent','--disable-interactivity','--accept-source-agreements','--accept-package-agreements'],{},ANY);
   try{await invoke(pc,o,python,args)}catch(e){if(e.code===undefined)throw e;fail(native(e)&&e.code!==0xC0000005?words(e)+' '+page:words(e))}
 }
-async function checkout(pc,o,root,repo,sha){
+async function checkout(pc,o,root,repo,sha,history=false){
   const git=pc.have.git?.path;
   if(!isFile(git))fail('Install Git first.');
   const run=args=>invoke(pc,o,git,['-C',root,...args],{GIT_TERMINAL_PROMPT:'0'});
   await run(['init','--quiet']);
-  await run(['fetch','--depth=1','https://github.com/'+repo+'.git',sha]);
+  if(history){
+    // vcpkg resolves older baseline and port tree objects. Fetch the pinned commit with its history, not the moving tip.
+    await run(['remote','add','origin','https://github.com/'+repo+'.git']);
+    await run(['fetch','origin',sha]);
+  }else await run(['fetch','--depth=1','https://github.com/'+repo+'.git',sha]);
   await run(['checkout','--detach',sha]);
 }
 // Sizes and checksums as GitHub shows them for release v0.50.0.
@@ -168,7 +172,7 @@ async function installTree(key,pc,o,progress,tx,id){
     }else if(key==='comfy')await comfy(work,pc,o,progress);
     else if(key==='sky')await checkout(pc,o,work,'CharmedBaryon/CommonLibSSE-NG','b93280e832f263dbef44e44cbe2936622a02f91a');
     else if(key==='vcpkg'){
-      await checkout(pc,o,work,'microsoft/vcpkg','93b43bed9b476f9a4d0b49137cb3f419073f2dfe');
+      await checkout(pc,o,work,'microsoft/vcpkg','93b43bed9b476f9a4d0b49137cb3f419073f2dfe',true);
       // What bootstrap-vcpkg.bat does, but without a command line that trips over an & in the user's name.
       await invoke(pc,o,system(pc,'WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(work,'scripts/bootstrap.ps1'),'-disableMetrics']);
     }

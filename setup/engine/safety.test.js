@@ -429,3 +429,20 @@ test('computer check exposes unsupported existing Node, not a genuinely fresh ma
  const old=await api.detect(o);assert.equal(old.oldNode,true);assert.equal(old.have.node,undefined);assert.equal(JSON.parse(JSON.stringify(old)).oldNode,true);
  o.inventory.paths['node.exe'].version='22.0.0';const fresh=await api.detect(o);assert.equal(fresh.oldNode,false);assert.equal(fresh.have.node.version,'22.0.0');
 });
+test('vcpkg kit fetches exact pinned commit with history; Skyrim keeps shallow pin',async t=>{
+ const o=fixture(t),p=o.inventory.paths,calls=[];
+ for(const name of ['git.exe','cl.exe','cmake.exe','ninja.exe'])p[name]={path:file(path.join(o.stateDir,name)),version:'1'};
+ o.run=async(cmd,args)=>{
+  calls.push(args);
+  if(args.includes('checkout')&&args.at(-1)==='b93280e832f263dbef44e44cbe2936622a02f91a')file(path.join(args[1],'include/RE/Skyrim.h'));
+  if(args.includes('-File')&&args.at(-1)==='-disableMetrics')file(path.join(path.dirname(path.dirname(args[args.indexOf('-File')+1])),'vcpkg.exe'));
+  return {code:0};
+ };
+ assert.equal((await api.install(['cpp'],o))[0].status,'installed');
+ const pin='93b43bed9b476f9a4d0b49137cb3f419073f2dfe';
+ assert.ok(calls.some(a=>a.includes('remote')&&a.includes('https://github.com/microsoft/vcpkg.git')));
+ const fetch=calls.find(a=>a.includes('fetch')&&a.includes(pin));assert.deepEqual(fetch.slice(2),['fetch','origin',pin]);
+ assert.ok(calls.some(a=>a.includes('checkout')&&a.at(-1)===pin));
+ assert.equal((await api.install(['sky'],o))[0].status,'installed');
+ assert.ok(calls.some(a=>a.includes('fetch')&&a.includes('--depth=1')&&a.includes('https://github.com/CharmedBaryon/CommonLibSSE-NG.git')));
+});
