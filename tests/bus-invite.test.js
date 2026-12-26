@@ -21,7 +21,7 @@ const run = (program, args) => new Promise((done) => {
 
 test('bus-invite gives a seat, sends a test, prints a prompt that works, and sees the answer', async (t) => {
   // A space and an umlaut in the folder name: the prompt has to work there too.
-  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pab-invite-')), 'My Käse project');
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pab-invite-')), "O'Neil & Käse %TEMP% (new)");
   fs.mkdirSync(root);
   const staged = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'install-bin.js'), '--to', path.join(root, '.ai-bus'), '--allow-dirty'],
     { encoding: 'utf8', windowsHide: true });
@@ -38,10 +38,10 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   const first = await invite('--to', 'codex');
   assert.equal(first.code, 0, first.err);
   const prompt = first.out.split(/^-{10,}$/m)[1];
-  const [, seq] = prompt.match(/shows message (\d+),/);
-  const [, word] = first.out.match(/--word "([^"]+)"/);
+  const [, seq] = prompt.match(/see message (\d+),/);
+  const word = JSON.parse(fs.readFileSync(path.join(root, '.ai-bus', 'runtime', 'invites', 'codex.json'), 'utf8')).word;
   assert.ok(prompt.includes(root) && prompt.includes('`codex` seat') && !/undefined|NaN|NUMBER|BEFORE/.test(prompt));
-  assert.ok(!prompt.includes(word), 'the word must come from the bus, not from the prompt');
+  assert.ok(!first.out.includes(word), 'the word must come from the bus, not from the prompt');
   assert.doesNotMatch(first.out, /token|authorization/i);
 
   // Follow the prompt as the new assistant would.
@@ -49,12 +49,13 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   assert.equal(inbox.code, 0, inbox.err);
   assert.ok(inbox.out.includes(word));
 
-  const check = () => invite('--to', 'codex', '--check', '--after', seq, '--word', word);
+  const check = () => invite('--to', 'codex', '--check');
   assert.equal((await check()).code, 1, 'no answer yet');
   const reply = (body) => client('send', '--root', root, '--seat', 'codex', '--to', 'claude', '--kind', 'report', '--preserve-baton', '--subject', 'Connected', '--body', body);
   assert.equal((await reply('ready')).code, 0);
   assert.equal((await check()).code, 1, 'an answer without the word is no proof');
   assert.equal((await reply(`Ready, ${word}.`)).code, 0);
+  assert.equal((await client('read', '--root', root, '--seat', 'claude')).code, 0);   // it counts after it was read, too
   const seen = await check();
   assert.equal(seen.code, 0, seen.err);
   assert.equal((await store.status()).baton, null, 'the test must not hand out the baton');
@@ -62,12 +63,17 @@ test('bus-invite gives a seat, sends a test, prints a prompt that works, and see
   // Somebody is on the seat now.
   const again = await invite('--to', 'codex');
   assert.equal(again.code, 1);
-  assert.match(again.err, /on the bus already: it wrote a message 0 min ago/);
+  assert.match(again.err, /wrote a message 0 min ago/);
   assert.equal((await invite('--to', 'codex', '--again')).code, 0);
+  assert.equal((await check()).code, 1, 'the old answer no longer counts');
+
+  // Two at once: one test, one prompt.
+  const both = await Promise.all([invite('--to', 'helper'), invite('--to', 'helper')]);
+  assert.deepEqual(both.map((one) => one.code).sort(), [0, 1], both.map((one) => one.err).join());
 
   // Refused without a trace.
   const before = (await store.status()).agents;
-  for (const [seat, why] of [['Codex', /called "codex"/], ['claude', /invite itself/], ['operator', /owner/], ['a b', /can't be a seat/]]) {
+  for (const [seat, why] of [['Codex', /called "codex"/], ['claude', /invite itself/], ['operator', /something else/], ['NONE', /something else/], ['Gemini', /small letters/], ['a b', /can't be a seat/]]) {
     const refused = await invite('--to', seat);
     assert.equal(refused.code, 1);
     assert.match(refused.err, why);
