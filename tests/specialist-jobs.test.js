@@ -371,6 +371,15 @@ test('booking fails closed for interrupted owner takeover and replays its own in
  const changed={...input,host:'new-host'};
  await assert.rejects(f.jobs.bookJob('lead',changed),/lost dispatch receipt/);
  const receipts=await f.bus.inbox('new-host');assert.equal(receipts.filter(m=>m.subject==='Specialist job book-b').length,1);
+ const pending=receipts.find(m=>m.subject==='Specialist job book-b');
+ await assert.rejects(f.bus.reviewMakerSeats(pending.seq),/incomplete_job_maker_provenance/);
+ await assert.rejects(f.bus.assertIndependentReviewer(pending.seq,'lead'),/incomplete_job_maker_provenance/);
+ await assert.rejects(f.bus.assertIndependentReviewer(pending.seq,'reviewer'),/incomplete_job_maker_provenance/);
+ await assert.rejects(f.bus.assertIndependentReviewer(pending.seq,'new-host'),/incomplete_job_maker_provenance/);
+ await assert.rejects(f.jobs.bookJob('lead',{...changed,role:'Forged changed payload'}),/job_hire_conflict/);
+ await assert.rejects(f.jobs.bookJob('reviewer',changed),/job_hire_conflict/);
+ const proof=await f.bus.recordEvidence({agent:'new-host',workId:pending.seq,subject:'artifact:clip.txt',statement:'sha256:'+f.artifactSha});
+ await assert.rejects(f.bus.promoteEvidence({agent:'lead',id:proof.id,kind:'artifact-digest'}),/incomplete_job_maker_provenance/);
  const next=await f.jobs.bookJob('lead',changed);assert.equal(next.status,'hired');assert.equal(next.revision,first.revision);
  assert.equal((await f.jobs.bookJob('lead',changed)).workId,next.workId);assert.equal((await f.bus.inbox('new-host')).filter(m=>m.subject==='Specialist job book-b').length,1);
 });

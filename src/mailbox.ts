@@ -3184,7 +3184,7 @@ export class MailboxStore {
     const work=await this.show(workId);
     if(work.seq!==workId||!['task','handoff'].includes(work.kind)||!isSeatName(work.to))throw new Error('review_work_required');
     const makers=new Set([work.to]);
-    const job=(require('./specialist-jobs') as typeof import('./specialist-jobs')).jobMakerProvenance(this.paths.root,workId);
+    const job=(require('./specialist-jobs') as typeof import('./specialist-jobs')).jobMakerProvenance(this.paths.root,workId,work.operationId);
     if(job){
       makers.add(job.host);
       if(job.bookedBy)makers.add(job.bookedBy);

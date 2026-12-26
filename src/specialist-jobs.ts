@@ -116,10 +116,14 @@ export function delegatedArtifactReviewer(root:string,workId:number,reviewer:str
 /** Read immutable job work indexes, never infer identity from a message subject.
  * Current code creates one index; future stand-in operations must append another.
  * Reject malformed or missing linked provenance rather than forget an earlier maker. */
-export function jobMakerProvenance(root:string,workId:number):{host:string;issuer:string;workIds:number[];bookedBy?:string}|undefined{
- const dir=directory(root);if(!dir)return undefined;
+export function jobMakerProvenance(root:string,workId:number,operationId?:string):{host:string;issuer:string;workIds:number[];bookedBy?:string}|undefined{
+ const namedDispatch=typeof operationId==='string'&&/^specialist-job:[a-z][a-z0-9-]{0,47}:hire$/.test(operationId);
+ const dir=directory(root);if(!dir){requireJob(!namedDispatch,'incomplete_job_maker_provenance');return undefined;}
  const index=read<{id:string}>(path.join(dir,'work-'+workId+'.job.json'));
  if(!index){
+  // A real named dispatch can have arrived before the job index was written.
+  // Its immutable operation ID is provenance, not an ordinary unindexed task.
+  requireJob(!namedDispatch,'incomplete_job_maker_provenance');
   const tasks=fs.readdirSync(dir).filter(n=>/^[a-z][a-z0-9-]{0,47}\.task\.json$/.test(n));
   requireJob(tasks.length<=10000,'job_maker_index_limit');
   for(const name of tasks){
@@ -129,7 +133,7 @@ export function jobMakerProvenance(root:string,workId:number):{host:string;issue
   }
   return undefined;
  }
- requireJob(Object.keys(index).length===1&&jobKey(index.id),'invalid_job_maker_index');
+ requireJob(Object.keys(index).length===1&&jobKey(index.id)&&(!namedDispatch||operationId==='specialist-job:'+index.id+':hire'),'invalid_job_maker_index');
  const job=read<Job>(path.join(dir,index.id+'.job.json')),task=read<{workId:number}>(path.join(dir,index.id+'.task.json'));
  requireJob(job&&job.id===index.id&&seat(job.host)&&seat(job.issuer)&&task&&Number.isSafeInteger(task.workId)&&task.workId>0,'invalid_job_maker_provenance');
  const names=fs.readdirSync(dir).filter(n=>n.startsWith('work-')&&n.endsWith('.job.json'));
